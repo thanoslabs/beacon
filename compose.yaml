@@ -1,4 +1,5 @@
-# Beacon and its only dependency, Postgres.
+# Beacon and its only dependency, Postgres. docs/quickstart.md walks through
+# a first run.
 #
 #   docker compose up --build        # build Beacon from this checkout and start both
 #   docker compose up -d --wait postgres   # only Postgres, for development and tests
@@ -12,9 +13,20 @@ services:
     environment:
       BEACON_DATABASE_URL: postgres://beacon:beacon@postgres:5432/beacon?sslmode=disable
       BEACON_CONFIG: /etc/beacon
+      # The address at which a browser on this machine reaches Beacon, for
+      # the links that `beacon test-alert` prints when it is run in the
+      # container.
+      BEACON_PUBLIC_URL: http://localhost:${BEACON_PORT:-8080}
       # Token of the webhook source in the mounted configuration. The default
       # is for local use only; set your own. See docs/webhook.md.
       BEACON_SOURCE_TOKEN: ${BEACON_SOURCE_TOKEN:-local-development-token}
+      # Hash of the password of the bootstrap admin, with which the
+      # quickstart signs in to the web interface. The default is the hash of
+      # "local-development-password", which everyone knows: it is for trying
+      # Beacon out on this machine only. Make your own with
+      # `beacon hash-password`, and mind that Compose reads a $ in a value
+      # unless it is written $$. See docs/access.md.
+      BEACON_BOOTSTRAP_ADMIN_PASSWORD_HASH: ${BEACON_BOOTSTRAP_ADMIN_PASSWORD_HASH:-$$2a$$12$$AxLH.cSYxO4J7BQSRKiZceiSKU7VLV8.WPzpFtwpkCgeMoYxt8AiW}
       # Slack app credentials, read only by a configuration that has a Slack
       # integration, such as examples/slack. See docs/slack.md.
       BEACON_SLACK_BOT_TOKEN: ${BEACON_SLACK_BOT_TOKEN:-}
@@ -141,8 +153,9 @@ services:
   #
   #   BEACON_CONFIG_DIR=./examples/grafana docker compose --profile grafana up --build
   #
-  # Its contact point and notification policy are in dev/grafana. Sign in
-  # with Grafana's initial account, admin and admin. See docs/grafana.md.
+  # Its contact point and notification policy are in dev/grafana, and so is
+  # the Beacon dashboard, which reads the Prometheus below. Sign in with
+  # Grafana's initial account, admin and admin. See docs/grafana.md.
   grafana:
     image: grafana/grafana:13.3.1
     profiles: ["grafana"]
@@ -153,6 +166,7 @@ services:
       GF_SERVER_ROOT_URL: http://localhost:${BEACON_GRAFANA_PORT:-3000}/
     volumes:
       - ./dev/grafana/provisioning/alerting:/etc/grafana/provisioning/alerting:ro
+      - ./dev/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./dev/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
       - ./dev/grafana/dashboards:/etc/grafana/dashboards:ro
     ports:
@@ -162,6 +176,24 @@ services:
       interval: 2s
       timeout: 3s
       retries: 60
+
+  # A Prometheus that scrapes Beacon's own metrics and evaluates the example
+  # alerting rules in dev/prometheus, so that the Beacon dashboard of the
+  # Grafana above has data. It starts with the same profile. See
+  # docs/metrics.md.
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    profiles: ["grafana"]
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=1d"]
+    volumes:
+      - ./dev/prometheus:/etc/prometheus:ro
+    ports:
+      - "127.0.0.1:${BEACON_PROMETHEUS_PORT:-9090}:9090"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "http://127.0.0.1:9090/-/ready"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
 # The token of Beacon's source, as a file for the senders that read their
 # credentials from one.
