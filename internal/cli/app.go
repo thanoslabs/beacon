@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/email"
 	"github.com/thanoslabs/beacon/internal/identity"
 	"github.com/thanoslabs/beacon/internal/ingest"
+	"github.com/thanoslabs/beacon/internal/metrics"
 	"github.com/thanoslabs/beacon/internal/notify"
 	"github.com/thanoslabs/beacon/internal/provision"
 	"github.com/thanoslabs/beacon/internal/routing"
@@ -74,6 +76,10 @@ type provisioner struct {
 	linker         *identity.Linker
 	// web serves the web interface, to every address that is not the API's.
 	web http.Handler
+	// alertMetrics and state are told the names of the configuration, which
+	// bound the labels of the metrics. Both may be nil in tests.
+	alertMetrics *metrics.Alerts
+	state        *installState
 
 	// mu makes applications take turns, so that the configuration that was
 	// reconciled last is also the one that is live.
@@ -205,26 +211,11 @@ const (
 
 // registerMetrics creates the reload metrics on reg.
 func (p *provisioner) registerMetrics(reg prometheus.Registerer) {
-	p.reloads = prometheus.NewCounterVec(prometheus.CounterOpts{
-		Name: "beacon_config_reloads_total",
-		Help: "Configuration reloads since the process started, by result. Loading the configuration at start is not counted.",
-	}, []string{"result"})
-	p.successful = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "beacon_config_last_reload_successful",
-		Help: "Whether the last attempt to load the configuration succeeded: 1 or 0. When 0, the configuration loaded before is still active.",
-	})
-	p.lastOK = prometheus.NewGauge(prometheus.GaugeOpts{
-		Name: "beacon_config_last_reload_success_timestamp_seconds",
-		Help: "Unix time at which the active configuration was loaded.",
-	})
-	p.skipped = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "beacon_team_members_skipped",
-		Help: "Email addresses in a team's members list that belong to no user, by team, as of the last time this process applied the configuration or completed a sign-in. Such a person joins the team when they first sign in.",
-	}, []string{"team"})
-	p.rotationSkipped = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "beacon_schedule_members_skipped",
-		Help: "Email addresses in a schedule's rotation that belong to no user, by schedule, as of the last time this process applied the configuration. Such a member is passed over until the person has signed in.",
-	}, []string{"schedule"})
+	p.reloads = metrics.NewCounterVec(metrics.ConfigReloads)
+	p.successful = metrics.NewGauge(metrics.ConfigLastReloadOK)
+	p.lastOK = metrics.NewGauge(metrics.ConfigLastReloadTimestamp)
+	p.skipped = metrics.NewGaugeVec(metrics.TeamMembersSkipped)
+	p.rotationSkipped = metrics.NewGaugeVec(metrics.ScheduleMembersSkipped)
 	reg.MustRegister(p.reloads, p.successful, p.lastOK, p.skipped, p.rotationSkipped)
 	// Both results exist from the start, so a rate over them is never empty.
 	p.reloads.WithLabelValues(resultSuccess)
@@ -271,14 +262,49 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 	p.provisionedAPI.SetConfig(cfg)
 	p.countSkipped(cfg.Teams, rows.Skipped)
 
+	if p.alertMetrics != nil {
+		p.alertMetrics.SetNames(metricNames(cfg, rows.IDs[provision.Teams]))
+	}
+	if p.state != nil {
+		live := maps.Clone(rows.IDs[provision.Schedules])
+		p.state.live.Store(&live)
+	}
+
 	p.reportSchedules(ctx, cfg, rotations)
 	p.applySources(ctx, cfg, rows.IDs[provision.Sources])
 	p.applyRouting(ctx, cfg, router)
 	p.applyNotifications(ctx, cfg, rows.IDs)
 	p.auth.Configure(ctx, cfg.Auth, cfg.Teams)
+	p.warnLocalCredentials(ctx, cfg)
 	p.successful.Set(1)
 	p.lastOK.SetToCurrentTime()
 	return nil
+}
+
+// The credentials that compose.yaml falls back to, so that Beacon can be
+// tried without setting any. They are published in the repository.
+const (
+	localSourceToken   = "local-development-token"
+	localAdminPassword = "local-development-password"
+	// localAdminHash is the hash of localAdminPassword in compose.yaml.
+	localAdminHash = "$2a$12$AxLH.cSYxO4J7BQSRKiZceiSKU7VLV8.WPzpFtwpkCgeMoYxt8AiW"
+)
+
+// warnLocalCredentials says so in the log when the configuration runs on
+// the credentials of the quickstart, which everyone can read in the
+// repository: a first run should work without ceremony, and an install
+// that people depend on should not stay on them unnoticed. The values are
+// public, so naming the variable to set gives nothing away.
+func (p *provisioner) warnLocalCredentials(ctx context.Context, cfg config.Config) {
+	for _, s := range cfg.Sources {
+		if s.Token.Reveal() == localSourceToken {
+			p.logger.WarnContext(ctx, "the source has the token of the quickstart, which is published: anyone who reaches Beacon can send it alerts; set BEACON_SOURCE_TOKEN before anything depends on this install",
+				slog.String("source", s.Name))
+		}
+	}
+	if cfg.Auth != nil && cfg.Auth.BootstrapAdmin != nil && cfg.Auth.BootstrapAdmin.PasswordHash.Reveal() == localAdminHash {
+		p.logger.WarnContext(ctx, "the bootstrap admin has the password of the quickstart, which is published: anyone who reaches Beacon can sign in as an admin; set BEACON_BOOTSTRAP_ADMIN_PASSWORD_HASH to a hash from `beacon hash-password` before anything depends on this install")
+	}
 }
 
 // countSkipped sets the metric of skipped team members.
@@ -502,9 +528,13 @@ func (p *provisioner) applyNotifications(ctx context.Context, cfg config.Config,
 	}
 	// via returns the integration with a name as a step uses it.
 	types := map[string]string{}
+	named := make(map[string]notify.Via, len(cfg.Integrations))
 	for _, i := range cfg.Integrations {
 		types[i.Name] = i.Type
+		named[integrations[i.Name]] = notify.Via{IntegrationID: integrations[i.Name], Name: i.Name, Provider: i.Type}
 	}
+	// The pipeline counts its deliveries by these names.
+	p.pipeline.SetIntegrations(named)
 	via := func(name string) notify.Via {
 		return notify.Via{IntegrationID: integrations[name], Name: name, Provider: types[name]}
 	}

@@ -497,7 +497,28 @@ func TestFirstPath(t *testing.T) {
 		t.Errorf("%d messages were posted, want 1", n)
 	}
 
-	// 6. The process stops cleanly and never printed a credential.
+	// 6. Beacon's own metrics tell the same story: one alert came in and
+	// was resolved by its source, and nothing that was sent failed. How
+	// many notifications there were is not counted here; see above.
+	b.waitFor("the metrics of the path", func() bool {
+		return b.metrics(`beacon_ingest_alerts_total{result="created",source="e2e"}`) == `beacon_ingest_alerts_total{result="created",source="e2e"} 1` &&
+			b.metrics(`beacon_ingest_alerts_total{result="resolved",source="e2e"}`) == `beacon_ingest_alerts_total{result="resolved",source="e2e"} 1` &&
+			b.metrics(`beacon_notifications_failed_total{integration="slack",type="slack"}`) == `beacon_notifications_failed_total{integration="slack",type="slack"} 0` &&
+			b.metrics(`beacon_notifications_pending{integration="slack"}`) == `beacon_notifications_pending{integration="slack"} 0` &&
+			!strings.HasSuffix(b.metrics(`beacon_notification_attempts_total{integration="slack",outcome="success",type="slack"}`), " 0")
+	})
+	// The alert was opened once, acknowledged once by a person, and
+	// resolved once, however many replicas or retries were involved.
+	for _, counted := range []string{"beacon_alerts_opened_total", "beacon_alert_time_to_acknowledge_seconds_count", "beacon_alert_time_to_resolve_seconds_count"} {
+		if got := b.metrics(counted); strings.Count(got+"\n", "} 1\n") != 1 || strings.Contains(got+"\n", "} 2\n") {
+			t.Errorf("%s does not show one alert:\n%s", counted, got)
+		}
+	}
+	if all := b.metrics("beacon_"); strings.Contains(all, "DiskFull") || strings.Contains(all, "U0ADA") || strings.Contains(all, oidctest.Ada) {
+		t.Errorf("the metrics name an alert or a person:\n%s", all)
+	}
+
+	// 7. The process stops cleanly and never printed a credential.
 	if code := b.terminate(); code != 0 {
 		t.Errorf("exit code after SIGTERM = %d, want 0", code)
 	}
@@ -1401,6 +1422,11 @@ func TestReload(t *testing.T) {
 	if err := b.db.QueryRow(context.Background(), `SELECT destination FROM notifications`).Scan(&destination); err != nil || destination != "alerts" {
 		t.Errorf("the alert was sent to %q, %v; want the channel of the reloaded configuration", destination, err)
 	}
+	// The metrics follow the configuration too: the new source is counted
+	// under its name from its first delivery.
+	if want, got := `beacon_ingest_alerts_total{result="created",source="second"} 1`, b.metrics(`beacon_ingest_alerts_total{result="created",source="second"}`); got != want {
+		t.Errorf("metric after the reload: %q, want %q", got, want)
+	}
 
 	// 2. An invalid change: the first source is gone, and so is the policy
 	// that routing names. Nothing of it may take effect.
@@ -1739,16 +1765,10 @@ func TestScheduleRotation(t *testing.T) {
 	if code, body := oidctest.SignIn(t, oidctest.Browser(t, strings.TrimPrefix(b.url, "http://")), oidctest.Ada, oidctest.Password); code != http.StatusOK {
 		t.Fatalf("sign-in = %d %s", code, body)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		who, shifts := b.onCall("primary")
-		if who == oidctest.Ada && shifts == 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%q is on call with %d shifts, want Ada with one\n%s", who, shifts, b.output())
-		}
-		time.Sleep(50 * time.Millisecond)
+	// She is on call from that moment: the sign-in itself starts the
+	// rotation, so there is nothing to wait for.
+	if who, shifts := b.onCall("primary"); who != oidctest.Ada || shifts != 1 {
+		t.Fatalf("%q is on call with %d shifts right after the sign-in, want Ada with one\n%s", who, shifts, b.output())
 	}
 	var started time.Time
 	if err := b.db.QueryRow(context.Background(), `SELECT starts_at FROM shifts WHERE ends_at IS NULL AND kind = 'rotation'`).Scan(&started); err != nil {
