@@ -21,6 +21,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/identity"
 	"github.com/thanoslabs/beacon/internal/ingest"
 	"github.com/thanoslabs/beacon/internal/logging"
+	"github.com/thanoslabs/beacon/internal/metrics"
 	"github.com/thanoslabs/beacon/internal/notify"
 	"github.com/thanoslabs/beacon/internal/postgres"
 	"github.com/thanoslabs/beacon/internal/schedule"
@@ -77,6 +78,8 @@ func runServe(ctx context.Context, e env, args []string) error {
 		"base URL of the Slack Web API; change it only to test against a fake Slack")
 	stringSetting(fs, e, &discordAPIURL, "discord-api-url", "BEACON_DISCORD_API_URL", discord.DefaultAPIURL,
 		"base URL of the Discord HTTP API; change it only to test against a fake Discord")
+	secretSetting(fs, e, &srvCfg.MetricsToken, "metrics-token", "BEACON_METRICS_TOKEN",
+		"bearer token a scrape of /metrics must carry; without one the metrics are open to whoever reaches the port")
 	databaseSettings(fs, e, &dbCfg, &envErrs)
 	configSetting(fs, e, &cfgPath)
 	if err := parseFlags(fs, args, envErrs...); err != nil {
@@ -155,6 +158,9 @@ func runServe(ctx context.Context, e env, args []string) error {
 	pipeline.SetPeople(directory)
 
 	registry := server.NewRegistry()
+	if srvCfg.MetricsToken != "" {
+		logger.InfoContext(ctx, "the metrics endpoint asks for the metrics token")
+	}
 	srvCfg.Authenticator = signIn
 	srv := server.New(srvCfg, logger, pool, registry)
 	if err := srv.Listen(); err != nil {
@@ -170,6 +176,11 @@ func runServe(ctx context.Context, e env, args []string) error {
 		logger.WarnContext(ctx, "this binary was built without the web interface: the API works, and a browser is told how to build it; the release image includes it")
 	}
 	alerts.Observe(pipeline.Observe)
+	// How alerts are handled is counted where they change. What is true of
+	// the whole install is read from Postgres when the metrics are scraped.
+	alertMetrics := metrics.NewAlerts()
+	alerts.Observe(observeAlerts(alertMetrics))
+	state := &installState{pool: pool, pipeline: pipeline, alerts: alerts, schedules: schedules, metrics: alertMetrics}
 	prov := &provisioner{
 		logger: logger, pool: pool, path: cfgPath, getenv: e.getenv, slackAPIURL: slackAPIURL, discordAPIURL: discordAPIURL,
 		ingest:              ingest.New(logger, alerts, nil),
@@ -188,10 +199,18 @@ func runServe(ctx context.Context, e env, args []string) error {
 		identityAPI:         identity.NewHandler(logger, identities, linker.Integrations),
 		linker:              linker,
 		web:                 app,
+		alertMetrics:        alertMetrics,
+		state:               state,
 	}
 	prov.silences.SetAlerts(alerts)
 	prov.registerMetrics(registry)
 	prov.ingest.RegisterMetrics(registry)
+	pipeline.RegisterMetrics(registry)
+	// What is true of the whole install is read from Postgres when the
+	// metrics are scraped, within a bound, so that a slow database costs a
+	// scrape two seconds and never hangs it.
+	alertMetrics.Register(registry)
+	registry.MustRegister(metrics.NewStateCollector(logger, state.read))
 	linker.RegisterMetrics(registry)
 	prov.interactions.SetIdentities(prov)
 	prov.discordInteractions.SetIdentities(prov)
