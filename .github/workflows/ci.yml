@@ -16,21 +16,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
+      # Committed files that are sensitive by name (environment files,
+      # private keys, key stores) and private key material in any text file.
       - name: Check for sensitive files
-        run: |
-          # Fail if .env, secrets, or private keys are committed
-          if git grep -l "\.env\|PRIVATE_KEY\|AWS_SECRET" --cached 2>/dev/null; then
-            echo "Error: sensitive files committed"
-            exit 1
-          fi
+        run: .github/scripts/check-sensitive-files.sh
 
+      # Every document of every committed YAML file must parse.
       - name: Validate YAML files
-        run: |
-          for f in $(find . -name "*.yaml" -o -name "*.yml" 2>/dev/null | grep -v node_modules); do
-            python3 -c "import yaml, sys; yaml.safe_load(open('$f'))" 2>/dev/null || echo "Invalid YAML: $f"
-          done
+        run: .github/scripts/check-yaml.sh
+
+      # Both checks pass on a clean tree, which says little by itself: this
+      # adds one offending file at a time to a copy and expects a failure.
+      - name: Check that the two checks above can fail
+        run: .github/scripts/test-checks.sh
 
   go:
     runs-on: ubuntu-latest
@@ -175,6 +175,15 @@ jobs:
             exit 1
           fi
 
+      # The quickstart guide, command by command, from this fresh checkout:
+      # start, sign in with the published password, send a test alert, see
+      # and acknowledge it, then the same with a copy of the configuration
+      # that pages a Slack channel. The Slack credentials are made up, so
+      # the page itself is not delivered; that it is queued for the channel
+      # is checked instead.
+      - name: Walk the quickstart guide
+        run: .github/scripts/walk-quickstart.sh
+
       - name: Start Beacon and Postgres
         env:
           # A throwaway token, so the image can be shown to accept an alert.
@@ -261,6 +270,22 @@ jobs:
           links="$(docker compose exec -T postgres psql --username beacon --no-align --tuples-only --command \
             "SELECT count(*) FROM alerts WHERE links ? 'generator' AND links ? 'dashboard' AND links ? 'panel'")"
           test "$links" = "1"
+
+      # What Beacon ships for monitoring itself. promtool, from the
+      # Prometheus image pinned in compose.yaml, checks the example alerting
+      # rules and runs their unit tests. Then, against the Prometheus and the
+      # Grafana that the profile started: Beacon is scraped, every rule is
+      # loaded, the dashboard is provisioned, and each of its queries is one
+      # Prometheus accepts.
+      - name: Check the alerting rules and the dashboard
+        env:
+          BEACON_SOURCE_TOKEN: ci-only-source-token-0123456789
+          BEACON_CONFIG_DIR: ./ci-sources
+          COMPOSE_PROFILES: alertmanager,grafana
+        run: |
+          set -euo pipefail
+          .github/scripts/check-monitoring.sh rules
+          .github/scripts/check-monitoring.sh live
 
       - name: Show logs
         if: always()
