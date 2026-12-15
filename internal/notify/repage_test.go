@@ -308,6 +308,36 @@ func TestAResponseDuringAFailingStepKeepsItsTimer(t *testing.T) {
 	f.check("after both", g, "#alerts", "acknowledged step 0 pass 0 due in 4h0m0s")
 }
 
+// TestResolvingDuringAStepDoesNotDeadlock: the step holds the escalation and
+// writes rows that refer to the group, while the resolution holds the group
+// and waits for the escalation.
+func TestResolvingDuringAStepDoesNotDeadlock(t *testing.T) {
+	f := newRepageFixture(t)
+	g := f.open("db1")
+	d := f.pauseSecondStep()
+	f.clock.Advance(5 * time.Minute)
+
+	stepped, resolved := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := f.p.EscalateDue(context.Background())
+		stepped <- err
+	}()
+	<-d.entered
+	go func() {
+		_, err := f.alerts.ApplyToGroup(context.Background(), g, alert.ActionResolve, alert.System(), alert.Options{})
+		resolved <- err
+	}()
+	f.waitForLocks(1, resolved)
+	d.release <- struct{}{}
+	if err := <-stepped; err != nil {
+		t.Errorf("the step: %v", err)
+	}
+	if err := <-resolved; err != nil {
+		t.Errorf("the resolution: %v", err)
+	}
+	f.check("after both", g, "#alerts #team", "resolved step 1 pass 0")
+}
+
 // TestASnoozeThatEndsDuringAnAcknowledgementIsNotLost: one alert of a group
 // is acknowledged at the moment the snooze of the other runs out. Whichever
 // comes first, the alert that fires again has its escalation.
