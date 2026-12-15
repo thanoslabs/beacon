@@ -86,13 +86,15 @@ paths:
       summary: Receive alerts from a source
       description: |
         The payload is Alertmanager's, Grafana's or Beacon's generic one, by
-        the type of the source. A request to a heartbeat source is a
-        check-in, whatever its body. The credential is the source's own token, as
-        a bearer token; a session or an API token is not one here.
+        the type of the source, and it is required. A request to a heartbeat
+        source is a check-in and needs no body. It may have any, except that
+        one whose `status` is `resolved` is ignored: it says that what keeps
+        the heartbeat alive has ended. The credential is the source's own
+        token, as a bearer token; a session or an API token is not one here.
       x-beacon-access: public
       security: []
       parameters: [{$ref: "#/components/parameters/source"}]
-      requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
+      requestBody: {required: false, content: {application/json: {schema: {type: object}}}}
       responses:
         "200": {description: "The alerts were updated or resolved, or the check-in was recorded", content: {application/json: {schema: {$ref: "#/components/schemas/IngestResult"}}}}
         "201": {description: An alert was opened, content: {application/json: {schema: {$ref: "#/components/schemas/IngestResult"}}}}

@@ -216,9 +216,11 @@ export interface paths {
         /**
          * Receive alerts from a source
          * @description The payload is Alertmanager's, Grafana's or Beacon's generic one, by
-         *     the type of the source. A request to a heartbeat source is a
-         *     check-in, whatever its body. The credential is the source's own token, as
-         *     a bearer token; a session or an API token is not one here.
+         *     the type of the source, and it is required. A request to a heartbeat
+         *     source is a check-in and needs no body. It may have any, except that
+         *     one whose `status` is `resolved` is ignored: it says that what keeps
+         *     the heartbeat alive has ended. The credential is the source's own
+         *     token, as a bearer token; a session or an API token is not one here.
          */
         post: {
             parameters: {
@@ -230,7 +232,7 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody: {
+            requestBody?: {
                 content: {
                     "application/json": Record<string, never>;
                 };

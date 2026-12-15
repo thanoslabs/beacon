@@ -33,12 +33,15 @@ The other fields of a source apply as usual ([[configuration#Sources]]). `beacon
 ## Check in
 
 ```sh
-curl --fail --silent --show-error --retry 3 -X POST \
+curl --fail --silent --show-error -X POST \
+  --connect-timeout 10 --retry 30 --retry-delay 10 --retry-connrefused \
   -H "Authorization: Bearer $BEACON_HEARTBEAT_BACKUP_TOKEN" \
   https://beacon.example.com/api/v1/ingest/nightly-backup
 ```
 
-Do it when the work has succeeded, so that a job that fails is missed as one that never ran: `backup.sh && curl ...`.
+The retries last five minutes, which is longer than a restart of Beacon takes. A job that runs once a day has one check-in to lose, and without `--retry-connrefused` curl gives up at once when Beacon is not listening.
+
+Check in when the work has succeeded, so that a job that fails is missed as one that never ran: `backup.sh && curl ...`.
 
 The endpoint and the token work like those of every source. The body may be anything, or nothing, up to 4 MiB. Checking in twice is harmless.
 
@@ -57,7 +60,7 @@ The endpoint and the token work like those of every source. The body may be anyt
 - **One alert for one miss.** It opens once, at the moment the grace ends, and pages through its escalation policy like any alert. It can be acknowledged, snoozed, silenced and resolved like one. Resolved by hand while nothing checks in, it stays resolved: the heartbeat is watched again from its next check-in.
 - **The alert is called after the source.** It has the labels `alertname` and `heartbeat`, both the name of the source, unless `labels` sets them. With the default grouping each heartbeat is therefore a group of its own. If your `group_by` leaves `alertname` out, add `heartbeat`, or one missed heartbeat that someone has acknowledged hides the next.
 - **An outage of Beacon counts.** A check-in that could not be delivered did not arrive. After an outage longer than the grace, heartbeats that were due in it are missed as soon as Beacon is back, and resolve at their next check-in. Let the sender retry, and choose a grace longer than you expect to be down.
-- **A reload applies at once.** A heartbeat that waits for its next check-in is measured by the new interval and grace. A source that leaves the files is forgotten: its open alert, if it has one, stays open until someone resolves it, and if the source returns it waits for its first check-in again.
+- **A reload applies at once.** A heartbeat that waits for its next check-in is measured by the new interval and grace. A source that leaves the files is no longer watched: its open alert, if it has one, stays open until someone resolves it. If the source returns it waits for its first check-in again, and that check-in resolves the alert if it is still open.
 
 The state is a row in Postgres, so it survives a restart. Every replica looks for missed heartbeats once a second, and the one that finds one holds its row, opens the alert and stops the timer in one transaction, so a miss opens one alert however many replicas run.
 

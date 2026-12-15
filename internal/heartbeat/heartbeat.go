@@ -69,6 +69,11 @@ func (s *Store) SetClock(now func() time.Time) { s.now = now }
 // waiting for its next check-in is measured by its new interval and grace. A
 // source that is no longer a heartbeat is forgotten: if it returns, it waits
 // for its first check-in like a new one.
+//
+// One that is missed at the moment keeps its row, because its alert is still
+// open. If the source returns, its next check-in ends that miss. Without the
+// row the alert would stay open, and the next miss would refresh it and page
+// nobody.
 func (s *Store) Apply(ctx context.Context, heartbeats []Heartbeat) error {
 	return postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error {
 		// Never nil: pgx sends a nil slice as NULL, which matches nothing.
@@ -81,7 +86,7 @@ func (s *Store) Apply(ctx context.Context, heartbeats []Heartbeat) error {
 				return fmt.Errorf("set the timer of a heartbeat: %w", err)
 			}
 		}
-		if _, err := tx.Exec(ctx, `DELETE FROM heartbeats WHERE NOT (source_id = ANY($1::uuid[]))`, ids); err != nil {
+		if _, err := tx.Exec(ctx, `DELETE FROM heartbeats WHERE NOT (source_id = ANY($1::uuid[])) AND missed_alert_id IS NULL`, ids); err != nil {
 			return fmt.Errorf("forget removed heartbeats: %w", err)
 		}
 		return nil

@@ -297,13 +297,14 @@ func TestHeartbeatFollowsTheConfiguration(t *testing.T) {
 	if n := f.after(time.Hour); n != 0 || len(f.alertsOf("watchdog")) != 0 {
 		t.Error("a heartbeat that returned to the files was missed before it checked in")
 	}
-	// The last one leaves too.
+	// All leave. The backup, which is missed, is the one to remember.
+	f.checkIn("watchdog")
 	if err := f.beats.Apply(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
-	var left int
-	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM heartbeats`).Scan(&left); err != nil || left != 0 {
-		t.Errorf("%d heartbeats remembered, %v; want none", left, err)
+	var left string
+	if err := f.pool.QueryRow(context.Background(), `SELECT string_agg(source_id::text, ' ') FROM heartbeats`).Scan(&left); err != nil || left != f.ids["backup"] {
+		t.Errorf("heartbeats remembered = %q, %v; want the backup alone", left, err)
 	}
 }
 
@@ -418,5 +419,48 @@ func TestACheckInDuringAFailingMissKeepsItsTimer(t *testing.T) {
 	}
 	if n := f.after(time.Second); n != 1 {
 		t.Error("the heartbeat is no longer watched")
+	}
+}
+
+// TestAHeartbeatThatReturnsCanBeMissedAgain: the source leaves the files
+// while its alert is open and acknowledged, and returns. Its first check-in
+// ends that miss, so that the next one opens an alert of its own rather than
+// refresh one that somebody has already taken.
+func TestAHeartbeatThatReturnsCanBeMissedAgain(t *testing.T) {
+	f := newHeartbeats(t)
+	f.checkIn("backup")
+	if n := f.after(26 * time.Hour); n != 1 {
+		t.Fatalf("%d missed, want 1", n)
+	}
+	first := f.alertsOf("backup")[0]
+	if _, err := f.store.Apply(context.Background(), first.ID, alert.ActionAcknowledge, alert.System(), alert.Options{}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, sources := range [][]ingest.Source{f.sources[1:], f.sources} {
+		f.handler.SetSources(sources)
+		if err := f.beats.Apply(context.Background(), ingest.Heartbeats(sources)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// It is watched from its first check-in, as before it left.
+	if n := f.after(48 * time.Hour); n != 0 {
+		t.Errorf("%d missed before it checked in again, want none", n)
+	}
+	if res := f.checkIn("backup"); res.body["result"] != "resolved" || res.body["alert_id"] != first.ID {
+		t.Errorf("the first check-in after the return = %v, want the open alert resolved", res.body)
+	}
+	if res := f.checkIn("backup"); res.body["result"] != "checked_in" {
+		t.Errorf("the second check-in = %v", res.body)
+	}
+	if n := f.after(26 * time.Hour); n != 1 {
+		t.Fatalf("%d missed after the return, want 1", n)
+	}
+	alerts := f.alertsOf("backup")
+	if len(alerts) != 2 || alerts[0].Status != alert.StatusResolved || alerts[1].Status != alert.StatusFiring {
+		t.Fatalf("alerts = %+v, want the first resolved and a second firing", alerts)
+	}
+	if got := f.timeline(alerts[1].ID); !strings.HasPrefix(got, "fired ") {
+		t.Errorf("timeline of the second alert = %s, want it to begin with fired", got)
 	}
 }
