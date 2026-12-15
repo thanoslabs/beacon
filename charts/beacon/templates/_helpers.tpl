@@ -43,7 +43,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 {{- .Values.config.existingConfigMap }}
 {{- else if .Values.config.files }}
-{{- printf "%s-config" (include "beacon.fullname" . | trunc 56 | trimSuffix "-") }}
+{{- printf "%s-config-%s" (include "beacon.fullname" .) (toYaml .Values.config.files | sha256sum | trunc 10) }}
 {{- else }}
 {{- fail "Beacon needs a configuration: set config.files or config.existingConfigMap (docs/kubernetes.md)" }}
 {{- end }}

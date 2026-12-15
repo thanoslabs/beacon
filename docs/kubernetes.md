@@ -6,7 +6,7 @@ date: 2026-12-15
 
 A Helm chart installs Beacon on Kubernetes 1.25 or later. It brings a Deployment with probes, a Service, an optional Ingress, and what a Prometheus Operator and a Grafana need to watch Beacon.
 
-It does not bring Postgres, and it never asks for a secret: you create the Secrets, and give the chart their names.
+It does not bring Postgres. Secrets do not belong in its values: you create the Secrets, and give the chart their names.
 
 ## Before you start
 
@@ -56,7 +56,20 @@ It does not bring Postgres, and it never asks for a secret: you create the Secre
 
 A pod that does not start says why in its log: `kubectl --namespace beacon logs deployment/beacon`.
 
-A version of the chart installs the same version of Beacon. [`values.yaml`](https://github.com/thanoslabs/beacon/blob/main/charts/beacon/values.yaml) lists every value, or `helm show values oci://ghcr.io/thanoslabs/charts/beacon --version X.Y.Z`. Keep yours in a file, and use `--values my-values.yaml` in place of the `--set` flags.
+A version of the chart installs the same version of Beacon. [`values.yaml`](https://github.com/thanoslabs/beacon/blob/main/charts/beacon/values.yaml) lists every value, or `helm show values oci://ghcr.io/thanoslabs/charts/beacon --version X.Y.Z`. Keep yours in a file, and use `--values my-values.yaml` in place of the `--set` flags. A configuration in it is text, which the `|` makes of it:
+
+```yaml
+config:
+  files:
+    beacon.yaml: |
+      sources:
+        - name: alertmanager
+```
+
+Without the `|` the chart refuses it, because Helm rounds long numbers in YAML, such as the ID of a Discord channel.
+
+> [!warning] The configuration is stored unencrypted
+> `config.files` is in a ConfigMap and in Helm's record of the release, where everyone who may read those can see it. Refer to every secret with `{env: NAME}` or `{file: /path}`. That includes the headers of an outbound webhook, where an `Authorization` written as plain text would be stored as it is. The chart does not look into the files.
 
 ### Make it reachable
 
@@ -74,6 +87,9 @@ ingress:
 
 With a gateway or a load balancer of your own, leave the Ingress off and send traffic to the Service, port 8080.
 
+> [!warning] This publishes `/metrics` too
+> The metrics name your teams, schedules and integrations, and are open until Beacon has a token for them. Put `BEACON_METRICS_TOKEN` into the Secret of `secrets.existingSecret`, or let your proxy leave `/metrics` out. [[access#Who may use what]] says what outsiders need.
+
 ### Secrets in files
 
 A Secret can also be mounted, at `/etc/beacon-secrets`, for references such as `{file: /etc/beacon-secrets/slack-bot-token}`:
@@ -87,9 +103,20 @@ Beacon reads such a file again on a reload. A secret from an environment variabl
 
 ## Change the configuration
 
-**With `config.files`**, run `helm upgrade` with the changed file. The chart starts new pods with it and stops the old ones once the new ones are ready. A configuration that is not valid never becomes ready, so the old pods go on as before. Add `--wait`, so that Helm tells you, and `helm rollback beacon` takes the change back.
+**With `config.files`**, run `helm upgrade` with the changed file. The chart starts new pods with it and stops the old ones once the new ones are ready. A pod with a configuration that is not valid never becomes ready, so the old pods go on as before, also when one of them restarts. Add `--wait`, so that Helm tells you, and `helm rollback beacon` takes the change back.
 
-**With a ConfigMap of your own** (`config.existingConfigMap`), the chart does not see its content change. Either restart the pods with `kubectl rollout restart`, or let them reload without a restart:
+Each configuration has a ConfigMap of its own, named by its content, and the earlier ones stay. They are small, and can be removed when you like. This lists them, and then the one in use:
+
+```sh
+kubectl --namespace beacon get configmaps --sort-by .metadata.creationTimestamp \
+  --selector app.kubernetes.io/instance=beacon,app.kubernetes.io/component=configuration
+kubectl --namespace beacon get deployment beacon \
+  --output jsonpath='{.spec.template.spec.volumes[?(@.name=="config")].configMap.name}'
+```
+
+Delete the others with `kubectl --namespace beacon delete configmap <name>`, but not while an upgrade is unfinished or has failed: the old pods need theirs. `helm rollback` makes one again that it needs.
+
+**With a ConfigMap of your own** (`config.existingConfigMap`), run `beacon validate` before you change it: every pod that restarts reads the new content, and with a broken one none comes back. The chart does not see its content change. Either restart the pods with `kubectl rollout restart`, or let them reload without a restart:
 
 ```sh
 kubectl --namespace beacon get pods --selector app.kubernetes.io/name=beacon --output name \
@@ -106,12 +133,35 @@ helm upgrade beacon oci://ghcr.io/thanoslabs/charts/beacon --version X.Y.Z \
 ```
 
 - The new pod applies the database migrations before it is ready, and the old one goes on meanwhile. Back up the database first.
+- A pod that has not started after five minutes is restarted. When the notes of a release say that a migration can take longer, run it before the upgrade, with the image of the new version:
+
+  ```sh
+  kubectl --namespace beacon apply --filename - <<'YAML'
+  apiVersion: batch/v1
+  kind: Job
+  metadata:
+    name: beacon-migrate
+  spec:
+    backoffLimit: 0
+    template:
+      spec:
+        restartPolicy: Never
+        containers:
+          - name: migrate
+            image: ghcr.io/thanoslabs/beacon:X.Y.Z
+            args: [migrate]
+            envFrom:
+              - secretRef: {name: beacon-database}
+  YAML
+  kubectl --namespace beacon wait --for condition=complete --timeout 1h job/beacon-migrate
+  kubectl --namespace beacon delete job beacon-migrate
+  ```
 - `--reset-then-reuse-values` keeps the values you gave and takes the new defaults for the rest. With a values file, give the file instead.
 - **`helm rollback` does not take migrations back.** Read the notes of the releases between before you go to an older version.
 
 ## More than one replica
 
-`replicaCount` is 1. More are safe for Beacon: its state is in Postgres, and each timer and notification is claimed there, so nothing is sent twice because two replicas run. They help when Postgres is highly available too, and need connections: each replica opens up to `database.maxConns`, and an upgrade runs one replica more for a while.
+`replicaCount` is 1. More are safe for Beacon: its state is in Postgres, and each timer and notification is claimed there, so nothing is sent twice because two replicas run. They help when Postgres is highly available too, and need connections: each replica opens up to `database.maxConns`, which is the greater of 4 and the number of CPUs of its node unless you set it. Let Postgres accept twice what all replicas open together, because old and new ones run side by side during an upgrade.
 
 ## Watch Beacon
 
@@ -129,10 +179,15 @@ monitoring:
     enabled: true
 ```
 
-The labels are the ones by which your Prometheus selects its objects. The rules and the dashboard are those of [[metrics]], of the same version as Beacon. Send the alerts of these rules to a receiver that does not go through Beacon.
+The labels are the ones by which your Prometheus selects its objects. In the metrics, `instance` is the name of the pod, and there is no label `pod`: see [[metrics#Dashboard]]. The rules and the dashboard are those of [[metrics]], of the same version as Beacon. Send the alerts of these rules to a receiver that does not go through Beacon.
 
 When the metrics ask for a token, put `BEACON_METRICS_TOKEN` into the Secret of `secrets.existingSecret`, and name that Secret in `monitoring.serviceMonitor.tokenSecret.name`.
 
 ## Remove it
 
-`helm --namespace beacon uninstall beacon` removes what the chart made. Your Secrets and the database stay.
+`helm --namespace beacon uninstall beacon` removes what the chart made, except the configurations. Your Secrets and the database stay too. To remove the configurations:
+
+```sh
+kubectl --namespace beacon delete configmaps \
+  --selector app.kubernetes.io/instance=beacon,app.kubernetes.io/component=configuration
+```

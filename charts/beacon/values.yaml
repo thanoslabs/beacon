@@ -1,7 +1,8 @@
 # Values of the Beacon chart. docs/kubernetes.md walks through an install.
 #
-# No value here is a secret, and none is needed: every credential comes from
-# a Secret that you create, by name.
+# No secret belongs in these values, which Helm stores in the cluster as they
+# are: every credential comes from a Secret that you create, by name. The
+# chart cannot see a secret written into config.files or extraEnv.
 
 # How many replicas run.
 #
@@ -33,18 +34,30 @@ database:
   # Required: the name of a Secret that holds it, and the key it is under.
   existingSecret: ""
   key: BEACON_DATABASE_URL
-  # The most connections each replica opens. Empty means Beacon's default.
+  # The most connections each replica opens. Empty means the greater of 4 and
+  # the number of CPUs of the node, which can be a lot.
   maxConns: null
 
 # The configuration files (docs/configuration.md).
 config:
-  # Files by name, each as text or as plain YAML. From the files you have:
+  # Files by name, each as text. From the files you have:
   #   helm install ... --set-file 'config.files.beacon\.yaml=beacon.yaml'
+  # or in a values file, with the | that makes it text:
+  #   files:
+  #     beacon.yaml: |
+  #       sources: [...]
+  # YAML in place of text is refused: Helm would round long numbers in it,
+  # such as the ID of a Discord channel.
+  #
+  # They are stored unencrypted, in a ConfigMap and in Helm's record of the
+  # release. Refer to secrets with {env: NAME} or {file: /path}.
+  #
   # A change to them is rolled out: new pods start with it, and the old ones
-  # stay when it is not valid.
+  # stay, with their own configuration, when it is not valid.
   files: {}
   # The name of a ConfigMap of your own in place of files. The chart cannot
-  # see when its content changes: restart or signal the pods yourself.
+  # see when its content changes: restart or signal the pods yourself. Check
+  # a change with "beacon validate" first: any pod that restarts reads it.
   existingConfigMap: ""
 
 # The secrets that the configuration refers to.
@@ -57,7 +70,8 @@ secrets:
   existingFileSecret: ""
 
 # More environment variables for Beacon's process settings, as in a pod, such
-# as {name: BEACON_LOG_LEVEL, value: debug}. For a secret use valueFrom.
+# as {name: BEACON_LOG_LEVEL, value: debug}. A secret needs valueFrom, and
+# the chart refuses BEACON_DATABASE_URL and BEACON_METRICS_TOKEN without it.
 extraEnv: []
 
 service:
@@ -70,7 +84,8 @@ ingress:
   className: ""
   annotations: {}
   # Each host serves all of Beacon, which people and chat services reach by
-  # the address in auth.public_url of the configuration.
+  # the address in auth.public_url of the configuration. That includes
+  # /metrics: set BEACON_METRICS_TOKEN in the Secret of secrets.existingSecret.
   hosts: []
   #   - beacon.example.com
   tls: []

@@ -1,17 +1,19 @@
 {{- if .Values.config.files }}
+# Every configuration has a ConfigMap of its own, named by its content, and
+# an upgrade leaves the earlier ones in place. With one that is overwritten,
+# a broken configuration would reach the old pods too: each keeps running
+# only until it restarts, and then none is left.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ include "beacon.configMap" . }}
   labels:
     {{- include "beacon.labels" . | nindent 4 }}
+    app.kubernetes.io/component: configuration
+  annotations:
+    # docs/kubernetes.md says how to remove the ones no longer used.
+    helm.sh/resource-policy: keep
+immutable: true
 data:
-  {{- range $name, $content := .Values.config.files }}
-  {{ $name | quote }}: |
-    {{- if kindIs "string" $content }}
-    {{- $content | nindent 4 }}
-    {{- else }}
-    {{- toYaml $content | nindent 4 }}
-    {{- end }}
-  {{- end }}
+  {{- toYaml .Values.config.files | nindent 2 }}
 {{- end }}

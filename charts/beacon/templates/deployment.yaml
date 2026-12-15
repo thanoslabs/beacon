@@ -14,7 +14,8 @@ spec:
     rollingUpdate:
       # An old pod stays until a new one is ready, so that alerts are taken
       # during an upgrade and a configuration that is not valid replaces
-      # nothing.
+      # nothing. An old pod that restarts meanwhile finds its own
+      # configuration: see configmap.yaml.
       maxUnavailable: 0
       maxSurge: 1
   template:
@@ -24,14 +25,10 @@ spec:
         {{- with .Values.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+      {{- with .Values.podAnnotations }}
       annotations:
-        {{- if .Values.config.files }}
-        # Changed files start new pods.
-        checksum/config: {{ toYaml .Values.config.files | sha256sum }}
-        {{- end }}
-        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
-        {{- end }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "beacon.serviceAccountName" . }}
       automountServiceAccountToken: false
@@ -42,8 +39,9 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      # Requests and then deliveries in progress get to finish.
-      terminationGracePeriodSeconds: 75
+      # The preStop hook, and then requests and deliveries in progress, get
+      # to finish.
+      terminationGracePeriodSeconds: 80
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -85,6 +83,14 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+          # Beacon closes its listener as soon as it is told to stop, and
+          # requests still arrive until every node knows that the pod is
+          # going. The command is in the image; the sleep action of
+          # Kubernetes itself is not in every version the chart supports.
+          lifecycle:
+            preStop:
+              exec:
+                command: [sleep, "5"]
           # Migrations run before Beacon listens, and a large one takes its
           # time: five minutes pass before a start counts as stuck.
           startupProbe:
@@ -117,6 +123,7 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
+        # Changed files have another name, which starts new pods.
         - name: config
           configMap:
             name: {{ include "beacon.configMap" . }}

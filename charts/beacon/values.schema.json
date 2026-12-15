@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Values of the Beacon chart",
-  "description": "Values that are not listed are refused, so that a typing mistake or a secret written into the values is noticed.",
+  "description": "Values that are not listed are refused, so that a typing mistake is noticed, and so is a secret written where its name belongs.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -70,10 +70,7 @@
             "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*\\.ya?ml$"
           },
           "additionalProperties": {
-            "type": [
-              "string",
-              "object"
-            ]
+            "type": "string"
           }
         },
         "existingConfigMap": {
@@ -99,7 +96,27 @@
         "type": "object",
         "required": [
           "name"
-        ]
+        ],
+        "if": {
+          "properties": {
+            "name": {
+              "enum": [
+                "BEACON_DATABASE_URL",
+                "BEACON_METRICS_TOKEN"
+              ]
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "valueFrom"
+          ],
+          "not": {
+            "required": [
+              "value"
+            ]
+          }
+        }
       }
     },
     "service": {

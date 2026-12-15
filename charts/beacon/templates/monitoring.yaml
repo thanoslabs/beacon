@@ -22,6 +22,15 @@ spec:
         # release is called.
         - targetLabel: job
           replacement: beacon
+        # Every replica reports the same global metrics, and the rules and
+        # the dashboard take one of them with "max without (instance)". So
+        # replicas must differ in the instance alone: it becomes the name of
+        # the pod, and the label that the operator adds for it goes. Its
+        # label "service" goes too, because Beacon has a label of that name.
+        - sourceLabels: [__meta_kubernetes_pod_name]
+          targetLabel: instance
+        - action: labeldrop
+          regex: pod|service
       {{- if .tokenSecret.name }}
       authorization:
         type: Bearer

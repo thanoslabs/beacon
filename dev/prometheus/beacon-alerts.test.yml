@@ -46,6 +46,36 @@ tests:
       - eval_time: 2h
         alertname: BeaconScheduleNotCovered
 
+  # Replicas that differ in a label besides the instance, such as the pod
+  # that the Prometheus Operator adds: 60 notifications are counted twice and
+  # the rule fires falsely. This is why the ServiceMonitor of the Helm chart
+  # drops that label.
+  - interval: 1m
+    input_series:
+      - series: 'beacon_notifications_pending{instance="a", pod="beacon-a", integration="slack"}'
+        values: '60x60'
+      - series: 'beacon_notifications_pending{instance="b", pod="beacon-b", integration="slack"}'
+        values: '60x60'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: BeaconNotificationQueueGrowing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "120 notifications are waiting"
+              description: "More than 100 notifications have been waiting in Beacon's queue for ten minutes. Raise --notification-workers or add a replica if deliveries are slow rather than failing."
+
+  # The same replicas as the chart has them scraped.
+  - interval: 1m
+    input_series:
+      - series: 'beacon_notifications_pending{instance="beacon-a", integration="slack"}'
+        values: '60x60'
+      - series: 'beacon_notifications_pending{instance="beacon-b", integration="slack"}'
+        values: '60x60'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: BeaconNotificationQueueGrowing
+
   # Notifications are given up, the queue backs up, and a source that was
   # sending goes quiet.
   - interval: 1m

@@ -55,6 +55,19 @@ lint() {
   refuses "ingress.hosts needs at least one host" "${values[@]}" --set ingress.enabled=true
   # A secret has no place in the values.
   refuses "additional properties 'url' not allowed" "${values[@]}" --set database.url=postgres://u:p@h/d
+  local name
+  for name in BEACON_DATABASE_URL BEACON_METRICS_TOKEN; do
+    refuses "missing property 'valueFrom'" "${values[@]}" --set "extraEnv[0].name=$name" --set "extraEnv[0].value=secret"
+  done
+  helm template beacon "$chart" "${values[@]}" --set 'extraEnv[0].name=BEACON_METRICS_TOKEN' \
+    --set 'extraEnv[0].valueFrom.secretKeyRef.name=mine' --set 'extraEnv[0].valueFrom.secretKeyRef.key=token' > /dev/null
+  # Helm rounds the numbers of YAML: a configuration has to be text, and then
+  # arrives as it was written.
+  printf 'config: {files: {beacon.yaml: {channel: 1098765432109876543}}}\n' > "$work/yaml.yaml"
+  refuses "want string" --set database.existingSecret=db --values "$work/yaml.yaml"
+  printf 'config:\n  files:\n    beacon.yaml: |\n      channel: 1098765432109876543\n' > "$work/text.yaml"
+  helm template beacon "$chart" --set database.existingSecret=db --values "$work/text.yaml" > "$work/output"
+  grep --quiet 'channel: 1098765432109876543$' "$work/output" || fail "the chart changes the configuration"
 
   # The package holds the rules and the dashboard themselves, not links.
   helm package "$chart" --destination "$work" --version 1.2.3 --app-version 1.2.3 > /dev/null
@@ -65,6 +78,9 @@ lint() {
   got="$(grep -c '^ *- alert:' "$work/rendered.yaml")"
   test "$want" = "$got" || fail "the package has $got of $want alerting rules"
   echo "ok    the package holds $got alerting rules and the dashboard"
+  # What makes the replicas differ in the instance alone; the unit tests of
+  # the rules show what happens otherwise.
+  grep --quiet 'regex: pod|service$' "$work/rendered.yaml" || fail "the ServiceMonitor keeps the label pod"
 }
 
 install() {
@@ -149,9 +165,33 @@ install() {
     fail "the upgrade to a broken configuration succeeded"
   fi
   kubectl get pods
-  test "$(kubectl get deployment/beacon --output 'jsonpath={.status.availableReplicas}')" = "2" || fail "the broken configuration took replicas away"
+  available() { kubectl get deployment/beacon --output 'jsonpath={.status.availableReplicas}'; }
+  test "$(available)" = "2" || fail "the broken configuration took replicas away"
+  # An old pod that goes away now is replaced by one with the old files.
+  local old
+  old="$(kubectl get pods --selector app.kubernetes.io/name=beacon --no-headers | awk '$2 == "1/1" {print $1; exit}')"
+  kubectl delete pod "$old" --wait
+  for _ in $(seq 1 90); do
+    if [ "$(available)" = "2" ]; then break; fi
+    sleep 1
+  done
+  kubectl get pods
+  test "$(available)" = "2" || fail "an old pod that restarts does not come back after a broken upgrade"
   helm rollback beacon --wait --timeout 180s
   helm test beacon
+  beacon grep -q 'name: renamed' /etc/beacon/beacon.yaml || fail "the rollback did not bring the configuration back"
+
+  echo "== upgrade: back to the first configuration, whose ConfigMap is still there"
+  helm upgrade beacon "$chart" "${values[@]}" "${image[@]}" --set replicaCount=2 --wait --timeout 180s
+  alone 2
+  beacon grep -q 'name: default$' /etc/beacon/beacon.yaml || fail "the pods do not have the first configuration"
+  local configurations=(--selector app.kubernetes.io/instance=beacon,app.kubernetes.io/component=configuration)
+  test "$(kubectl get configmaps "${configurations[@]}" --output name | wc -l)" -eq 3 || fail "an earlier configuration is gone"
+
+  echo "== migrate before an upgrade, as the guide says"
+  sed -n "/<<'YAML'\$/,/^ *YAML\$/p" docs/kubernetes.md | sed -e '1d;$d' -e 's|image: .*|image: beacon:chart-check|' | kubectl create --filename -
+  kubectl wait --for condition=complete --timeout 120s job/beacon-migrate
+  kubectl delete job beacon-migrate
 
   echo "== reload: a ConfigMap of the operator's own, and a signal"
   kubectl create configmap mine --from-file "beacon.yaml=$work/changed.yaml"
@@ -167,6 +207,8 @@ install() {
   for _ in $(seq 1 30); do
     if kubectl logs deployment/beacon | grep '"msg":"configuration reloaded"'; then
       helm uninstall beacon --wait
+      # The configurations stay, and the guide says how to remove them.
+      kubectl delete configmaps "${configurations[@]}"
       return
     fi
     sleep 1
