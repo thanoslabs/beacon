@@ -452,7 +452,7 @@ A unique index on (`source_id`, `fingerprint`) for rows whose status is not `res
 | `occurred_at` | `timestamptz` | |
 | `data` | `jsonb` | Details specific to the type |
 
-**`heartbeats`**: `source_id` (primary key), `last_check_in_at`, `due_at`, `missed_alert_id`. One row per heartbeat source that has checked in; before the first check-in there is none, which is why such a heartbeat is never missed. `due_at` is the timer, claimed with `SELECT ... FOR UPDATE SKIP LOCKED` in the transaction that opens the alert, like the timers of groups and escalations. It is null exactly while the heartbeat is missed, when `missed_alert_id` names the alert. A row is deleted when its source leaves the configuration.
+**`heartbeats`**: `source_id` (primary key), `last_check_in_at`, `due_at`, `missed_alert_id`. One row per heartbeat source that has checked in; before the first check-in there is none, which is why such a heartbeat is never missed. `due_at` is the timer, claimed with `SELECT ... FOR UPDATE SKIP LOCKED` in the transaction that opens the alert, like the timers of groups and escalations. It is null exactly while the heartbeat is missed, when `missed_alert_id` names the alert. A row is deleted when its source leaves the configuration, unless the heartbeat is missed at that moment: that row stays, so that the next check-in resolves the alert if the source returns.
 
 **`silences`**: `id`, `matchers` (`jsonb`: list of label, operator, value), `starts_at`, `ends_at`, `created_by`, `created_by_token`, `comment`, `created_at`. Expiring a silence early sets `ends_at` to now, and `starts_at` too when the silence had not begun.
 
