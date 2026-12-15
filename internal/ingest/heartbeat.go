@@ -14,6 +14,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/config"
 	"github.com/thanoslabs/beacon/internal/heartbeat"
 	"github.com/thanoslabs/beacon/internal/postgres"
+	"github.com/thanoslabs/beacon/internal/progress"
 )
 
 // This file is the heartbeat source: whatever posts to its endpoint checks
@@ -118,7 +119,7 @@ func saysResolved(body []byte) bool {
 
 // RunHeartbeats opens alerts for missed heartbeats until ctx is cancelled.
 // Several replicas may run it at once; see heartbeat.Store.MissDue.
-func (h *Handler) RunHeartbeats(ctx context.Context, interval time.Duration) {
+func (h *Handler) RunHeartbeats(ctx context.Context, interval time.Duration, worker *progress.Worker) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -127,7 +128,7 @@ func (h *Handler) RunHeartbeats(ctx context.Context, interval time.Duration) {
 			return
 		case <-ticker.C:
 		}
-		if _, err := h.MissHeartbeats(ctx); err != nil && ctx.Err() == nil {
+		if _, err := h.missHeartbeats(ctx, worker); err != nil && ctx.Err() == nil {
 			h.logger.ErrorContext(ctx, "look for missed heartbeats", slog.Any("error", err))
 		}
 	}
@@ -135,7 +136,9 @@ func (h *Handler) RunHeartbeats(ctx context.Context, interval time.Duration) {
 
 // MissHeartbeats opens an alert for every heartbeat whose time has run out,
 // and reports how many it opened.
-func (h *Handler) MissHeartbeats(ctx context.Context) (int, error) {
+func (h *Handler) MissHeartbeats(ctx context.Context) (int, error) { return h.missHeartbeats(ctx, nil) }
+
+func (h *Handler) missHeartbeats(ctx context.Context, worker *progress.Worker) (int, error) {
 	byID := map[string]Source{}
 	var known []heartbeat.Heartbeat
 	for _, s := range *h.sources.Load() {
@@ -144,7 +147,7 @@ func (h *Handler) MissHeartbeats(ctx context.Context) (int, error) {
 			known = append(known, s.heartbeat())
 		}
 	}
-	return h.heartbeats.MissDue(ctx, known, func(ctx context.Context, tx pgx.Tx, m heartbeat.Miss) (string, error) {
+	return h.heartbeats.MissDue(ctx, known, worker, func(ctx context.Context, tx pgx.Tx, m heartbeat.Miss) (string, error) {
 		return h.missed(ctx, tx, byID[m.SourceID], m)
 	})
 }

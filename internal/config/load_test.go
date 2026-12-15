@@ -226,8 +226,9 @@ routing:
 auth:
   public_url: https://beacon.example.com
   oidc: {client_secret: inline-secret-marker-3e9a, tenant: x}
+dead_mans_switch: {url: "https://hc-ping.com/inline-secret-marker-3e9a", interval: often, method: POST}
 `,
-		"e.yaml": "auth: {public_url: \"https://beacon.example.com\"}\n",
+		"e.yaml": "auth: {public_url: \"https://beacon.example.com\"}\ndead_mans_switch: {url: {env: A}, interval: 1m}\n",
 		"c.yaml": "sources: [\n",
 		"d.yaml": "teams: []\n---\nteams: []\n",
 	})
@@ -259,9 +260,13 @@ auth:
 		`b.yaml:18: routing: routing is already defined in ` + filepath.Join(dir, "a.yaml") + `; its rules are ordered, so the whole block must be in one file`,
 		`b.yaml:21: auth: oidc.client_secret: secrets are never written inline; use {env: NAME} or {file: /path}`,
 		`b.yaml:21: auth: oidc.tenant: unknown field`,
+		`b.yaml:22: dead_mans_switch: interval: "often" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
+		`b.yaml:22: dead_mans_switch: method: unknown field`,
+		`b.yaml:22: dead_mans_switch: url: secrets are never written inline; use {env: NAME} or {file: /path}`,
 		`c.yaml:1: invalid YAML: did not find expected node content`,
 		`d.yaml: the file holds more than one YAML document; use one document per file`,
 		`e.yaml:1: auth: auth is already defined in ` + filepath.Join(dir, "b.yaml") + `; it is one group of settings, so it must be in one file`,
+		`e.yaml:2: dead_mans_switch: dead_mans_switch is already defined in ` + filepath.Join(dir, "b.yaml") + `; there is one`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("errors:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

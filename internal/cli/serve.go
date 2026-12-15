@@ -17,6 +17,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/alert"
 	"github.com/thanoslabs/beacon/internal/api"
 	"github.com/thanoslabs/beacon/internal/auth"
+	"github.com/thanoslabs/beacon/internal/deadman"
 	"github.com/thanoslabs/beacon/internal/discord"
 	"github.com/thanoslabs/beacon/internal/heartbeat"
 	"github.com/thanoslabs/beacon/internal/identity"
@@ -25,6 +26,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/metrics"
 	"github.com/thanoslabs/beacon/internal/notify"
 	"github.com/thanoslabs/beacon/internal/postgres"
+	"github.com/thanoslabs/beacon/internal/progress"
 	"github.com/thanoslabs/beacon/internal/schedule"
 	"github.com/thanoslabs/beacon/internal/server"
 	"github.com/thanoslabs/beacon/internal/silence"
@@ -182,6 +184,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 	alertMetrics := metrics.NewAlerts()
 	alerts.Observe(observeAlerts(alertMetrics))
 	state := &installState{pool: pool, pipeline: pipeline, alerts: alerts, schedules: schedules, metrics: alertMetrics}
+	workers := progress.NewTracker()
 	prov := &provisioner{
 		logger: logger, pool: pool, path: cfgPath, getenv: e.getenv, slackAPIURL: slackAPIURL, discordAPIURL: discordAPIURL,
 		ingest:              ingest.New(logger, alerts, nil),
@@ -190,6 +193,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 		discordInteractions: discord.NewInteractions(logger, alerts),
 		discordCommands:     discord.NewCommands(logger),
 		pipeline:            pipeline,
+		deadMan:             deadman.New(logger, pool, workers),
 		people:              directory,
 		auth:                signIn,
 		silences:            silence.NewHandler(logger, silences),
@@ -209,6 +213,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 	prov.registerMetrics(registry)
 	prov.ingest.RegisterMetrics(registry)
 	pipeline.RegisterMetrics(registry)
+	prov.deadMan.RegisterMetrics(registry)
 	// What is true of the whole install is read from Postgres when the
 	// metrics are scraped, within a bound, so that a slow database costs a
 	// scrape two seconds and never hangs it.
@@ -222,7 +227,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 	// skipped members are counted again, and the user's chat accounts are
 	// looked for without waiting.
 	prov.auth.AfterSignIn(func(ctx context.Context) {
-		schedules.AdvanceAndReport(ctx, logger)
+		_ = schedules.AdvanceAndReport(ctx, logger) // logged; the worker tries again
 		prov.refreshSkipped(ctx)
 		linker.Kick()
 	})
@@ -240,36 +245,62 @@ func runServe(ctx context.Context, e env, args []string) error {
 	signal.Notify(hangup, syscall.SIGHUP)
 	defer signal.Stop(hangup)
 
-	// Background work stops with the server: it watches the same context.
-	var background sync.WaitGroup
-	background.Go(func() { pipeline.Run(ctx) })
-	background.Go(func() { pipeline.RunGroups(ctx, notify.DefaultGroupPollInterval) })
-	background.Go(func() { pipeline.RunEscalations(ctx, notify.DefaultEscalationPollInterval) })
-	background.Go(func() { prov.ingest.RunHeartbeats(ctx, heartbeat.DefaultPollInterval) })
-	background.Go(func() { alerts.RunSnoozeExpiry(ctx, logger, snoozeExpiryInterval) })
-	background.Go(func() { schedules.Run(ctx, logger, scheduleInterval) })
-	background.Go(func() { linker.Run(ctx, identity.DefaultInterval) })
-	background.Go(func() { prov.discordCommands.Run(ctx, discord.DefaultCommandInterval) })
-	background.Go(func() { sessions.RunCleanup(ctx, logger, sessionCleanupInterval) })
-	background.Go(func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-hangup:
-				// The outcome is logged and counted by reload.
-				_ = prov.reload(ctx, "signal")
+	// The workers that an alert depends on to reach someone report their
+	// progress, which is what the dead man's switch asks about.
+	var (
+		deliveries  = workers.Worker("notification delivery")
+		groups      = workers.Worker("group notifications")
+		escalations = workers.Worker("escalation steps")
+		heartbeats  = workers.Worker("missed heartbeats")
+		snoozes     = workers.Worker("snooze expiry")
+		handoffs    = workers.Worker("schedule handoffs")
+	)
+	err = serveWith(ctx, srv.Serve,
+		func(ctx context.Context) { pipeline.Run(ctx, deliveries) },
+		func(ctx context.Context) { pipeline.RunGroups(ctx, notify.DefaultGroupPollInterval, groups) },
+		func(ctx context.Context) {
+			pipeline.RunEscalations(ctx, notify.DefaultEscalationPollInterval, escalations)
+		},
+		func(ctx context.Context) { prov.ingest.RunHeartbeats(ctx, heartbeat.DefaultPollInterval, heartbeats) },
+		func(ctx context.Context) { alerts.RunSnoozeExpiry(ctx, logger, snoozeExpiryInterval, snoozes) },
+		func(ctx context.Context) { schedules.Run(ctx, logger, scheduleInterval, handoffs) },
+		func(ctx context.Context) { prov.deadMan.Run(ctx) },
+		func(ctx context.Context) { linker.Run(ctx, identity.DefaultInterval) },
+		func(ctx context.Context) { prov.discordCommands.Run(ctx, discord.DefaultCommandInterval) },
+		func(ctx context.Context) { sessions.RunCleanup(ctx, logger, sessionCleanupInterval) },
+		func(ctx context.Context) {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-hangup:
+					// The outcome is logged and counted by reload.
+					_ = prov.reload(ctx, "signal")
+				}
 			}
-		}
-	})
-
-	err = srv.Serve(ctx)
-	background.Wait()
+		},
+	)
 	if err != nil {
 		return err
 	}
 	logger.Info("beacon stopped")
 	return nil
+}
+
+// serveWith runs the background work beside serve and returns the error of
+// serve once everything has stopped. The work stops with the server, also
+// when the server fails by itself: otherwise the process would stay, take
+// no alerts, and go on telling the dead man's switch that all is well.
+func serveWith(ctx context.Context, serve func(context.Context) error, work ...func(context.Context)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	var background sync.WaitGroup
+	for _, w := range work {
+		background.Go(func() { w(ctx) })
+	}
+	err := serve(ctx)
+	cancel()
+	background.Wait()
+	return err
 }
 
 // migrateOnStart applies pending migrations. It is safe when several replicas

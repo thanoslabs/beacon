@@ -121,7 +121,7 @@ receivers:
 - **`send_resolved: false`**, because the end of `Watchdog` is the opposite of a check-in. Beacon ignores a notification that says `resolved` in any case.
 - Put this route before the one that sends everything to Beacon ([[alertmanager]]).
 
-To watch the rest of the way, from Beacon to the people, see [[metrics#Alerting on Beacon itself]].
+To watch the rest of the way, from Beacon to the people, see [[metrics#Alerting on Beacon itself]]. To hear of it when Beacon itself is down, see [[dead-mans-switch]].
 
 ## Metrics
 

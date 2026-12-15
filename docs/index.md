@@ -17,6 +17,7 @@ Link between pages with Obsidian-style `[[wikilinks]]`.
 - [[grafana]]: send the alerts of Grafana alerting to Beacon
 - [[webhook]]: send alerts to Beacon as JSON over HTTP
 - [[heartbeats]]: page when a cron job, a backup or a Prometheus stops checking in
+- [[dead-mans-switch]]: have an outside service tell you when Beacon itself is down
 - [[slack]]: set up the Slack app and send alerts to a channel
 - [[discord]]: set up the Discord application and send alerts to a channel
 - [[email]]: send alerts as email over SMTP

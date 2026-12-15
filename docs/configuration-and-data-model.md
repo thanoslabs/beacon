@@ -168,6 +168,10 @@ auth:
 
 The first version of this design listed the identity provider client under process settings. It moved into the files because issue 19 asks for it there, and because it then follows the same review, validation and reload as everything else.
 
+### Dead man's switch
+
+`dead_mans_switch` (`url`, a secret reference, and `interval`) is one group of settings like `auth`, and is not copied into the database. Nothing about it is stored: whether a replica is healthy is a fact about that process. [[dead-mans-switch]] describes it.
+
 ### Worked example
 
 ```yaml

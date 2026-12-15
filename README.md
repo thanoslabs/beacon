@@ -30,7 +30,7 @@ Open <http://localhost:8080>, sign in with the password `local-development-passw
 - **Escalation**: multi-step policies with timeouts that page the person on call, teams and channels, and repeat until someone responds.
 - **Notifications**: Slack, Discord, email and signed outbound webhooks, with retries and a timeline of every attempt. Acknowledge, snooze and resolve from Slack and Discord.
 - **A web interface and an API**: alerts, who is on call, overrides, silences, and what the configuration defines; sign-in through any OpenID Connect provider, and [API tokens](docs/access.md#api-tokens). The API has an [OpenAPI description](docs/api-reference.md).
-- **Metrics**: a Prometheus [`/metrics`](docs/metrics.md) endpoint for how Beacon runs and how alerts are handled, with alerting rules and a Grafana dashboard to copy.
+- **Metrics**: a Prometheus [`/metrics`](docs/metrics.md) endpoint for how Beacon runs and how alerts are handled, with alerting rules and a Grafana dashboard to copy. A [dead man's switch](docs/dead-mans-switch.md) outside Beacon is pinged while Beacon is healthy.
 - **Configuration as code**: sources, routing, policies, teams and schedules are [YAML files](docs/configuration.md), checked by `beacon validate` and reloaded without a restart.
 
 What is planned and not built, such as SMS, voice calls and a Helm chart, is listed in the [quickstart guide](docs/quickstart.md#what-is-not-in-this-release) and in the [requirements](docs/requirements.md).

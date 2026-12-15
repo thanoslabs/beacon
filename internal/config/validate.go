@@ -349,6 +349,9 @@ func (c Config) validate(v *validator) {
 	if a := c.Auth; a != nil {
 		a.validate(object{v: v, origin: a.Origin, label: kindAuth})
 	}
+	if d := c.DeadMansSwitch; d != nil {
+		d.validate(object{v: v, origin: d.Origin, label: kindSwitch})
+	}
 
 	if r := c.Routing; r != nil {
 		o := object{v: v, origin: r.Origin, label: kindRouting}
@@ -416,6 +419,25 @@ const (
 	minSessionLifetime = time.Minute
 	maxSessionLifetime = 30 * Day
 )
+
+// minSwitchInterval is the shortest interval between pings, out of regard
+// for the service that takes them.
+const minSwitchInterval = Duration(10 * time.Second)
+
+func (d DeadMansSwitch) validate(o object) {
+	o.required("url", d.URL)
+	// The value is checked only once it has been read, and never repeated:
+	// it is a secret.
+	if d.URL.IsSet() {
+		u, err := url.Parse(d.URL.Reveal())
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			o.errorf("url", "must be an http or https URL")
+		}
+	}
+	if d.Interval < minSwitchInterval {
+		o.errorf("interval", "is required, and must be at least %s", minSwitchInterval)
+	}
+}
 
 func (a Auth) validate(o object) {
 	public, err := url.Parse(a.PublicURL)

@@ -20,6 +20,7 @@ var secretSettings = map[string]string{
 	"BEACON_HOOK_SIGNING_SECRET":  "hook-signing-secret-marker-4d1a",
 	"BEACON_OIDC_CLIENT_SECRET":   "client-secret-marker-93fa",
 	"BEACON_METRICS_TOKEN":        "metrics-token-marker-8b1d",
+	"BEACON_DEAD_MANS_SWITCH_URL": "http://127.0.0.1:1/switch-marker-2f6c",
 	// A bcrypt hash of a password that is used nowhere. The hash is a
 	// credential too: it must not be printed either.
 	"BEACON_BOOTSTRAP_ADMIN_PASSWORD_HASH": "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W",
@@ -42,7 +43,7 @@ const secretsConfig = slackConfig + `  - name: email
 
 // secretMarkers are the substrings that must never be printed.
 var secretMarkers = []string{"db-pass-marker-1f9a", "source-token-marker-7c2e41d0", "bot-token-marker-55d1", "signing-secret-marker-e07b",
-	"smtp-password-marker-6a3d", "discord-token-marker-0c8f", "hook-marker-b7e2", "hook-signing-secret-marker-4d1a", "client-secret-marker-93fa", "metrics-token-marker-8b1d", "2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"}
+	"smtp-password-marker-6a3d", "discord-token-marker-0c8f", "hook-marker-b7e2", "hook-signing-secret-marker-4d1a", "client-secret-marker-93fa", "metrics-token-marker-8b1d", "switch-marker-2f6c", "2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"}
 
 func assertNoSecrets(t *testing.T, what, out string, markers ...string) {
 	t.Helper()
@@ -67,6 +68,7 @@ func TestSecretsAreNeverPrinted(t *testing.T) {
   public_url: https://beacon.example.com
   oidc: {issuer: "http://127.0.0.1:1/idp", client_id: beacon, client_secret: {env: BEACON_OIDC_CLIENT_SECRET}}
   bootstrap_admin: {password_hash: {env: BEACON_BOOTSTRAP_ADMIN_PASSWORD_HASH}}
+dead_mans_switch: {url: {env: BEACON_DEAD_MANS_SWITCH_URL}, interval: 1m}
 `
 	good := writeConfig(t, head+extra+"escalation_policies:"+tail)
 	// A configuration with mistakes next to its secrets.

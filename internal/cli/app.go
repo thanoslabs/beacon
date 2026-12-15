@@ -20,6 +20,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/api"
 	"github.com/thanoslabs/beacon/internal/auth"
 	"github.com/thanoslabs/beacon/internal/config"
+	"github.com/thanoslabs/beacon/internal/deadman"
 	"github.com/thanoslabs/beacon/internal/discord"
 	"github.com/thanoslabs/beacon/internal/email"
 	"github.com/thanoslabs/beacon/internal/heartbeat"
@@ -62,6 +63,8 @@ type provisioner struct {
 	// its type, which decides whose interactions a request is checked as.
 	integrationTypes atomic.Pointer[map[string]string]
 	pipeline         *notify.Pipeline
+	// deadMan pings the external dead man's switch.
+	deadMan *deadman.Switch
 	// people is the directory the escalation engine asks. It is told which
 	// integrations reach a person by email address.
 	people   *people
@@ -285,6 +288,9 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 	p.applyRouting(ctx, cfg, router)
 	p.applyNotifications(ctx, cfg, rows.IDs)
 	p.auth.Configure(ctx, cfg.Auth, cfg.Teams)
+	if p.deadMan != nil {
+		p.deadMan.Configure(cfg.DeadMansSwitch)
+	}
 	p.warnLocalCredentials(ctx, cfg)
 	p.successful.Set(1)
 	p.lastOK.SetToCurrentTime()

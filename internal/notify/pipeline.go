@@ -19,6 +19,7 @@ import (
 
 	"github.com/thanoslabs/beacon/internal/alert"
 	"github.com/thanoslabs/beacon/internal/metrics"
+	"github.com/thanoslabs/beacon/internal/progress"
 )
 
 // Config holds the pipeline settings. Zero values take the defaults.
@@ -258,15 +259,18 @@ type Target struct {
 // are in progress then finish, bounded by SendTimeout, before Run returns:
 // abandoning a request the service may already have accepted would send the
 // message twice.
-func (p *Pipeline) Run(ctx context.Context) {
+//
+// The deliverers share worker. A delivery is completed once its attempt is on
+// record, whatever the service answered.
+func (p *Pipeline) Run(ctx context.Context, worker *progress.Worker) {
 	var wg sync.WaitGroup
 	for range p.cfg.Workers {
-		wg.Go(func() { p.work(ctx) })
+		wg.Go(func() { p.work(ctx, worker) })
 	}
 	wg.Wait()
 }
 
-func (p *Pipeline) work(ctx context.Context) {
+func (p *Pipeline) work(ctx context.Context, worker *progress.Worker) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
@@ -282,9 +286,10 @@ func (p *Pipeline) work(ctx context.Context) {
 				p.logger.ErrorContext(ctx, "claim notification", slog.Any("error", err))
 			}
 			if err != nil || !ok {
+				worker.Report(false, err)
 				break
 			}
-			p.deliver(ctx, n)
+			worker.Report(true, p.deliver(ctx, n))
 		}
 		timer.Reset(p.cfg.PollInterval)
 	}
@@ -321,8 +326,16 @@ func (p *Pipeline) claim(ctx context.Context) (n Notification, ok bool, err erro
 	return n, err == nil, err
 }
 
-// deliver makes one attempt and records it.
-func (p *Pipeline) deliver(ctx context.Context, n Notification) {
+// ownFault is an error of Beacon's own while it prepared a notification, as
+// opposed to a refusal by the service.
+type ownFault struct{ error }
+
+func (e ownFault) Unwrap() error { return e.error }
+
+// deliver makes one attempt and records it. Its error is a failure of
+// Beacon: the notification could not be prepared, or the attempt could not be
+// recorded. A service that refuses the message is not one.
+func (p *Pipeline) deliver(ctx context.Context, n Notification) error {
 	// Not cancelled by shutdown; see Run.
 	ctx = context.WithoutCancel(ctx)
 	sendCtx, cancel := context.WithTimeout(ctx, p.cfg.SendTimeout)
@@ -348,7 +361,13 @@ func (p *Pipeline) deliver(ctx context.Context, n Notification) {
 		// The claim runs out and the notification is tried again. If this
 		// attempt was delivered, that sends the message a second time.
 		p.logger.ErrorContext(ctx, "record notification attempt", slog.String("notification_id", n.ID), slog.Any("error", err))
+		return err
 	}
+	if fault := (ownFault{}); errors.As(sendErr, &fault) {
+		p.logger.ErrorContext(ctx, "prepare notification", slog.String("notification_id", n.ID), slog.Any("error", sendErr))
+		return sendErr
+	}
+	return nil
 }
 
 func (p *Pipeline) send(ctx context.Context, n Notification) (ref string, err error) {
@@ -358,28 +377,28 @@ func (p *Pipeline) send(ctx context.Context, n Notification) (ref string, err er
 	}
 	m := Message{Notification: n}
 	if m.Group, err = p.alerts.Group(ctx, n.GroupID); err != nil {
-		return "", fmt.Errorf("load group: %w", err)
+		return "", ownFault{fmt.Errorf("load group: %w", err)}
 	}
 	if m.Alerts, err = p.alerts.GroupAlerts(ctx, n.GroupID); err != nil {
-		return "", fmt.Errorf("load alerts: %w", err)
+		return "", ownFault{fmt.Errorf("load alerts: %w", err)}
 	}
 	if m.Events, err = p.alerts.GroupTimeline(ctx, n.GroupID); err != nil {
-		return "", fmt.Errorf("load timeline: %w", err)
+		return "", ownFault{fmt.Errorf("load timeline: %w", err)}
 	}
 	if m.Alerts, err = p.unsilenced(ctx, m.Group, m.Alerts); err != nil {
-		return "", fmt.Errorf("load silences: %w", err)
+		return "", ownFault{fmt.Errorf("load silences: %w", err)}
 	}
 	err = p.db.QueryRow(ctx, `SELECT external_ref FROM notifications
 		WHERE alert_group_id = $1 AND integration_id = $2 AND destination = $3 AND status = 'sent' AND external_ref <> ''
 		ORDER BY sent_at DESC LIMIT 1`, n.GroupID, n.IntegrationID, n.Destination).Scan(&m.PreviousRef)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return "", fmt.Errorf("load previous message: %w", err)
+		return "", ownFault{fmt.Errorf("load previous message: %w", err)}
 	}
 
 	// A channel that panics must not take the worker down with it.
 	defer func() {
 		if r := recover(); r != nil {
-			ref, err = "", fmt.Errorf("channel panicked: %v", r)
+			ref, err = "", ownFault{fmt.Errorf("channel panicked: %v", r)}
 		}
 	}()
 	return ch.Send(ctx, m)

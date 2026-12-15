@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/thanoslabs/beacon/internal/postgres"
+	"github.com/thanoslabs/beacon/internal/progress"
 )
 
 // DefaultPollInterval is how often a process looks for heartbeats that have
@@ -139,9 +140,11 @@ func (s *Store) CheckIn(ctx context.Context, h Heartbeat, recovered func(ctx con
 // time, and a process that dies in the middle leaves it due.
 //
 // Only the sources in heartbeats are looked at: a replica that has not
-// loaded a new source yet leaves it to the others.
-func (s *Store) MissDue(ctx context.Context, heartbeats []Heartbeat, missed func(ctx context.Context, tx pgx.Tx, m Miss) (alertID string, err error)) (n int, err error) {
+// loaded a new source yet leaves it to the others. worker is told what became
+// of each.
+func (s *Store) MissDue(ctx context.Context, heartbeats []Heartbeat, worker *progress.Worker, missed func(ctx context.Context, tx pgx.Tx, m Miss) (alertID string, err error)) (n int, err error) {
 	if len(heartbeats) == 0 {
+		worker.Report(false, nil)
 		return 0, nil
 	}
 	ids := make([]string, 0, len(heartbeats))
@@ -151,6 +154,7 @@ func (s *Store) MissDue(ctx context.Context, heartbeats []Heartbeat, missed func
 	var failures []error
 	for ctx.Err() == nil {
 		found, err := s.missOne(ctx, ids, missed)
+		worker.Report(found, err)
 		if !found {
 			// Nothing is due, or the database cannot say.
 			return n, errors.Join(append(failures, err)...)

@@ -15,6 +15,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/config"
 	"github.com/thanoslabs/beacon/internal/metrics"
 	"github.com/thanoslabs/beacon/internal/postgres"
+	"github.com/thanoslabs/beacon/internal/progress"
 	"github.com/thanoslabs/beacon/internal/silence"
 )
 
@@ -296,7 +297,7 @@ func anyFiring(alerts []alert.Alert) bool {
 
 // RunEscalations runs the steps of escalations as they fall due, until ctx
 // is cancelled. Several replicas may run it at once; see EscalateDue.
-func (p *Pipeline) RunEscalations(ctx context.Context, interval time.Duration) {
+func (p *Pipeline) RunEscalations(ctx context.Context, interval time.Duration, worker *progress.Worker) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -305,7 +306,7 @@ func (p *Pipeline) RunEscalations(ctx context.Context, interval time.Duration) {
 			return
 		case <-ticker.C:
 		}
-		if _, err := p.EscalateDue(ctx); err != nil && ctx.Err() == nil {
+		if _, err := p.escalateDue(ctx, worker); err != nil && ctx.Err() == nil {
 			p.logger.ErrorContext(ctx, "run due escalation steps", slog.Any("error", err))
 		}
 	}
@@ -322,8 +323,14 @@ const retryEscalationAfter = 30 * time.Second
 // replicas call this at the same time, and a process that dies in the
 // middle leaves the step due.
 func (p *Pipeline) EscalateDue(ctx context.Context) (n int, err error) {
+	return p.escalateDue(ctx, nil)
+}
+
+// escalateDue tells worker what became of each escalation.
+func (p *Pipeline) escalateDue(ctx context.Context, worker *progress.Worker) (n int, err error) {
 	for ctx.Err() == nil {
 		found, err := p.escalateOne(ctx)
+		worker.Report(found, err)
 		if err != nil {
 			return n, err
 		}

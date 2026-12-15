@@ -246,6 +246,10 @@ auth:
     member: [beacon-users]
 ```
 
+## Dead man's switch
+
+`dead_mans_switch` names an outside service that Beacon pings while it is healthy, with its `url`, a secret, and an `interval`. Like `auth` it is one group of settings, in one file at most. [[dead-mans-switch]] describes it.
+
 ## How changes are applied
 
 When Beacon starts, it makes its database match the files. Each provisioned object has a row there, so that alerts and other history have something to refer to.
