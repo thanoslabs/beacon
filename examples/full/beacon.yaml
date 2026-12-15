@@ -28,6 +28,17 @@ sources:
     type: grafana
     token: {file: /run/secrets/grafana-source-token}
 
+  # Pages when the backup has not checked in for a day and two hours.
+  - name: nightly-backup
+    type: heartbeat
+    token: {env: BEACON_HEARTBEAT_BACKUP_TOKEN}
+    heartbeat:
+      interval: 1d
+      grace: 2h
+    labels:
+      team: platform
+      severity: critical
+
 integrations:
   - name: slack
     type: slack

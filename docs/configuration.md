@@ -51,12 +51,13 @@ A source is an authenticated endpoint that receives alerts, at `/api/v1/ingest/<
 | Field | Required | Meaning |
 |---|---|---|
 | `name` | yes | Identity, and the last segment of the URL |
-| `type` | yes | `alertmanager` (see [[alertmanager]]), `grafana` (see [[grafana]]) or `webhook` (see [[webhook]]). It decides which payload the endpoint reads. |
+| `type` | yes | `alertmanager` (see [[alertmanager]]), `grafana` (see [[grafana]]), `webhook` (see [[webhook]]) or `heartbeat` (see [[heartbeats]]). It decides which payload the endpoint reads. |
 | `token` | yes | Secret that the sender presents as a bearer token, at least 16 characters |
 | `labels` | no | Labels added to every alert from this source. They do not replace a label the alert already has. |
 | `severity.label` | no | The label that carries severity (default `severity`) |
 | `severity.mapping` | no | Maps values of that label to `critical`, `warning` or `info`. Without it, those three names map to themselves. |
 | `severity.default` | no | Applies when the label is missing or unmapped (default `warning`) |
+| `heartbeat` | for `heartbeat` | `interval`, how often a check-in is expected, at least `10s`, and `grace`, how much later it may come. Required for the type `heartbeat` and not allowed otherwise. |
 
 ## Integrations
 

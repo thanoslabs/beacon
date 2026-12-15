@@ -132,6 +132,8 @@ const (
 	IngestUnauthorized = "beacon_ingest_unauthorized_requests_total"
 	IngestAlerts       = "beacon_ingest_alerts_total"
 	RoutingUnmatched   = "beacon_routing_unmatched_alerts_total"
+	HeartbeatCheckIns  = "beacon_heartbeat_check_ins_total"
+	HeartbeatsMissed   = "beacon_heartbeats_missed_total"
 
 	NotificationAttempts     = "beacon_notification_attempts_total"
 	NotificationsFailed      = "beacon_notifications_failed_total"
@@ -190,7 +192,7 @@ var catalog = []Def{
 
 	{
 		Name: IngestRequests, Type: Counter, Scope: Replica, Group: GroupIngest, Labels: []string{"source", "result"},
-		Help: "Requests to the ingest endpoint that carried the token of a source, by source and result: accepted, invalid (the payload was refused) or error (an alert could not be stored, and the sender is asked to send again).",
+		Help: "Requests to the ingest endpoint that carried the token of a source, by source and result: accepted, invalid (the payload was refused) or error (an alert could not be stored, and the sender is asked to send again). Heartbeat sources are not among them; their check-ins are counted on their own.",
 	},
 	{
 		Name: IngestUnauthorized, Type: Counter, Scope: Replica, Group: GroupIngest,
@@ -203,6 +205,15 @@ var catalog = []Def{
 	{
 		Name: RoutingUnmatched, Type: Counter, Scope: Replica, Group: GroupIngest, Labels: []string{"source"},
 		Help: "Alerts opened that matched no routing rule and took the routing default, by source. Repeated deliveries of an open alert are not counted.",
+	},
+
+	{
+		Name: HeartbeatCheckIns, Type: Counter, Scope: Replica, Group: GroupIngest, Labels: []string{"source", "result"},
+		Help: "Requests to the endpoint of a heartbeat source that carried its token, by source and result: accepted (a check-in), ignored (a notification that something was resolved, which is not a check-in), invalid (the body was too large) or error (the check-in could not be stored, and the sender is asked to send again).",
+	},
+	{
+		Name: HeartbeatsMissed, Type: Counter, Scope: Replica, Group: GroupIngest, Labels: []string{"source"},
+		Help: "Times a heartbeat source did not check in within its interval and grace, and an alert was opened for it.",
 	},
 
 	{

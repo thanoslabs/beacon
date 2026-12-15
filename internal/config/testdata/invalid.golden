@@ -20,23 +20,28 @@ testdata/invalid/integrations.yaml:26: integration "pager": type: "sms" is not s
 testdata/invalid/integrations.yaml:27: integration "untyped": type: is required: slack, discord, email or webhook
 testdata/invalid/sources.yaml:2: source "Prod": name: must be lowercase letters, digits and hyphens, start with a letter and be at most 63 characters
 testdata/invalid/sources.yaml:2: source "Prod": token: is required
-testdata/invalid/sources.yaml:3: source "Prod": type: "pager" is not alertmanager, grafana or webhook
+testdata/invalid/sources.yaml:3: source "Prod": type: "pager" is not alertmanager, grafana, webhook or heartbeat
 testdata/invalid/sources.yaml:6: source "ok": token: must be at least 16 characters
 testdata/invalid/sources.yaml:7: source "ok": labels: "bad-label" is not a label name
 testdata/invalid/sources.yaml:9: source "ok": severity.label: "the severity" is not a label name
 testdata/invalid/sources.yaml:10: source "ok": severity.mapping.page: "urgent" is not critical, warning or info
 testdata/invalid/sources.yaml:11: source "ok": severity.default: "loud" is not critical, warning or info
 testdata/invalid/sources.yaml:12: source "ok": name: the name is used twice; first at testdata/invalid/sources.yaml:4
-testdata/invalid/sources.yaml:12: source "ok": type: is required: alertmanager, grafana or webhook
-testdata/invalid/sources.yaml:15: auth: public_url: must be an http or https address without a path, such as https://beacon.example.com
-testdata/invalid/sources.yaml:16: auth: session_lifetime: must be between 1m and 30d
-testdata/invalid/sources.yaml:17: auth: oidc.client_id: is required
-testdata/invalid/sources.yaml:17: auth: oidc.client_secret: is required
-testdata/invalid/sources.yaml:18: auth: oidc.issuer: must use https; plain http is accepted only for a provider on localhost
-testdata/invalid/sources.yaml:19: auth: oidc.scopes: must include openid
-testdata/invalid/sources.yaml:21: auth: roles.admin[1]: must not be empty
-testdata/invalid/sources.yaml:21: auth: roles.admin[2]: "admins" is listed twice
-testdata/invalid/sources.yaml:24: auth: bootstrap_admin.password_hash: must be a bcrypt hash with a cost of at least 10, as `beacon hash-password` prints it; it must not be the password itself
+testdata/invalid/sources.yaml:12: source "ok": type: is required: alertmanager, grafana, webhook or heartbeat
+testdata/invalid/sources.yaml:14: source "beat-without-settings": heartbeat: is required for a source of the type heartbeat: {interval, grace}
+testdata/invalid/sources.yaml:17: source "beat-without-settings": labels.severity: "urgent" is not critical, warning or info
+testdata/invalid/sources.yaml:21: source "beat": heartbeat.grace: is required, and must be longer than zero: a check-in is never exactly on time
+testdata/invalid/sources.yaml:21: source "beat": heartbeat.interval: is required, and must be at least 10s
+testdata/invalid/sources.yaml:25: source "not-a-beat": heartbeat: applies to a source of the type heartbeat only
+testdata/invalid/sources.yaml:27: auth: public_url: must be an http or https address without a path, such as https://beacon.example.com
+testdata/invalid/sources.yaml:28: auth: session_lifetime: must be between 1m and 30d
+testdata/invalid/sources.yaml:29: auth: oidc.client_id: is required
+testdata/invalid/sources.yaml:29: auth: oidc.client_secret: is required
+testdata/invalid/sources.yaml:30: auth: oidc.issuer: must use https; plain http is accepted only for a provider on localhost
+testdata/invalid/sources.yaml:31: auth: oidc.scopes: must include openid
+testdata/invalid/sources.yaml:33: auth: roles.admin[1]: must not be empty
+testdata/invalid/sources.yaml:33: auth: roles.admin[2]: "admins" is listed twice
+testdata/invalid/sources.yaml:36: auth: bootstrap_admin.password_hash: must be a bcrypt hash with a cost of at least 10, as `beacon hash-password` prints it; it must not be the password itself
 testdata/invalid/teams/platform.yaml:3: team "platform": members[1]: "Ada@Example.com" is listed twice
 testdata/invalid/teams/platform.yaml:3: team "platform": members[2]: "not-an-email" is not an email address
 testdata/invalid/teams/platform.yaml:3: team "platform": members[3]: "Grace <grace@example.com>" is not an email address

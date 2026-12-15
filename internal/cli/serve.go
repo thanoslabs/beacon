@@ -18,6 +18,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/api"
 	"github.com/thanoslabs/beacon/internal/auth"
 	"github.com/thanoslabs/beacon/internal/discord"
+	"github.com/thanoslabs/beacon/internal/heartbeat"
 	"github.com/thanoslabs/beacon/internal/identity"
 	"github.com/thanoslabs/beacon/internal/ingest"
 	"github.com/thanoslabs/beacon/internal/logging"
@@ -184,6 +185,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 	prov := &provisioner{
 		logger: logger, pool: pool, path: cfgPath, getenv: e.getenv, slackAPIURL: slackAPIURL, discordAPIURL: discordAPIURL,
 		ingest:              ingest.New(logger, alerts, nil),
+		heartbeats:          heartbeat.NewStore(pool),
 		interactions:        slack.NewInteractions(logger, alerts, nil),
 		discordInteractions: discord.NewInteractions(logger, alerts),
 		discordCommands:     discord.NewCommands(logger),
@@ -203,6 +205,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 		state:               state,
 	}
 	prov.silences.SetAlerts(alerts)
+	prov.ingest.SetHeartbeats(prov.heartbeats, alerts)
 	prov.registerMetrics(registry)
 	prov.ingest.RegisterMetrics(registry)
 	pipeline.RegisterMetrics(registry)
@@ -242,6 +245,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 	background.Go(func() { pipeline.Run(ctx) })
 	background.Go(func() { pipeline.RunGroups(ctx, notify.DefaultGroupPollInterval) })
 	background.Go(func() { pipeline.RunEscalations(ctx, notify.DefaultEscalationPollInterval) })
+	background.Go(func() { prov.ingest.RunHeartbeats(ctx, heartbeat.DefaultPollInterval) })
 	background.Go(func() { alerts.RunSnoozeExpiry(ctx, logger, snoozeExpiryInterval) })
 	background.Go(func() { schedules.Run(ctx, logger, scheduleInterval) })
 	background.Go(func() { linker.Run(ctx, identity.DefaultInterval) })

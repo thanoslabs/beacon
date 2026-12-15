@@ -24,7 +24,7 @@ Open <http://localhost:8080>, sign in with the password `local-development-passw
 
 ## What Beacon does
 
-- **Ingestion**: alerts from Alertmanager, Grafana alerting and a generic JSON webhook, deduplicated by fingerprint and resolved when the source resolves them.
+- **Ingestion**: alerts from Alertmanager, Grafana alerting and a generic JSON webhook, deduplicated by fingerprint and resolved when the source resolves them. [Heartbeats](docs/heartbeats.md) page when a job or a Prometheus stops checking in.
 - **Routing**: label-based rules that give an alert its team, service and escalation policy, with related alerts grouped into one notification, and [silences](docs/silences.md).
 - **On-call schedules**: rotations with handoffs in the schedule's own time zone, layered overrides, a record of every shift, and a [preview](docs/schedules.md#preview-a-change) of what a change would move.
 - **Escalation**: multi-step policies with timeouts that page the person on call, teams and channels, and repeat until someone responds.
@@ -33,7 +33,7 @@ Open <http://localhost:8080>, sign in with the password `local-development-passw
 - **Metrics**: a Prometheus [`/metrics`](docs/metrics.md) endpoint for how Beacon runs and how alerts are handled, with alerting rules and a Grafana dashboard to copy.
 - **Configuration as code**: sources, routing, policies, teams and schedules are [YAML files](docs/configuration.md), checked by `beacon validate` and reloaded without a restart.
 
-What is planned and not built, such as SMS, voice calls, heartbeat checks and a Helm chart, is listed in the [quickstart guide](docs/quickstart.md#what-is-not-in-this-release) and in the [requirements](docs/requirements.md).
+What is planned and not built, such as SMS, voice calls and a Helm chart, is listed in the [quickstart guide](docs/quickstart.md#what-is-not-in-this-release) and in the [requirements](docs/requirements.md).
 
 ## Design principles
 

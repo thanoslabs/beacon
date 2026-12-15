@@ -95,7 +95,12 @@ groups:
           description: "The source {{ $labels.source }} has delivered nothing to Beacon for over an hour. If it normally sends, the path from it to Beacon is broken, and its alerts are not reaching anyone."
 
       - alert: BeaconIngestFailing
-        expr: sum by (source) (increase(beacon_ingest_requests_total{result="error"}[10m])) > 0
+        # Heartbeat sources are counted apart from the others.
+        expr: >-
+          sum by (source) (
+            increase(beacon_ingest_requests_total{result="error"}[10m])
+            or increase(beacon_heartbeat_check_ins_total{result="error"}[10m])
+          ) > 0
         for: 5m
         labels:
           severity: critical

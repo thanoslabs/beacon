@@ -101,9 +101,17 @@ type sourceBody struct {
 	IngestPath string            `json:"ingest_path"`
 	Labels     map[string]string `json:"labels"`
 	Severity   severityBody      `json:"severity"`
+	// Heartbeat is null unless the type is heartbeat.
+	Heartbeat *heartbeatBody `json:"heartbeat"`
 	// Provisioned says that the object is managed in the configuration
 	// files and cannot be changed here.
 	Provisioned bool `json:"provisioned"`
+}
+
+// heartbeatBody says when a heartbeat source is missed, as durations.
+type heartbeatBody struct {
+	Interval string `json:"interval"`
+	Grace    string `json:"grace"`
 }
 
 type severityBody struct {
@@ -126,6 +134,9 @@ func (h *Provisioned) sources(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.Severity.Default == "" {
 			body.Severity.Default = alert.SeverityWarning
+		}
+		if s.Heartbeat != nil {
+			body.Heartbeat = &heartbeatBody{Interval: s.Heartbeat.Interval.String(), Grace: s.Heartbeat.Grace.String()}
 		}
 		out = append(out, body)
 	}

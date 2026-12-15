@@ -1,0 +1,422 @@
+package ingest_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
+
+	"github.com/thanoslabs/beacon/internal/alert"
+	"github.com/thanoslabs/beacon/internal/config"
+	"github.com/thanoslabs/beacon/internal/heartbeat"
+	"github.com/thanoslabs/beacon/internal/ingest"
+	"github.com/thanoslabs/beacon/internal/metrics/metricstest"
+	"github.com/thanoslabs/beacon/internal/provision"
+	"github.com/thanoslabs/beacon/internal/routing"
+)
+
+const backupToken = "backup-token-0123456789abcdef"
+
+// heartbeats is an install with two heartbeat sources, a nightly backup and
+// a Watchdog, whose clock the test moves.
+type heartbeats struct {
+	*fixture
+	t       *testing.T
+	now     time.Time
+	beats   *heartbeat.Store
+	router  *routing.Router
+	sources []ingest.Source
+	reg     *prometheus.Registry
+}
+
+func (f *heartbeats) clock() time.Time { return f.now }
+
+func newHeartbeats(t *testing.T) *heartbeats {
+	t.Helper()
+	f := &heartbeats{fixture: newFixture(t), t: t, now: time.Date(2026, 3, 1, 2, 0, 0, 0, time.UTC), reg: prometheus.NewRegistry()}
+	f.store.SetClock(f.clock)
+	policy := config.EscalationPolicy{Name: "default", Steps: []config.EscalationStep{{Notify: []config.Target{{User: "ada@example.com"}}, Timeout: config.Duration(time.Minute)}}}
+	cfg := config.Config{
+		Sources: []config.Source{
+			{Name: "backup", Type: config.SourceTypeHeartbeat, Token: config.NewSecret(config.SecretRef{}, backupToken),
+				Labels:    map[string]string{"team": "dba", "service": "postgres", "severity": "critical"},
+				Heartbeat: &config.HeartbeatSource{Interval: config.Duration(24 * time.Hour), Grace: config.Duration(2 * time.Hour)}},
+			{Name: "watchdog", Type: config.SourceTypeHeartbeat, Token: config.NewSecret(config.SecretRef{}, backupToken),
+				Heartbeat: &config.HeartbeatSource{Interval: config.Duration(5 * time.Minute), Grace: config.Duration(time.Minute)}},
+		},
+		Teams: []config.Team{{Name: "dba"}}, EscalationPolicies: []config.EscalationPolicy{policy},
+		Routing: &config.Routing{Default: config.RouteDefault{EscalationPolicy: "default"}, Rules: []config.RoutingRule{
+			{Name: "database", Match: map[string]string{"team": "dba"}, Team: "dba", EscalationPolicy: "default"},
+		}},
+	}
+	rows, err := provision.Reconcile(context.Background(), f.pool, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.ids = rows.IDs[provision.Sources]
+	for _, s := range cfg.Sources {
+		f.sources = append(f.sources, ingest.Source{ID: f.ids[s.Name], Source: s})
+	}
+	f.router, err = routing.New(cfg.Routing, routing.Refs{Rules: rows.IDs[provision.RoutingRules], Teams: rows.IDs[provision.Teams], Policies: rows.IDs[provision.EscalationPolicies]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.beats = heartbeat.NewStore(f.pool)
+	f.beats.SetClock(f.clock)
+	f.handler = f.replica()
+	f.handler.RegisterMetrics(f.reg)
+	f.mux = http.NewServeMux()
+	f.handler.Register(f.mux)
+	return f
+}
+
+// replica returns a handler as another process on the same database has it.
+func (f *heartbeats) replica() *ingest.Handler {
+	h := ingest.New(slog.New(slog.DiscardHandler), f.store, f.sources)
+	h.SetRouter(f.router)
+	h.SetHeartbeats(f.beats, f.store)
+	return h
+}
+
+func (f *heartbeats) checkIn(source string) result {
+	f.t.Helper()
+	res := f.post(f.t, source, backupToken, "")
+	if res.code != http.StatusOK {
+		f.t.Fatalf("check-in = %d %v", res.code, res.body)
+	}
+	return res
+}
+
+// after moves the clock and looks for missed heartbeats.
+func (f *heartbeats) after(d time.Duration) int {
+	f.t.Helper()
+	f.now = f.now.Add(d)
+	n, err := f.handler.MissHeartbeats(context.Background())
+	if err != nil {
+		f.t.Fatalf("MissHeartbeats: %v", err)
+	}
+	return n
+}
+
+// alertsOf returns the alerts of a source, oldest first.
+func (f *heartbeats) alertsOf(source string) []alert.Alert {
+	f.t.Helper()
+	rows, err := f.pool.Query(context.Background(), `SELECT id::text FROM alerts WHERE source_id = $1 ORDER BY opened_at`, f.ids[source])
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var out []alert.Alert
+	for _, id := range ids {
+		a, err := f.store.Get(context.Background(), id)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// timeline writes the events of an alert as "type actor data", a line each.
+func (f *heartbeats) timeline(alertID string) string {
+	f.t.Helper()
+	events, err := f.store.Timeline(context.Background(), alertID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var out []string
+	for _, e := range events {
+		line := string(e.Type) + " " + string(e.Actor.Type)
+		if strings.HasPrefix(string(e.Type), "heartbeat") {
+			data, _ := json.Marshal(e.Data)
+			line += " " + string(data)
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
+
+// TestHeartbeatMissesAndRecovers follows a nightly backup that stops and
+// comes back: quiet within the interval and its grace, one alert after it,
+// routed by the labels of the source, and resolved by the next check-in.
+func TestHeartbeatMissesAndRecovers(t *testing.T) {
+	f := newHeartbeats(t)
+	if res := f.checkIn("backup"); res.body["result"] != "checked_in" {
+		t.Errorf("first check-in = %v", res.body)
+	}
+	if n := f.after(25 * time.Hour); n != 0 {
+		t.Error("missed within the grace period")
+	}
+	f.checkIn("backup")
+	if n := f.after(26*time.Hour - time.Second); n != 0 {
+		t.Error("the second check-in did not start the timer again")
+	}
+	if n := f.after(time.Second); n != 1 {
+		t.Fatalf("%d heartbeats missed after the interval and grace, want 1", n)
+	}
+	if n := f.after(100 * time.Hour); n != 0 {
+		t.Error("one miss opened a second alert")
+	}
+
+	got := f.alertsOf("backup")
+	if len(got) != 1 {
+		t.Fatalf("%d alerts, want 1", len(got))
+	}
+	a := got[0]
+	var rule, team, policy string
+	err := f.pool.QueryRow(context.Background(), `SELECT r.name, t.name, p.name FROM alerts a JOIN alert_groups g ON g.id = a.group_id
+		JOIN routing_rules r ON r.id = a.routing_rule_id JOIN teams t ON t.id = a.team_id JOIN escalation_policies p ON p.id = g.escalation_policy_id
+		WHERE a.id = $1`, a.ID).Scan(&rule, &team, &policy)
+	if err != nil || rule != "database" || team != "dba" || policy != "default" {
+		t.Errorf("routed by %q to %q with %q, %v", rule, team, policy, err)
+	}
+	if a.Status != alert.StatusFiring || a.Severity != alert.SeverityCritical || a.Service != "postgres" || a.Labels["alertname"] != "backup" || a.Labels["heartbeat"] != "backup" {
+		t.Errorf("alert = %+v", a)
+	}
+	if want := "backup has not checked in since 2026-03-02T03:00:00Z"; a.Annotations["summary"] != want {
+		t.Errorf("summary = %q, want %q", a.Annotations["summary"], want)
+	}
+	if want := time.Date(2026, 3, 3, 5, 0, 0, 0, time.UTC); !a.StartedAt.Equal(want) {
+		t.Errorf("started at %s, want when the check-in was due, %s", a.StartedAt, want)
+	}
+
+	res := f.checkIn("backup")
+	if res.body["result"] != "resolved" || res.body["alert_id"] != a.ID {
+		t.Errorf("the check-in after a miss = %v", res.body)
+	}
+	if got := f.alertsOf("backup")[0].Status; got != alert.StatusResolved {
+		t.Errorf("after the recovery the alert is %s", got)
+	}
+	want := `fired source
+heartbeat_missed system {"due_at":"2026-03-03T05:00:00Z","grace":"2h","interval":"1d","last_check_in_at":"2026-03-02T03:00:00Z"}
+heartbeat_recovered source {"last_check_in_at":"2026-03-02T03:00:00Z"}
+resolved source`
+	if got := f.timeline(a.ID); got != want {
+		t.Errorf("timeline:\n%s\nwant:\n%s", got, want)
+	}
+
+	// And it is watched as before.
+	if n := f.after(26 * time.Hour); n != 1 || len(f.alertsOf("backup")) != 2 {
+		t.Errorf("the next miss opened %d alerts", n)
+	}
+	metricstest.Expect(t, metricstest.Values(t, f.reg), map[string]float64{
+		`beacon_heartbeat_check_ins_total{result="accepted",source="backup"}`: 3,
+		`beacon_heartbeats_missed_total{source="backup"}`:                     2,
+		`beacon_heartbeats_missed_total{source="watchdog"}`:                   0,
+		`beacon_routing_unmatched_alerts_total{source="backup"}`:              0,
+	})
+}
+
+// TestHeartbeatWaitsForItsFirstCheckIn: a heartbeat that was just
+// configured has not been missed, however long nothing arrives.
+func TestHeartbeatWaitsForItsFirstCheckIn(t *testing.T) {
+	f := newHeartbeats(t)
+	if n := f.after(1000 * time.Hour); n != 0 {
+		t.Errorf("%d heartbeats that never checked in were missed", n)
+	}
+	f.checkIn("watchdog")
+	if n := f.after(6 * time.Minute); n != 1 || len(f.alertsOf("watchdog")) != 1 {
+		t.Errorf("%d missed after the first check-in, want the one that checked in", n)
+	}
+}
+
+// TestHeartbeatResolvedByHand: someone resolves the alert while nothing
+// checks in. Nothing new is opened until the heartbeat has come back, and
+// its return is still on the timeline.
+func TestHeartbeatResolvedByHand(t *testing.T) {
+	f := newHeartbeats(t)
+	f.checkIn("watchdog")
+	f.after(6 * time.Minute)
+	a := f.alertsOf("watchdog")[0]
+	if _, err := f.store.Apply(context.Background(), a.ID, alert.ActionResolve, alert.System(), alert.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.after(time.Hour); n != 0 {
+		t.Error("the same miss opened another alert")
+	}
+	if res := f.checkIn("watchdog"); res.body["result"] != "checked_in" {
+		t.Errorf("check-in = %v", res.body)
+	}
+	if got := f.timeline(a.ID); !strings.HasSuffix(got, `heartbeat_recovered source {"last_check_in_at":"2026-03-01T02:00:00Z"}`) {
+		t.Errorf("timeline:\n%s", got)
+	}
+}
+
+// TestHeartbeatTakesAnyBody: what checks in need not know Beacon. Only a
+// notification that its alert is over is not a check-in.
+func TestHeartbeatTakesAnyBody(t *testing.T) {
+	f := newHeartbeats(t)
+	for _, body := range []string{"", "done", `{"status": "firing", "alerts": []}`, `[1]`, `{"status": 5}`} {
+		if res := f.post(t, "watchdog", backupToken, body); res.code != http.StatusOK || res.body["result"] != "checked_in" {
+			t.Errorf("%q = %d %v", body, res.code, res.body)
+		}
+	}
+	f.now = f.now.Add(5 * time.Minute)
+	if res := f.post(t, "watchdog", backupToken, `{"status": "resolved", "alerts": []}`); res.code != http.StatusOK || res.body["result"] != "ignored" {
+		t.Errorf("a resolved notification = %d %v", res.code, res.body)
+	}
+	if n := f.after(time.Minute); n != 1 {
+		t.Error("a resolved notification counted as a check-in")
+	}
+	if res := f.post(t, "watchdog", "wrong-token-0123456789", ""); res.code != http.StatusUnauthorized {
+		t.Errorf("a wrong token = %d", res.code)
+	}
+}
+
+// TestHeartbeatFollowsTheConfiguration: a reload measures a waiting
+// heartbeat by its new interval, and one that left the files is forgotten.
+func TestHeartbeatFollowsTheConfiguration(t *testing.T) {
+	f := newHeartbeats(t)
+	f.checkIn("backup")
+	f.checkIn("watchdog")
+	f.sources[0].Heartbeat = &config.HeartbeatSource{Interval: config.Duration(time.Hour), Grace: config.Duration(time.Minute)}
+	f.handler.SetSources(f.sources[:1])
+	if err := f.beats.Apply(context.Background(), ingest.Heartbeats(f.sources[:1])); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.after(61 * time.Minute); n != 1 || len(f.alertsOf("backup")) != 1 {
+		t.Errorf("%d missed by the new interval, want the backup", n)
+	}
+
+	// It returns, and waits for its first check-in again.
+	f.handler.SetSources(f.sources)
+	if err := f.beats.Apply(context.Background(), ingest.Heartbeats(f.sources)); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.after(time.Hour); n != 0 || len(f.alertsOf("watchdog")) != 0 {
+		t.Error("a heartbeat that returned to the files was missed before it checked in")
+	}
+	// The last one leaves too.
+	if err := f.beats.Apply(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM heartbeats`).Scan(&left); err != nil || left != 0 {
+		t.Errorf("%d heartbeats remembered, %v; want none", left, err)
+	}
+}
+
+// TestMissedHeartbeatsSurviveARestartAndFireOnce: the timers are in
+// Postgres. The process that took the check-ins is gone, several others
+// look at the same moment, and each miss opens one alert with one event.
+func TestMissedHeartbeatsSurviveARestartAndFireOnce(t *testing.T) {
+	f := newHeartbeats(t)
+	for range 5 {
+		f.checkIn("backup")
+		f.checkIn("watchdog")
+		f.now = f.now.Add(48 * time.Hour)
+		var wg sync.WaitGroup
+		for range 6 {
+			h := f.replica()
+			wg.Go(func() {
+				if _, err := h.MissHeartbeats(context.Background()); err != nil {
+					t.Errorf("MissHeartbeats: %v", err)
+				}
+			})
+		}
+		wg.Wait()
+		f.after(0)
+	}
+	for _, source := range []string{"backup", "watchdog"} {
+		alerts := f.alertsOf(source)
+		if len(alerts) != 5 {
+			t.Errorf("%s: %d alerts for five misses", source, len(alerts))
+		}
+		for _, a := range alerts {
+			if got := strings.Count(f.timeline(a.ID), "heartbeat_missed"); got != 1 {
+				t.Errorf("%s: %d missed events on an alert, want 1", source, got)
+			}
+		}
+	}
+}
+
+// brokenFor is an alert store that cannot open the alerts of one source.
+type brokenFor struct {
+	*alert.Store
+	source string
+}
+
+func (b *brokenFor) FireIn(ctx context.Context, tx pgx.Tx, f alert.Firing) (alert.Alert, bool, error) {
+	if f.SourceID == b.source {
+		return alert.Alert{}, false, errors.New("broken")
+	}
+	return b.Store.FireIn(ctx, tx, f)
+}
+
+// TestAMissThatFailsIsTriedAgain: it does not hold up the others, is not
+// counted, and opens its alert once the fault is gone.
+func TestAMissThatFailsIsTriedAgain(t *testing.T) {
+	f := newHeartbeats(t)
+	f.checkIn("backup")
+	f.now = f.now.Add(25 * time.Hour)
+	f.checkIn("watchdog")
+	f.now = f.now.Add(time.Hour)
+	f.handler.SetHeartbeats(f.beats, &brokenFor{Store: f.store, source: f.ids["backup"]})
+	if n, err := f.handler.MissHeartbeats(context.Background()); err == nil || n != 1 || len(f.alertsOf("watchdog")) != 1 {
+		t.Errorf("%d missed, %v; want the watchdog, and the error of the backup", n, err)
+	}
+	metricstest.Expect(t, metricstest.Values(t, f.reg), map[string]float64{`beacon_heartbeats_missed_total{source="backup"}`: 0})
+
+	f.handler.SetHeartbeats(f.beats, f.store)
+	if n := f.after(30 * time.Second); n != 1 || len(f.alertsOf("backup")) != 1 {
+		t.Errorf("%d missed once the fault was gone, want the backup", n)
+	}
+}
+
+// interrupted is an alert store that cannot open an alert, and lets
+// something else happen while the miss holds the heartbeat.
+type interrupted struct {
+	*alert.Store
+	meanwhile func()
+}
+
+func (i *interrupted) FireIn(context.Context, pgx.Tx, alert.Firing) (alert.Alert, bool, error) {
+	i.meanwhile()
+	return alert.Alert{}, false, errors.New("broken")
+}
+
+// TestACheckInDuringAFailingMissKeepsItsTimer: a check-in waits for the
+// heartbeat while a miss is being handled, and the miss fails. Putting the
+// miss back must not move the timer that the check-in has started.
+func TestACheckInDuringAFailingMissKeepsItsTimer(t *testing.T) {
+	f := newHeartbeats(t)
+	f.checkIn("backup")
+	f.now = f.now.Add(26 * time.Hour)
+	checkedIn := make(chan error, 1)
+	f.handler.SetHeartbeats(f.beats, &interrupted{Store: f.store, meanwhile: func() {
+		go func() {
+			checkedIn <- f.beats.CheckIn(context.Background(), ingest.Heartbeats(f.sources)[0], nil)
+		}()
+		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			var waiting int
+			err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting)
+			if err != nil || waiting > 0 {
+				return
+			}
+		}
+	}})
+	if _, err := f.handler.MissHeartbeats(context.Background()); err == nil {
+		t.Fatal("the miss did not fail")
+	}
+	if err := <-checkedIn; err != nil {
+		t.Fatal(err)
+	}
+	f.handler.SetHeartbeats(f.beats, f.store)
+	if n := f.after(26*time.Hour - time.Second); n != 0 {
+		t.Error("a heartbeat that had just checked in was missed")
+	}
+	if n := f.after(time.Second); n != 1 {
+		t.Error("the heartbeat is no longer watched")
+	}
+}

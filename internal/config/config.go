@@ -56,6 +56,9 @@ const (
 	SourceTypeGrafana      = "grafana"
 	// SourceTypeWebhook is the generic JSON webhook.
 	SourceTypeWebhook = "webhook"
+	// SourceTypeHeartbeat receives check-ins, and opens an alert of its own
+	// when they stop.
+	SourceTypeHeartbeat = "heartbeat"
 )
 
 // Source is an authenticated endpoint that receives alerts.
@@ -69,8 +72,18 @@ type Source struct {
 	// a label the alert already has.
 	Labels   map[string]string `yaml:"labels" json:"labels,omitempty"`
 	Severity SeverityMapping   `yaml:"severity" json:"severity"`
+	// Heartbeat is set for a source of the type heartbeat and no other.
+	Heartbeat *HeartbeatSource `yaml:"heartbeat" json:"heartbeat,omitempty"`
 
 	Origin Origin `yaml:"-" json:"-"`
+}
+
+// HeartbeatSource says when a source that stops checking in is missed.
+type HeartbeatSource struct {
+	// Interval is how often a check-in is expected.
+	Interval Duration `yaml:"interval" json:"interval"`
+	// Grace is how much later than that a check-in may come.
+	Grace Duration `yaml:"grace" json:"grace"`
 }
 
 // SeverityMapping says how a source's alerts get their severity.

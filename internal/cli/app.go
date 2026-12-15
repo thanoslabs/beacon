@@ -22,6 +22,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/config"
 	"github.com/thanoslabs/beacon/internal/discord"
 	"github.com/thanoslabs/beacon/internal/email"
+	"github.com/thanoslabs/beacon/internal/heartbeat"
 	"github.com/thanoslabs/beacon/internal/identity"
 	"github.com/thanoslabs/beacon/internal/ingest"
 	"github.com/thanoslabs/beacon/internal/metrics"
@@ -50,6 +51,7 @@ type provisioner struct {
 	discordAPIURL string
 
 	ingest       *ingest.Handler
+	heartbeats   *heartbeat.Store
 	interactions *slack.Interactions
 	// discordInteractions handles what Discord sends to the same route, and
 	// discordCommands keeps the link command of each Discord application
@@ -247,6 +249,14 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	// So is the state of heartbeats, whose timers follow the files.
+	sources := make([]ingest.Source, 0, len(cfg.Sources))
+	for _, s := range cfg.Sources {
+		sources = append(sources, ingest.Source{ID: rows.IDs[provision.Sources][s.Name], Source: s})
+	}
+	if err := p.heartbeats.Apply(ctx, ingest.Heartbeats(sources)); err != nil {
+		return err
+	}
 	for _, c := range rows.Changes {
 		p.logger.InfoContext(ctx, "provisioned object "+string(c.Action), slog.String("kind", string(c.Kind)), slog.String("name", c.Name))
 	}
@@ -271,7 +281,7 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 	}
 
 	p.reportSchedules(ctx, cfg, rotations)
-	p.applySources(ctx, cfg, rows.IDs[provision.Sources])
+	p.applySources(ctx, sources)
 	p.applyRouting(ctx, cfg, router)
 	p.applyNotifications(ctx, cfg, rows.IDs)
 	p.auth.Configure(ctx, cfg.Auth, cfg.Teams)
@@ -430,12 +440,9 @@ func (p *provisioner) reportSchedules(ctx context.Context, cfg config.Config, ap
 	}
 }
 
-// applySources makes the ingest endpoint serve the configured sources. ids
-// maps each source to its row.
-func (p *provisioner) applySources(ctx context.Context, cfg config.Config, ids map[string]string) {
-	sources := make([]ingest.Source, 0, len(cfg.Sources))
-	for _, s := range cfg.Sources {
-		sources = append(sources, ingest.Source{ID: ids[s.Name], Source: s})
+// applySources makes the ingest endpoint serve the configured sources.
+func (p *provisioner) applySources(ctx context.Context, sources []ingest.Source) {
+	for _, s := range sources {
 		p.logger.InfoContext(ctx, "source configured",
 			slog.String("source", s.Name), slog.String("type", s.Type),
 			slog.String("path", strings.Replace(ingest.Path, "{source}", s.Name, 1)))

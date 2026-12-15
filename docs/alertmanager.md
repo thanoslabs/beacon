@@ -70,6 +70,8 @@ The file named by `credentials_file` holds the token of the source. `credentials
 
 To let Beacon take over notifications gradually, keep your other receivers and add `continue: true` to a route that sends to Beacon as well.
 
+To be paged when Prometheus or Alertmanager itself stops, send its `Watchdog` alert to a heartbeat source: see [[heartbeats#Watch a Prometheus and its Alertmanager]].
+
 ## Try it locally
 
 `compose.yaml` has an Alertmanager that is set up this way, under a profile:

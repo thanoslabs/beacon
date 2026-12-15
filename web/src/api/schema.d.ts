@@ -216,7 +216,8 @@ export interface paths {
         /**
          * Receive alerts from a source
          * @description The payload is Alertmanager's, Grafana's or Beacon's generic one, by
-         *     the type of the source. The credential is the source's own token, as
+         *     the type of the source. A request to a heartbeat source is a
+         *     check-in, whatever its body. The credential is the source's own token, as
          *     a bearer token; a session or an API token is not one here.
          */
         post: {
@@ -235,7 +236,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description The alerts were updated or resolved */
+                /** @description The alerts were updated or resolved, or the check-in was recorded */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -2175,6 +2176,7 @@ export interface components {
             };
         };
         IngestResult: {
+            /** @description created, updated, resolved or not_found; accepted from a source that sends several alerts at once; checked_in, resolved or ignored from a heartbeat source */
             result: string;
             alert_id?: string;
             status?: string;
@@ -2309,7 +2311,7 @@ export interface components {
             /** @description Null for an event about the whole group */
             alert_id: string | null;
             group_id: string;
-            /** @description fired, acknowledged, snoozed, snooze_ended, resolved, escalated, repaged, notification_sent and others; show one you do not know by its name */
+            /** @description fired, acknowledged, snoozed, snooze_ended, resolved, escalated, repaged, heartbeat_missed, notification_sent and others; show one you do not know by its name */
             type: string;
             /** Format: date-time */
             occurred_at: string;
@@ -2415,7 +2417,7 @@ export interface components {
         Source: {
             name: string;
             /** @enum {string} */
-            type: "alertmanager" | "grafana" | "webhook";
+            type: "alertmanager" | "grafana" | "webhook" | "heartbeat";
             ingest_path: string;
             labels: components["schemas"]["Labels"];
             severity: {
@@ -2425,6 +2427,11 @@ export interface components {
                 };
                 default: components["schemas"]["Severity"];
             };
+            /** @description When a source of the type heartbeat is missed; null for the other types */
+            heartbeat: {
+                interval: string;
+                grace: string;
+            } | null;
             provisioned: boolean;
         };
         Integration: {

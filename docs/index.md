@@ -16,6 +16,7 @@ Link between pages with Obsidian-style `[[wikilinks]]`.
 - [[alertmanager]]: put Beacon behind an existing Alertmanager
 - [[grafana]]: send the alerts of Grafana alerting to Beacon
 - [[webhook]]: send alerts to Beacon as JSON over HTTP
+- [[heartbeats]]: page when a cron job, a backup or a Prometheus stops checking in
 - [[slack]]: set up the Slack app and send alerts to a channel
 - [[discord]]: set up the Discord application and send alerts to a channel
 - [[email]]: send alerts as email over SMTP

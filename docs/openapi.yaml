@@ -86,14 +86,15 @@ paths:
       summary: Receive alerts from a source
       description: |
         The payload is Alertmanager's, Grafana's or Beacon's generic one, by
-        the type of the source. The credential is the source's own token, as
+        the type of the source. A request to a heartbeat source is a
+        check-in, whatever its body. The credential is the source's own token, as
         a bearer token; a session or an API token is not one here.
       x-beacon-access: public
       security: []
       parameters: [{$ref: "#/components/parameters/source"}]
       requestBody: {required: true, content: {application/json: {schema: {type: object}}}}
       responses:
-        "200": {description: The alerts were updated or resolved, content: {application/json: {schema: {$ref: "#/components/schemas/IngestResult"}}}}
+        "200": {description: "The alerts were updated or resolved, or the check-in was recorded", content: {application/json: {schema: {$ref: "#/components/schemas/IngestResult"}}}}
         "201": {description: An alert was opened, content: {application/json: {schema: {$ref: "#/components/schemas/IngestResult"}}}}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/integrations/{name}/interactions:
@@ -692,7 +693,7 @@ components:
       additionalProperties: false
       required: [result]
       properties:
-        result: {type: string}
+        result: {type: string, description: "created, updated, resolved or not_found; accepted from a source that sends several alerts at once; checked_in, resolved or ignored from a heartbeat source"}
         alert_id: {type: string}
         status: {type: string}
         received: {type: integer}
@@ -810,7 +811,7 @@ components:
         id: {type: integer}
         alert_id: {type: string, nullable: true, description: Null for an event about the whole group}
         group_id: {type: string}
-        type: {type: string, description: "fired, acknowledged, snoozed, snooze_ended, resolved, escalated, repaged, notification_sent and others; show one you do not know by its name"}
+        type: {type: string, description: "fired, acknowledged, snoozed, snooze_ended, resolved, escalated, repaged, heartbeat_missed, notification_sent and others; show one you do not know by its name"}
         occurred_at: {type: string, format: date-time}
         actor:
           type: object
@@ -915,10 +916,10 @@ components:
     Source:
       type: object
       additionalProperties: false
-      required: [name, type, ingest_path, labels, severity, provisioned]
+      required: [name, type, ingest_path, labels, severity, heartbeat, provisioned]
       properties:
         name: {type: string}
-        type: {type: string, enum: [alertmanager, grafana, webhook]}
+        type: {type: string, enum: [alertmanager, grafana, webhook, heartbeat]}
         ingest_path: {type: string}
         labels: {$ref: "#/components/schemas/Labels"}
         severity:
@@ -929,6 +930,15 @@ components:
             label: {type: string}
             mapping: {type: object, additionalProperties: {$ref: "#/components/schemas/Severity"}}
             default: {$ref: "#/components/schemas/Severity"}
+        heartbeat:
+          type: object
+          nullable: true
+          description: "When a source of the type heartbeat is missed; null for the other types"
+          additionalProperties: false
+          required: [interval, grace]
+          properties:
+            interval: {type: string}
+            grace: {type: string}
         provisioned: {type: boolean}
     Integration:
       type: object
