@@ -117,6 +117,7 @@ receivers:
 ```
 
 - **The interval must allow for both of Alertmanager's.** It looks at a group every `group_interval` and repeats it when `repeat_interval` has passed, so two notifications can be as far apart as the sum of the two. Make `heartbeat.interval` at least that sum.
+- **A Prometheus that stops is noticed later than an Alertmanager that does.** Prometheus gives each alert an end time some minutes ahead, and Alertmanager goes on repeating `Watchdog` until then. With the times above, and rules evaluated every 30 seconds, a stopped Alertmanager was missed 5 minutes after its last check-in, and a stopped Prometheus 7 minutes and 41 seconds after it stopped (measured with Prometheus 3.16.0 and Alertmanager 0.35.0).
 - **`send_resolved: false`**, because the end of `Watchdog` is the opposite of a check-in. Beacon ignores a notification that says `resolved` in any case.
 - Put this route before the one that sends everything to Beacon ([[alertmanager]]).
 
