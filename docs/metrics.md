@@ -111,6 +111,7 @@ The thing that pages you needs watching by something else. [`dev/prometheus/beac
 | `BeaconDown` | A replica has not answered a scrape for two minutes |
 | `BeaconCannotReadState` | A replica cannot read the global metrics from Postgres |
 | `BeaconConfigurationRejected` | A reload was rejected, and a replica runs a configuration that differs from the files |
+| `BeaconDeadMansSwitchFailing` | Pings of the external dead man's switch fail, and none gets through |
 | `BeaconNotificationsGivenUp` | A notification was given up: somebody did not get a message |
 | `BeaconNotificationsFailing` | Most delivery attempts through an integration fail |
 | `BeaconNotificationQueueStuck` | The oldest notification has waited more than five minutes |
@@ -137,6 +138,8 @@ Set the window of the rule to a little more than that interval, route the `Watch
 
 The thresholds are starting points. The rules are checked and unit-tested with `promtool` in Beacon's CI ([`beacon-alerts.test.yml`](https://github.com/thanoslabs/beacon/blob/main/dev/prometheus/beacon-alerts.test.yml)), against the Prometheus version pinned in `compose.yaml`.
 
+These rules need a Prometheus that works. To hear of an outage without one, let Beacon ping an outside service while it is healthy: see [[dead-mans-switch]].
+
 ## Dashboard
 
 [`dev/grafana/dashboards/beacon.json`](https://github.com/thanoslabs/beacon/blob/main/dev/grafana/dashboards/beacon.json) is a Grafana dashboard of all of the above: what is firing now, the queue, ingestion by source, time to acknowledge and to resolve by team, escalations, deliveries by integration, and the API. Import it in Grafana (Dashboards, New, Import) and choose your Prometheus data source; nothing in it belongs to one install.
@@ -162,6 +165,7 @@ Every metric Beacon exposes under the prefix `beacon_`. This part of the page is
 | Metric | Type | Labels | Scope | Meaning |
 |---|---|---|---|---|
 | `beacon_build_info` | gauge | `version`, `commit`, `goversion` | replica | Build information for the running Beacon binary. The value is always 1. |
+| `beacon_dead_mans_switch_pings_total` | counter | `result` | replica | Pings of the external dead man's switch, by result: success, or failure (it did not answer, or not with a 2xx status). A replica that is not healthy sends none, and there is no series when no switch is configured. |
 | `beacon_config_reloads_total` | counter | `result` | replica | Configuration reloads since the process started, by result: success or failure. Loading the configuration at start is not counted. |
 | `beacon_config_last_reload_successful` | gauge | none | replica | Whether the last attempt to load the configuration succeeded: 1 or 0. When 0, the configuration loaded before is still active. |
 | `beacon_config_last_reload_success_timestamp_seconds` | gauge | none | replica | Unix time at which the active configuration was loaded. |

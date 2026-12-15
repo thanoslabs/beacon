@@ -35,6 +35,7 @@ type document struct {
 	EscalationPolicies []EscalationPolicy `yaml:"escalation_policies"`
 	Routing            *Routing           `yaml:"routing"`
 	Auth               *Auth              `yaml:"auth"`
+	DeadMansSwitch     *DeadMansSwitch    `yaml:"dead_mans_switch"`
 }
 
 // The names of the kinds, as error messages give them.
@@ -47,6 +48,7 @@ const (
 	kindRouting     = "routing"
 	kindRule        = "routing rule"
 	kindAuth        = "auth"
+	kindSwitch      = "dead_mans_switch"
 )
 
 // listKinds maps the top-level keys that hold lists to their kinds.
@@ -76,6 +78,7 @@ func Load(path string, opts LoadOptions) (Config, error) {
 		errs        Errors
 		routingFile string
 		authFile    string
+		switchFile  string
 	)
 	secrets := secretReader{getenv: opts.Getenv, readFile: os.ReadFile}
 	for _, file := range files {
@@ -110,6 +113,14 @@ func Load(path string, opts LoadOptions) (Config, error) {
 				Msg: fmt.Sprintf("auth is already defined in %s; it is one group of settings, so it must be in one file", authFile)})
 		default:
 			cfg.Auth, authFile = doc.Auth, file
+		}
+		switch {
+		case doc.DeadMansSwitch == nil:
+		case cfg.DeadMansSwitch != nil:
+			errs = append(errs, Error{File: file, Line: doc.DeadMansSwitch.Origin.Line, Object: kindSwitch,
+				Msg: fmt.Sprintf("dead_mans_switch is already defined in %s; there is one", switchFile)})
+		default:
+			cfg.DeadMansSwitch, switchFile = doc.DeadMansSwitch, file
 		}
 	}
 	return cfg, errs.err()
@@ -248,6 +259,9 @@ func parseFile(file string, raw []byte) (document, Errors) {
 	if doc.Auth != nil {
 		doc.Auth.Origin = origin(kindAuth, 1)(0)
 	}
+	if doc.DeadMansSwitch != nil {
+		doc.DeadMansSwitch.Origin = origin(kindSwitch, 1)(0)
+	}
 	if doc.Routing != nil {
 		doc.Routing.Origin = origin(kindRouting, 1)(0)
 		at = origin(kindRule, len(doc.Routing.Rules))
@@ -283,6 +297,9 @@ func indexObjects(top *yaml.Node) []objectRef {
 		}
 		if key.Value == "auth" && value.Kind == yaml.MappingNode {
 			refs = append(refs, objectRef{kind: kindAuth, label: kindAuth, node: value})
+		}
+		if key.Value == "dead_mans_switch" && value.Kind == yaml.MappingNode {
+			refs = append(refs, objectRef{kind: kindSwitch, label: kindSwitch, node: value})
 		}
 		if key.Value == "routing" && value.Kind == yaml.MappingNode {
 			// The rules come first: they lie inside the routing block, and
@@ -514,6 +531,9 @@ func resolveSecrets(doc *document, r secretReader, dir string) Errors {
 	}
 	if a := doc.Auth; a != nil && a.BootstrapAdmin != nil {
 		resolve(&a.BootstrapAdmin.PasswordHash, a.Origin, kindAuth, "bootstrap_admin.password_hash")
+	}
+	if d := doc.DeadMansSwitch; d != nil {
+		resolve(&d.URL, d.Origin, kindSwitch, "url")
 	}
 	return errs
 }

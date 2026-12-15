@@ -19,6 +19,7 @@ import (
 
 	"github.com/thanoslabs/beacon/internal/alert"
 	"github.com/thanoslabs/beacon/internal/metrics"
+	"github.com/thanoslabs/beacon/internal/progress"
 )
 
 // Config holds the pipeline settings. Zero values take the defaults.
@@ -258,15 +259,18 @@ type Target struct {
 // are in progress then finish, bounded by SendTimeout, before Run returns:
 // abandoning a request the service may already have accepted would send the
 // message twice.
-func (p *Pipeline) Run(ctx context.Context) {
+//
+// Each look at the queue that succeeds is a pass of worker, whichever of the
+// deliverers made it.
+func (p *Pipeline) Run(ctx context.Context, worker *progress.Worker) {
 	var wg sync.WaitGroup
 	for range p.cfg.Workers {
-		wg.Go(func() { p.work(ctx) })
+		wg.Go(func() { p.work(ctx, worker) })
 	}
 	wg.Wait()
 }
 
-func (p *Pipeline) work(ctx context.Context) {
+func (p *Pipeline) work(ctx context.Context, worker *progress.Worker) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
@@ -280,6 +284,9 @@ func (p *Pipeline) work(ctx context.Context) {
 			n, ok, err := p.claim(ctx)
 			if err != nil && ctx.Err() == nil {
 				p.logger.ErrorContext(ctx, "claim notification", slog.Any("error", err))
+			}
+			if err == nil {
+				worker.Passed()
 			}
 			if err != nil || !ok {
 				break

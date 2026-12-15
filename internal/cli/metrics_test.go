@@ -3,6 +3,7 @@ package cli
 import (
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
@@ -65,8 +66,11 @@ func TestMetricsMatchTheCatalogue(t *testing.T) {
 		botToken    = "xoxb-bot-token-marker-55d1"
 	)
 	fake := slacktest.New(t, botToken)
+	deadMan := httptest.NewServer(http.NotFoundHandler())
+	defer deadMan.Close()
 	srv := startServe(t, map[string]string{
-		"BEACON_DATABASE_URL": postgrestest.NewURL(t), "BEACON_CONFIG": writeConfig(t, openAPIConfig), "BEACON_SOURCE_TOKEN": sourceToken,
+		"BEACON_DEAD_MANS_SWITCH_URL": deadMan.URL + "/switch-marker-2f6c",
+		"BEACON_DATABASE_URL":         postgrestest.NewURL(t), "BEACON_CONFIG": writeConfig(t, openAPIConfig+"dead_mans_switch: {url: {env: BEACON_DEAD_MANS_SWITCH_URL}, interval: 10s}\n"), "BEACON_SOURCE_TOKEN": sourceToken,
 		"BEACON_SLACK_BOT_TOKEN": botToken, "BEACON_SLACK_SIGNING_SECRET": "signing-secret-marker-e07b", "BEACON_SLACK_API_URL": fake.URL,
 		"BEACON_HOOK_SIGNING_SECRET": "hook-signing-secret-marker-4d1a", "BEACON_BOOTSTRAP_ADMIN_PASSWORD_HASH": "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W",
 	})
@@ -83,7 +87,7 @@ func TestMetricsMatchTheCatalogue(t *testing.T) {
 	}
 	// What must never show up in a label: all of it is sent or asked for
 	// below.
-	unbounded := []string{"QueueTooDeep", "db-host-7", "checkout-from-a-label", "a1b2c3d4fingerprint", "invented-source", "ada@example.com", "C0ALERTS", "no-such-page"}
+	unbounded := []string{"QueueTooDeep", "db-host-7", "checkout-from-a-label", "a1b2c3d4fingerprint", "invented-source", "ada@example.com", "C0ALERTS", "no-such-page", "switch-marker-2f6c"}
 	if code := post("default", sourceToken, `{"fingerprint": "a1b2c3d4fingerprint", "labels": {"alertname": "QueueTooDeep", "host": "db-host-7", "service": "checkout-from-a-label", "severity": "critical"}}`); code != http.StatusCreated {
 		t.Fatalf("fire = %d", code)
 	}

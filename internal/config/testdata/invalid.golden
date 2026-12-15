@@ -1,3 +1,5 @@
+testdata/invalid/dead-mans-switch.yaml:2: dead_mans_switch: url: must be an http or https URL
+testdata/invalid/dead-mans-switch.yaml:3: dead_mans_switch: interval: is required, and must be at least 10s
 testdata/invalid/integrations.yaml:2: integration "slack": slack: the settings are missing: an integration of type slack needs a slack block
 testdata/invalid/integrations.yaml:6: integration "chat": slack.signing_secret: is required
 testdata/invalid/integrations.yaml:7: integration "chat": email: does not belong in an integration of type slack

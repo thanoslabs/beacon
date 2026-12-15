@@ -16,17 +16,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/thanoslabs/beacon/internal/config"
 	"github.com/thanoslabs/beacon/internal/notify"
+	"github.com/thanoslabs/beacon/internal/outbound"
 	"github.com/thanoslabs/beacon/internal/version"
 )
 
@@ -48,12 +46,8 @@ const (
 // signed text and the header's value.
 const signatureVersion = "v1"
 
-// How much of a response is read before the connection is given up, and how
-// long a receiver may ask Beacon to wait.
-const (
-	maxResponseBytes = 64 << 10
-	maxRetryAfter    = time.Hour
-)
+// maxRetryAfter is how long a receiver may ask Beacon to wait.
+const maxRetryAfter = time.Hour
 
 // Sign returns the value of the signature header for a body sent at a time:
 // "v1=" and the HMAC-SHA256, in hexadecimal, of "v1:<timestamp>:<body>"
@@ -97,56 +91,11 @@ type Channel struct {
 // NewChannel returns a channel that posts to the address of cfg. publicURL
 // is the address at which people reach Beacon, or empty.
 func NewChannel(cfg config.WebhookIntegration, publicURL string) *Channel {
-	return &Channel{cfg: cfg, publicURL: strings.TrimRight(publicURL, "/"), http: newClient(), now: time.Now}
+	return &Channel{cfg: cfg, publicURL: strings.TrimRight(publicURL, "/"), http: outbound.NewClient(), now: time.Now}
 }
 
 // SetClock replaces the clock, so tests can move time.
 func (c *Channel) SetClock(now func() time.Time) { c.now = now }
-
-// errBlockedAddress is why a connection was not made.
-var errBlockedAddress = errors.New("the address is a link-local one, such as the metadata service of a cloud, which Beacon does not send to")
-
-// newClient returns the HTTP client of a channel.
-//
-// The address comes from the configuration, which is as trusted as whoever
-// may change it, and it is often an internal one: a ticket system, an
-// automation. So private and loopback addresses are allowed. What is not:
-//
-//   - Redirects are not followed. The request goes to the address in the
-//     file and nowhere else, with its signature and its headers.
-//   - Link-local addresses are refused when the connection is made, after
-//     the name was resolved: that is where clouds serve instance
-//     credentials, and nothing that takes webhooks lives there.
-//   - Every attempt is bounded in time, and only so much of an answer is
-//     read.
-func newClient() *http.Client {
-	dialer := &net.Dialer{
-		Timeout: 5 * time.Second,
-		Control: func(_, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return err
-			}
-			ip := net.ParseIP(host)
-			if ip == nil || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
-				return errBlockedAddress
-			}
-			return nil
-		},
-	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DialContext = dialer.DialContext
-	transport.MaxIdleConnsPerHost = 2
-	transport.ResponseHeaderTimeout = 10 * time.Second
-	return &http.Client{
-		Transport: transport,
-		// The pipeline also bounds each attempt; this covers other callers.
-		Timeout: 15 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-}
 
 // Send posts the payload for m. It returns no reference: nothing at the
 // other end is updated later.
@@ -180,24 +129,14 @@ func (c *Channel) Send(ctx context.Context, m notify.Message) (string, error) {
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			err = urlErr.Err
-		}
-		if errors.Is(err, errBlockedAddress) {
-			return "", notify.Permanent(fmt.Errorf("webhook: %w", errBlockedAddress))
-		}
-		var opErr *net.OpError
-		if errors.As(err, &opErr) && opErr.Err != nil {
-			// Without the address.
-			err = opErr.Err
+		err = outbound.Cause(err)
+		if errors.Is(err, outbound.ErrBlockedAddress) {
+			return "", notify.Permanent(fmt.Errorf("webhook: %w", err))
 		}
 		return "", fmt.Errorf("webhook: %w", err)
 	}
 	defer resp.Body.Close() //nolint:errcheck // nothing to do if closing a read body fails
-	// What the receiver says is not kept. A little of it is read so that the
-	// connection can be used again.
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
+	outbound.Discard(resp)
 
 	switch {
 	case resp.StatusCode >= 200 && resp.StatusCode < 300:

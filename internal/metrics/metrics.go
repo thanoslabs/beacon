@@ -119,6 +119,7 @@ var HandlingBuckets = []float64{15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200
 // The names of the metrics, for the code that creates them.
 const (
 	BuildInfo                 = "beacon_build_info"
+	DeadMansSwitchPings       = "beacon_dead_mans_switch_pings_total"
 	ConfigReloads             = "beacon_config_reloads_total"
 	ConfigLastReloadOK        = "beacon_config_last_reload_successful"
 	ConfigLastReloadTimestamp = "beacon_config_last_reload_success_timestamp_seconds"
@@ -159,6 +160,10 @@ var catalog = []Def{
 	{
 		Name: BuildInfo, Type: Gauge, Scope: Replica, Group: GroupProcess, ConstLabels: []string{"version", "commit", "goversion"},
 		Help: "Build information for the running Beacon binary. The value is always 1.",
+	},
+	{
+		Name: DeadMansSwitchPings, Type: Counter, Scope: Replica, Group: GroupProcess, Labels: []string{"result"},
+		Help: "Pings of the external dead man's switch, by result: success, or failure (it did not answer, or not with a 2xx status). A replica that is not healthy sends none, and there is no series when no switch is configured.",
 	},
 	{
 		Name: ConfigReloads, Type: Counter, Scope: Replica, Group: GroupProcess, Labels: []string{"result"},

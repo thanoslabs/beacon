@@ -384,8 +384,8 @@ func TestPipelineDeliversEveryChange(t *testing.T) {
 	alerts.Observe(p.Observe)
 	runCtx, cancel := context.WithCancel(ctx)
 	var running sync.WaitGroup
-	running.Go(func() { p.Run(runCtx) })
-	running.Go(func() { p.RunGroups(runCtx, 10*time.Millisecond) })
+	running.Go(func() { p.Run(runCtx, nil) })
+	running.Go(func() { p.RunGroups(runCtx, 10*time.Millisecond, nil) })
 	t.Cleanup(func() {
 		cancel()
 		running.Wait()

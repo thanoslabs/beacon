@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/thanoslabs/beacon/internal/config"
+	"github.com/thanoslabs/beacon/internal/progress"
 )
 
 // ErrNotFound is returned when no schedule in the configuration has the
@@ -477,7 +478,7 @@ func (s *Store) fill(ctx context.Context) ([]Handoff, error) {
 
 // Run calls Advance every interval until ctx is cancelled, and logs each
 // handoff.
-func (s *Store) Run(ctx context.Context, logger *slog.Logger, interval time.Duration) {
+func (s *Store) Run(ctx context.Context, logger *slog.Logger, interval time.Duration, worker *progress.Worker) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -486,7 +487,9 @@ func (s *Store) Run(ctx context.Context, logger *slog.Logger, interval time.Dura
 			return
 		case <-ticker.C:
 		}
-		s.AdvanceAndReport(ctx, logger)
+		if s.AdvanceAndReport(ctx, logger) {
+			worker.Passed()
+		}
 	}
 }
 
@@ -494,13 +497,15 @@ func (s *Store) Run(ctx context.Context, logger *slog.Logger, interval time.Dura
 // of the worker, for a caller that knows something has just changed: a
 // person who signs in may be the first member of a rotation to be a user,
 // and is then on call from that moment rather than from the worker's next
-// pass. A failure is logged and left to the worker.
-func (s *Store) AdvanceAndReport(ctx context.Context, logger *slog.Logger) {
+// pass. A failure is logged and left to the worker. It reports whether the
+// pass succeeded.
+func (s *Store) AdvanceAndReport(ctx context.Context, logger *slog.Logger) bool {
 	done, err := s.Advance(ctx)
 	report(ctx, logger, done)
 	if err != nil && ctx.Err() == nil {
 		logger.ErrorContext(ctx, "advance schedules", slog.Any("error", err))
 	}
+	return err == nil
 }
 
 // GapInCoverage is what the log says when a schedule has nobody on call. It

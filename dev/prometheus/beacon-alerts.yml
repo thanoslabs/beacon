@@ -38,6 +38,19 @@ groups:
           summary: Beacon rejected its configuration
           description: "{{ $labels.instance }} rejected the last reload and runs the configuration it had before, which differs from the files. Run `beacon validate` on them."
 
+      # A replica that is not healthy sends no ping, and then the switch
+      # itself tells someone. This is for a switch that cannot be reached.
+      - alert: BeaconDeadMansSwitchFailing
+        expr: |
+          sum(increase(beacon_dead_mans_switch_pings_total{result="failure"}[15m])) > 0
+            unless
+          sum(increase(beacon_dead_mans_switch_pings_total{result="success"}[15m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: Beacon cannot reach its dead man's switch
+          description: "Every ping of the external dead man's switch failed in the last 15 minutes. The switch is about to report Beacon as down, or is down itself and would not notice if Beacon were. The log of Beacon says what failed."
+
       # Notifications failing.
       - alert: BeaconNotificationsGivenUp
         expr: sum by (integration) (increase(beacon_notifications_failed_total[15m])) > 0

@@ -14,6 +14,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/config"
 	"github.com/thanoslabs/beacon/internal/heartbeat"
 	"github.com/thanoslabs/beacon/internal/postgres"
+	"github.com/thanoslabs/beacon/internal/progress"
 )
 
 // This file is the heartbeat source: whatever posts to its endpoint checks
@@ -118,7 +119,7 @@ func saysResolved(body []byte) bool {
 
 // RunHeartbeats opens alerts for missed heartbeats until ctx is cancelled.
 // Several replicas may run it at once; see heartbeat.Store.MissDue.
-func (h *Handler) RunHeartbeats(ctx context.Context, interval time.Duration) {
+func (h *Handler) RunHeartbeats(ctx context.Context, interval time.Duration, worker *progress.Worker) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -127,7 +128,10 @@ func (h *Handler) RunHeartbeats(ctx context.Context, interval time.Duration) {
 			return
 		case <-ticker.C:
 		}
-		if _, err := h.MissHeartbeats(ctx); err != nil && ctx.Err() == nil {
+		_, err := h.MissHeartbeats(ctx)
+		if err == nil {
+			worker.Passed()
+		} else if ctx.Err() == nil {
 			h.logger.ErrorContext(ctx, "look for missed heartbeats", slog.Any("error", err))
 		}
 	}

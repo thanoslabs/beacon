@@ -17,6 +17,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/alert"
 	"github.com/thanoslabs/beacon/internal/api"
 	"github.com/thanoslabs/beacon/internal/auth"
+	"github.com/thanoslabs/beacon/internal/deadman"
 	"github.com/thanoslabs/beacon/internal/discord"
 	"github.com/thanoslabs/beacon/internal/heartbeat"
 	"github.com/thanoslabs/beacon/internal/identity"
@@ -25,6 +26,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/metrics"
 	"github.com/thanoslabs/beacon/internal/notify"
 	"github.com/thanoslabs/beacon/internal/postgres"
+	"github.com/thanoslabs/beacon/internal/progress"
 	"github.com/thanoslabs/beacon/internal/schedule"
 	"github.com/thanoslabs/beacon/internal/server"
 	"github.com/thanoslabs/beacon/internal/silence"
@@ -182,6 +184,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 	alertMetrics := metrics.NewAlerts()
 	alerts.Observe(observeAlerts(alertMetrics))
 	state := &installState{pool: pool, pipeline: pipeline, alerts: alerts, schedules: schedules, metrics: alertMetrics}
+	workers := progress.NewTracker()
 	prov := &provisioner{
 		logger: logger, pool: pool, path: cfgPath, getenv: e.getenv, slackAPIURL: slackAPIURL, discordAPIURL: discordAPIURL,
 		ingest:              ingest.New(logger, alerts, nil),
@@ -190,6 +193,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 		discordInteractions: discord.NewInteractions(logger, alerts),
 		discordCommands:     discord.NewCommands(logger),
 		pipeline:            pipeline,
+		deadMan:             deadman.New(logger, pool, workers),
 		people:              directory,
 		auth:                signIn,
 		silences:            silence.NewHandler(logger, silences),
@@ -209,6 +213,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 	prov.registerMetrics(registry)
 	prov.ingest.RegisterMetrics(registry)
 	pipeline.RegisterMetrics(registry)
+	prov.deadMan.RegisterMetrics(registry)
 	// What is true of the whole install is read from Postgres when the
 	// metrics are scraped, within a bound, so that a slow database costs a
 	// scrape two seconds and never hangs it.
@@ -242,12 +247,23 @@ func runServe(ctx context.Context, e env, args []string) error {
 
 	// Background work stops with the server: it watches the same context.
 	var background sync.WaitGroup
-	background.Go(func() { pipeline.Run(ctx) })
-	background.Go(func() { pipeline.RunGroups(ctx, notify.DefaultGroupPollInterval) })
-	background.Go(func() { pipeline.RunEscalations(ctx, notify.DefaultEscalationPollInterval) })
-	background.Go(func() { prov.ingest.RunHeartbeats(ctx, heartbeat.DefaultPollInterval) })
-	background.Go(func() { alerts.RunSnoozeExpiry(ctx, logger, snoozeExpiryInterval) })
-	background.Go(func() { schedules.Run(ctx, logger, scheduleInterval) })
+	// The workers that an alert depends on to reach someone report their
+	// progress, which is what the dead man's switch asks about.
+	var (
+		deliveries  = workers.Worker("notification delivery")
+		groups      = workers.Worker("group notifications")
+		escalations = workers.Worker("escalation steps")
+		heartbeats  = workers.Worker("missed heartbeats")
+		snoozes     = workers.Worker("snooze expiry")
+		handoffs    = workers.Worker("schedule handoffs")
+	)
+	background.Go(func() { pipeline.Run(ctx, deliveries) })
+	background.Go(func() { pipeline.RunGroups(ctx, notify.DefaultGroupPollInterval, groups) })
+	background.Go(func() { pipeline.RunEscalations(ctx, notify.DefaultEscalationPollInterval, escalations) })
+	background.Go(func() { prov.ingest.RunHeartbeats(ctx, heartbeat.DefaultPollInterval, heartbeats) })
+	background.Go(func() { alerts.RunSnoozeExpiry(ctx, logger, snoozeExpiryInterval, snoozes) })
+	background.Go(func() { schedules.Run(ctx, logger, scheduleInterval, handoffs) })
+	background.Go(func() { prov.deadMan.Run(ctx) })
 	background.Go(func() { linker.Run(ctx, identity.DefaultInterval) })
 	background.Go(func() { prov.discordCommands.Run(ctx, discord.DefaultCommandInterval) })
 	background.Go(func() { sessions.RunCleanup(ctx, logger, sessionCleanupInterval) })

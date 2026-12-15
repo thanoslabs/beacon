@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/thanoslabs/beacon/internal/postgres"
+	"github.com/thanoslabs/beacon/internal/progress"
 )
 
 // ErrNotFound is returned when no alert or group has the given identifier.
@@ -252,7 +253,7 @@ func (s *Store) ExpireSnoozes(ctx context.Context) (n int, err error) {
 }
 
 // RunSnoozeExpiry calls ExpireSnoozes every interval until ctx is cancelled.
-func (s *Store) RunSnoozeExpiry(ctx context.Context, logger *slog.Logger, interval time.Duration) {
+func (s *Store) RunSnoozeExpiry(ctx context.Context, logger *slog.Logger, interval time.Duration, worker *progress.Worker) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -262,6 +263,9 @@ func (s *Store) RunSnoozeExpiry(ctx context.Context, logger *slog.Logger, interv
 		case <-ticker.C:
 		}
 		n, err := s.ExpireSnoozes(ctx)
+		if err == nil {
+			worker.Passed()
+		}
 		switch {
 		case err != nil && ctx.Err() == nil:
 			logger.ErrorContext(ctx, "expire snoozes", slog.Any("error", err))

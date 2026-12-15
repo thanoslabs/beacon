@@ -26,6 +26,9 @@ type Config struct {
 	Routing *Routing
 	// Auth is nil when no file has an auth block. Nobody can sign in then.
 	Auth *Auth
+	// DeadMansSwitch is nil when no file has a dead_mans_switch block.
+	// Nothing is pinged then.
+	DeadMansSwitch *DeadMansSwitch
 }
 
 // Origin says where an object was defined. It is empty for objects that did
@@ -360,6 +363,18 @@ type RoutingRule struct {
 	GroupBy          []string          `yaml:"group_by" json:"group_by,omitempty"`
 	GroupWait        *Duration         `yaml:"group_wait" json:"group_wait,omitempty"`
 	GroupInterval    *Duration         `yaml:"group_interval" json:"group_interval,omitempty"`
+
+	Origin Origin `yaml:"-" json:"-"`
+}
+
+// DeadMansSwitch is an outside service that expects to hear from Beacon, and
+// tells someone when it does not. Like Auth it is settings, not an object.
+type DeadMansSwitch struct {
+	// URL is what is requested. It is a secret: whoever has it can keep the
+	// switch quiet while Beacon is down.
+	URL Secret `yaml:"url" json:"url"`
+	// Interval is how often a healthy replica requests it.
+	Interval Duration `yaml:"interval" json:"interval"`
 
 	Origin Origin `yaml:"-" json:"-"`
 }

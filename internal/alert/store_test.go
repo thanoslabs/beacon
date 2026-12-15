@@ -378,7 +378,7 @@ func TestRunSnoozeExpiry(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		f.store.RunSnoozeExpiry(ctx, slog.New(slog.DiscardHandler), 10*time.Millisecond)
+		f.store.RunSnoozeExpiry(ctx, slog.New(slog.DiscardHandler), 10*time.Millisecond, nil)
 	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for {

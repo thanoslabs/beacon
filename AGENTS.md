@@ -61,6 +61,7 @@ Tooling:
 │   │   └── oidctest/         # Test helper: sign in through the Dex of compose.yaml
 │   ├── cli/                  # Subcommand dispatch and the subcommands themselves
 │   ├── config/               # Typed provisioned objects, the YAML loader and the Secret type
+│   ├── deadman/              # Pings an external dead man's switch while this replica is healthy
 │   ├── discord/              # Discord channel: HTTP API client, message rendering, button presses and the link command
 │   │   └── discordtest/      # Fake Discord for tests
 │   ├── e2e/                  # End-to-end tests: the real binary, Postgres, a fake Slack, a fake Discord and a real SMTP server
@@ -73,9 +74,11 @@ Tooling:
 │   ├── metrics/              # The catalogue of Beacon's own metrics, the allow-list of their labels, and the collector of what is read from Postgres
 │   │   └── metricstest/      # Test helper: the series of a registry or a scrape, by name
 │   ├── notify/               # Notification queue, workers, retries and the Channel interface
+│   ├── outbound/             # The HTTP client for addresses the operator names: outbound webhooks, the dead man's switch
 │   ├── postgres/             # Connection pool, migrator, and transactions with things to do after the commit
 │   │   ├── migrations/       # Versioned SQL migrations, embedded in the binary
 │   │   └── postgrestest/     # Test helper: one empty database per test
+│   ├── progress/             # Whether the background workers of this process complete their passes
 │   ├── provision/            # Reconciles provisioned objects into Postgres
 │   ├── routing/              # Routing rules: which team, service, policy and grouping an alert gets
 │   │   └── provisiontest/    # Test helper: a provisioned row to reference
@@ -370,10 +373,16 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 
 - `internal/webhook` is the outbound webhook channel: one `POST` per notification, with the standard library. `docs/outbound-webhook.md` is the contract for the payload, the headers and the signature. **The payload is versioned**: adding a field is free, and removing one or changing its meaning needs a new `Version`. `testdata/payload.golden.json` holds version 1; a change to it is a change to the contract, and to the page. An alert's `url` is its address in the API and `web_url` its page in the web interface; neither may come to mean the other.
 - Every request is signed (`Sign`: HMAC-SHA256 over `v1:<timestamp>:<body>`), and the signing secret is required by validation. `Verify` is what a receiver does; the tests use it in a receiver's place. The notification's identifier is the idempotency key, in the `Idempotency-Key` header and as the payload's `id`, and is the same in every attempt.
-- The address is the operator's, and usually internal, so private addresses are allowed. The client (`newClient`) never follows a redirect, refuses link-local addresses when the connection is made, reads a bounded part of an answer, and bounds every attempt. Keep all four.
+- The address is the operator's, and usually internal, so private addresses are allowed. The client (`outbound.NewClient`, shared with the dead man's switch) never follows a redirect, refuses link-local addresses when the connection is made, reads a bounded part of an answer, and bounds every attempt. Keep all four.
 - **Nothing of the address, the headers or the answer goes into an error or a log**: the address can hold a token, and an answer can repeat one. An error names the status code. The destination of a webhook notification is the name of the integration.
 - A webhook has one address and no channels: its target is `{integration: <name>}`, and validation refuses it a `channel` and refuses it in `via`.
 - A `3xx` and a `410` are permanent; every other failure is retried, and `Retry-After` is honoured up to an hour.
+
+### Dead man's switch
+
+- `internal/deadman` pings the address of `dead_mans_switch` while this replica is healthy: Postgres answers and `progress.Tracker` names no stalled worker. `docs/dead-mans-switch.md` is the guide; keep it true. Every replica pings for itself, so there is no state in Postgres and no claim; do not add one.
+- **A worker that an alert depends on to reach someone reports its passes** to a `progress.Worker`, which `serve.go` hands to its loop, and only when a pass succeeded. A new loop of that kind is added there and to `TestWorkersReportProgress`. A loop that Beacon can page without, such as the cleanup of sessions, is not.
+- The address is a secret. No log or error names it, nor the answer.
 
 ### First run
 
