@@ -245,8 +245,6 @@ func runServe(ctx context.Context, e env, args []string) error {
 	signal.Notify(hangup, syscall.SIGHUP)
 	defer signal.Stop(hangup)
 
-	// Background work stops with the server: it watches the same context.
-	var background sync.WaitGroup
 	// The workers that an alert depends on to reach someone report their
 	// progress, which is what the dead man's switch asks about.
 	var (
@@ -257,35 +255,52 @@ func runServe(ctx context.Context, e env, args []string) error {
 		snoozes     = workers.Worker("snooze expiry")
 		handoffs    = workers.Worker("schedule handoffs")
 	)
-	background.Go(func() { pipeline.Run(ctx, deliveries) })
-	background.Go(func() { pipeline.RunGroups(ctx, notify.DefaultGroupPollInterval, groups) })
-	background.Go(func() { pipeline.RunEscalations(ctx, notify.DefaultEscalationPollInterval, escalations) })
-	background.Go(func() { prov.ingest.RunHeartbeats(ctx, heartbeat.DefaultPollInterval, heartbeats) })
-	background.Go(func() { alerts.RunSnoozeExpiry(ctx, logger, snoozeExpiryInterval, snoozes) })
-	background.Go(func() { schedules.Run(ctx, logger, scheduleInterval, handoffs) })
-	background.Go(func() { prov.deadMan.Run(ctx) })
-	background.Go(func() { linker.Run(ctx, identity.DefaultInterval) })
-	background.Go(func() { prov.discordCommands.Run(ctx, discord.DefaultCommandInterval) })
-	background.Go(func() { sessions.RunCleanup(ctx, logger, sessionCleanupInterval) })
-	background.Go(func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-hangup:
-				// The outcome is logged and counted by reload.
-				_ = prov.reload(ctx, "signal")
+	err = serveWith(ctx, srv.Serve,
+		func(ctx context.Context) { pipeline.Run(ctx, deliveries) },
+		func(ctx context.Context) { pipeline.RunGroups(ctx, notify.DefaultGroupPollInterval, groups) },
+		func(ctx context.Context) {
+			pipeline.RunEscalations(ctx, notify.DefaultEscalationPollInterval, escalations)
+		},
+		func(ctx context.Context) { prov.ingest.RunHeartbeats(ctx, heartbeat.DefaultPollInterval, heartbeats) },
+		func(ctx context.Context) { alerts.RunSnoozeExpiry(ctx, logger, snoozeExpiryInterval, snoozes) },
+		func(ctx context.Context) { schedules.Run(ctx, logger, scheduleInterval, handoffs) },
+		func(ctx context.Context) { prov.deadMan.Run(ctx) },
+		func(ctx context.Context) { linker.Run(ctx, identity.DefaultInterval) },
+		func(ctx context.Context) { prov.discordCommands.Run(ctx, discord.DefaultCommandInterval) },
+		func(ctx context.Context) { sessions.RunCleanup(ctx, logger, sessionCleanupInterval) },
+		func(ctx context.Context) {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-hangup:
+					// The outcome is logged and counted by reload.
+					_ = prov.reload(ctx, "signal")
+				}
 			}
-		}
-	})
-
-	err = srv.Serve(ctx)
-	background.Wait()
+		},
+	)
 	if err != nil {
 		return err
 	}
 	logger.Info("beacon stopped")
 	return nil
+}
+
+// serveWith runs the background work beside serve and returns the error of
+// serve once everything has stopped. The work stops with the server, also
+// when the server fails by itself: otherwise the process would stay, take
+// no alerts, and go on telling the dead man's switch that all is well.
+func serveWith(ctx context.Context, serve func(context.Context) error, work ...func(context.Context)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	var background sync.WaitGroup
+	for _, w := range work {
+		background.Go(func() { w(ctx) })
+	}
+	err := serve(ctx)
+	cancel()
+	background.Wait()
+	return err
 }
 
 // migrateOnStart applies pending migrations. It is safe when several replicas

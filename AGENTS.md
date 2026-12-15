@@ -229,7 +229,7 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 - The API reads alerts through `internal/alert/query.go` (`List`, `View`, `Events`), which joins the names of what an alert refers to, and changes them through `Store.Apply` and `Store.ApplyToGroup` like chat does, as `alert.User` or `alert.APIToken`. A list is ordered by (`started_at`, `id`), newest first, and continues from an `alert.Position`: keep the order total, or pages skip and repeat.
 - To react to a state change, register an `alert.Observer`. It runs inside the transaction that makes the change, so what it writes commits or rolls back with it.
 - The store takes the time from its clock, not from Postgres, so tests can move time with `SetClock`.
-- Background work started by `beacon serve` watches the command's context and is waited for before the command returns. Anything it needs to remember goes in Postgres.
+- Background work of `beacon serve` is started by `serveWith`, watches the context it is given, which also ends when the server fails, and is waited for before the command returns. Anything it needs to remember goes in Postgres.
 
 ### Schedules
 
