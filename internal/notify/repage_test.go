@@ -3,10 +3,13 @@ package notify_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/thanoslabs/beacon/internal/alert"
 	"github.com/thanoslabs/beacon/internal/notify"
@@ -151,9 +154,13 @@ func TestRepageLeavesSnoozesAndSilencesAlone(t *testing.T) {
 		f := newRepageFixture(t)
 		g := f.open("db1")
 		f.respond(g, alert.ActionSnooze, alert.Options{SnoozeUntil: f.clock.Now().Add(24 * time.Hour)})
-		f.check("snoozed", g, "#alerts", "acknowledged step 0 pass 0")
-		if n := f.after(23 * time.Hour); n != 0 {
-			t.Error("a snoozed group was paged again")
+		f.check("snoozed", g, "#alerts", "acknowledged step 0 pass 0 due in 4h0m0s")
+		for range 5 {
+			f.after(4 * time.Hour)
+		}
+		f.check("twenty hours into the snooze", g, "#alerts", "acknowledged step 0 pass 0 due in 4h0m0s")
+		if got := f.repages(g); got != "" {
+			t.Errorf("re-pages on the timeline: %s", got)
 		}
 	})
 	t.Run("acknowledged, then snoozed", func(t *testing.T) {
@@ -162,13 +169,26 @@ func TestRepageLeavesSnoozesAndSilencesAlone(t *testing.T) {
 		f.respond(g, alert.ActionAcknowledge, alert.Options{})
 		f.respond(g, alert.ActionSnooze, alert.Options{SnoozeUntil: f.clock.Now().Add(24 * time.Hour)})
 		f.after(5 * time.Hour)
-		f.check("during the snooze", g, "#alerts", "acknowledged step 0 pass 0")
+		f.check("during the snooze", g, "#alerts", "acknowledged step 0 pass 0 due in 4h0m0s")
 		f.clock.Advance(19 * time.Hour)
 		if _, err := f.alerts.ExpireSnoozes(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		f.escalate()
 		f.check("the snooze ended", g, "#alerts #alerts", "active step 0 pass 0 due in 5m0s")
+	})
+	// What is left of the group may change while everything is snoozed.
+	t.Run("the snoozed alert is resolved and another is left firing", func(t *testing.T) {
+		f := newRepageFixture(t)
+		g := f.open("db1")
+		f.respond(g, alert.ActionSnooze, alert.Options{SnoozeUntil: f.clock.Now().Add(24 * time.Hour)})
+		// Once round with everything snoozed, then db2 joins.
+		f.after(4 * time.Hour)
+		f.clock.Advance(time.Hour)
+		f.join("db2")
+		f.resolveFromSource("db1")
+		f.after(3 * time.Hour)
+		f.check("db2 fires alone", g, "#alerts #alerts", "active step 0 pass 0 due in 5m0s")
 	})
 	t.Run("silenced", func(t *testing.T) {
 		f := newRepageFixture(t)
@@ -188,6 +208,157 @@ func TestRepageLeavesSnoozesAndSilencesAlone(t *testing.T) {
 		f.escalate()
 		f.check("the silence ended", g, "#alerts #alerts", "acknowledged step 0 pass 0 due in 4h0m0s")
 	})
+}
+
+// TestRepageCountsFromTheFirstResponseToAnExhaustedPolicy: whoever takes a
+// group whose policy ran out gets the whole interval, however close the
+// re-page was.
+func TestRepageCountsFromTheFirstResponseToAnExhaustedPolicy(t *testing.T) {
+	f := newRepageFixture(t)
+	g := f.open("db1")
+	for range 6 {
+		f.after(15 * time.Minute)
+	}
+	pages := "#alerts #team #managers #alerts #team #managers"
+	f.clock.Advance(4*time.Hour - time.Minute)
+	f.respond(g, alert.ActionAcknowledge, alert.Options{})
+	f.check("acknowledged a minute before the re-page", g, pages, "acknowledged step 2 pass 1 due in 4h0m0s")
+	if n := f.after(time.Minute); n != 0 {
+		t.Error("paged a minute after the acknowledgement")
+	}
+}
+
+// pausing is a directory that stops a step in the middle, while the worker
+// holds the escalation, until the test lets it go on.
+type pausing struct {
+	*directory
+	entered, release chan struct{}
+	// err, when set, is what the step then fails with.
+	err error
+}
+
+func (d *pausing) OnCall(ctx context.Context, tx pgx.Tx, id string) ([]notify.Person, error) {
+	d.entered <- struct{}{}
+	<-d.release
+	if d.err != nil {
+		return nil, d.err
+	}
+	return d.directory.OnCall(ctx, tx, id)
+}
+
+// pauseSecondStep makes the second step of the policy stop in the middle.
+func (f *escalationFixture) pauseSecondStep() *pausing {
+	d := &pausing{directory: &directory{}, entered: make(chan struct{}), release: make(chan struct{})}
+	f.p.SetPeople(d)
+	policies := f.repaging()
+	policy := policies[f.policyID]
+	policy.Steps[1] = notify.Step{Timeout: 10 * time.Minute, Targets: []notify.StepTarget{
+		{Kind: notify.TargetSchedule, Name: "primary", ID: "s", Via: []notify.Via{{IntegrationID: f.integrationID, Name: "chat"}}},
+		notify.ChannelTarget(f.integrationID, "chat", "#team"),
+	}}
+	policies[f.policyID] = policy
+	f.p.SetPolicies(policies)
+	return d
+}
+
+// waitForLocks waits until n transactions of the test's database wait for a
+// lock, or done says there is nothing to wait for.
+func (f *escalationFixture) waitForLocks(n int, done <-chan error) {
+	f.t.Helper()
+	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		var waiting int
+		if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			f.t.Fatal(err)
+		}
+		if waiting >= n || len(done) > 0 {
+			return
+		}
+	}
+	f.t.Fatalf("timed out waiting for %d transactions to wait for a lock", n)
+}
+
+// TestAResponseDuringAFailingStepKeepsItsTimer: someone acknowledges while a
+// step is running, and the step fails. Putting the step back must not move
+// the timer that the acknowledgement has just set.
+func TestAResponseDuringAFailingStepKeepsItsTimer(t *testing.T) {
+	f := newRepageFixture(t)
+	g := f.open("db1")
+	d := f.pauseSecondStep()
+	d.err = errors.New("the database is away")
+	f.clock.Advance(5 * time.Minute)
+
+	failed, answered := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := f.p.EscalateDue(context.Background())
+		failed <- err
+	}()
+	<-d.entered
+	go func() {
+		_, err := f.alerts.ApplyToGroup(context.Background(), g, alert.ActionAcknowledge, alert.System(), alert.Options{})
+		answered <- err
+	}()
+	f.waitForLocks(1, answered)
+	d.release <- struct{}{}
+	if err := <-failed; err == nil {
+		t.Fatal("the step did not fail")
+	}
+	if err := <-answered; err != nil {
+		t.Fatal(err)
+	}
+	f.check("after both", g, "#alerts", "acknowledged step 0 pass 0 due in 4h0m0s")
+}
+
+// TestASnoozeThatEndsDuringAnAcknowledgementIsNotLost: one alert of a group
+// is acknowledged at the moment the snooze of the other runs out. Whichever
+// comes first, the alert that fires again has its escalation.
+func TestASnoozeThatEndsDuringAnAcknowledgementIsNotLost(t *testing.T) {
+	f := newEscalationFixture(t)
+	ctx := context.Background()
+	g := f.open("db1", "db2")
+	ids := map[string]string{}
+	alerts, err := f.alerts.GroupAlerts(ctx, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range alerts {
+		ids[a.Labels["host"]] = a.ID
+	}
+	if _, err := f.alerts.Apply(ctx, ids["db2"], alert.ActionSnooze, alert.System(), alert.Options{SnoozeUntil: f.clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(time.Minute)
+
+	// Both changes are held at the escalation, the acknowledgement first.
+	hold, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Rollback(ctx) //nolint:errcheck // it is over by then
+	if _, err := hold.Exec(ctx, `SELECT 1 FROM escalations WHERE alert_group_id = $1 FOR UPDATE`, g); err != nil {
+		t.Fatal(err)
+	}
+	acknowledged, ended := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := f.alerts.Apply(ctx, ids["db1"], alert.ActionAcknowledge, alert.System(), alert.Options{})
+		acknowledged <- err
+	}()
+	f.waitForLocks(1, acknowledged)
+	go func() {
+		_, err := f.alerts.ExpireSnoozes(ctx)
+		ended <- err
+	}()
+	f.waitForLocks(2, ended)
+	if err := hold.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range []error{<-acknowledged, <-ended} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := f.state(g); !strings.HasPrefix(got, "active ") {
+		t.Errorf("db2 is firing and the escalation is %q, want active", got)
+	}
 }
 
 // TestRepageFollowsTheConfiguration: a setting or a policy that a reload

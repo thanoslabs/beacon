@@ -112,10 +112,12 @@ export function describeEvent(event: AlertEvent, zone: ZoneOptions = {}): Descri
     }
     case "repaged": {
       const after = text(data.repage_after);
-      const why = data.was === "exhausted" ? "nobody responded to the escalation" : "it was acknowledged";
       return {
         title: "Paged again, because the group is still not resolved",
-        details: after !== undefined ? [`The policy pages again ${after} after ${why}, for as long as the group is open.`] : [],
+        details: [
+          data.was === "exhausted" ? "Nobody had responded when the escalation ended." : "Someone had taken the group.",
+          ...(after !== undefined ? [`The policy pages again after ${after}, for as long as the group is open.`] : []),
+        ],
         tone: "plain",
       };
     }

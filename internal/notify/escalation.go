@@ -362,9 +362,10 @@ func (p *Pipeline) escalateOne(ctx context.Context) (found bool, err error) {
 	})
 	if failed != "" {
 		// Best effort: if this fails too, the escalation is simply tried
-		// again.
-		_, _ = p.db.Exec(context.WithoutCancel(ctx), `UPDATE escalations SET next_step_at = $2 WHERE alert_group_id = $1 AND next_step_at IS NOT NULL`,
-			failed, p.now().Add(retryEscalationAfter))
+		// again. Only a timer that is still due is moved: an
+		// acknowledgement that waited for the row has set one of its own.
+		_, _ = p.db.Exec(context.WithoutCancel(ctx), `UPDATE escalations SET next_step_at = $2 WHERE alert_group_id = $1 AND next_step_at <= $3`,
+			failed, p.now().Add(retryEscalationAfter), p.now())
 	}
 	return found, err
 }
@@ -461,13 +462,18 @@ func (p *Pipeline) waitForSilence(ctx context.Context, tx pgx.Tx, esc escalation
 // first step is all, and the next re-page waits RepageAfter again.
 //
 // Nothing is paged when the policy no longer re-pages or has left the
-// configuration, or when what is left of the group is snoozed: the timer is
-// cleared, and the escalation stays as it was.
+// configuration: the timer is cleared, and the escalation stays as it was.
+// Nothing is paged either while all that is left of the group is snoozed,
+// but the timer runs on: an alert may join the group, and the snoozed one be
+// resolved before its snooze ends, and the group must not be forgotten.
 func (p *Pipeline) repage(ctx context.Context, tx pgx.Tx, esc escalation, g alert.Group, alerts []alert.Alert, policy Policy, known bool) error {
 	now := p.now()
 	open := unresolved(alerts)
-	if !known || policy.RepageAfter <= 0 || len(policy.Steps) == 0 || len(open) == 0 {
+	if !known || policy.RepageAfter <= 0 || len(policy.Steps) == 0 {
 		return p.endEscalation(ctx, tx, esc, esc.status, nil)
+	}
+	if len(open) == 0 {
+		return p.endEscalation(ctx, tx, esc, esc.status, p.repageAt(policy))
 	}
 	// A silence keeps Beacon from paging about an alert, again or not.
 	if waiting, err := p.waitForSilence(ctx, tx, esc, open); waiting || err != nil {
@@ -708,9 +714,9 @@ func resolve(ctx context.Context, tx pgx.Tx, people People, target StepTarget) (
 //   - When no alert of the group is firing any more, because the last one
 //     was acknowledged, snoozed or resolved, by a person or by the source,
 //     the escalation stops. Its timer is cleared, or, when the policy
-//     re-pages and an alert of the group is acknowledged, set to when the
-//     group is to be paged again. A re-page that is already waiting keeps its
-//     time: further acknowledgements do not push it back.
+//     re-pages and the group is not resolved, set to when the group is to be
+//     paged again. Once someone has taken the group, further
+//     acknowledgements do not push that back.
 //   - When a snooze runs out in a group whose escalation had stopped that
 //     way, the escalation starts again from its first step, at the next
 //     look of the worker. The person who snoozed asked to be reminded.
@@ -719,61 +725,60 @@ func resolve(ctx context.Context, tx pgx.Tx, people People, target StepTarget) (
 //     shown in the messages that exist, which the group's timer updates
 //     without notifying anyone. Only a policy that re-pages pages the group
 //     again, when its re-page falls due (repage).
+//
+// Every case locks the escalation first, whatever its state, and reads the
+// group in a statement after that. Changes to two alerts of one group then
+// take turns here, and the later one sees what the earlier one did: without
+// that, an acknowledgement could stop the escalation of a group in which a
+// snooze was just running out, and nobody would be paged for that alert.
 func (p *Pipeline) observeEscalation(ctx context.Context, tx pgx.Tx, ev alert.Event) error {
-	now := p.now()
 	switch ev.Type {
-	case alert.EventAcknowledged, alert.EventSnoozed, alert.EventResolved:
-		var resolved, firing, acknowledged bool
-		err := tx.QueryRow(ctx, `
-			SELECT g.status = 'resolved',
-				EXISTS (SELECT 1 FROM alerts a WHERE a.group_id = g.id AND a.status = 'firing'),
-				EXISTS (SELECT 1 FROM alerts a WHERE a.group_id = g.id AND a.status = 'acknowledged')
-			FROM alert_groups g WHERE g.id = $1`, ev.GroupID).Scan(&resolved, &firing, &acknowledged)
-		if err != nil {
-			return fmt.Errorf("read the state of the group: %w", err)
-		}
-		if firing {
+	case alert.EventAcknowledged, alert.EventSnoozed, alert.EventResolved, alert.EventSnoozeEnded:
+	default:
+		return nil
+	}
+	now := p.now()
+	var (
+		esc  = escalation{groupID: ev.GroupID}
+		next *time.Time
+	)
+	err := tx.QueryRow(ctx, `SELECT escalation_policy_id::text, status, next_step_at FROM escalations WHERE alert_group_id = $1 FOR UPDATE`, ev.GroupID).
+		Scan(&esc.policyID, &esc.status, &next)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read escalation: %w", err)
+	}
+
+	if ev.Type == alert.EventSnoozeEnded {
+		if esc.status != escalationAcknowledged {
 			return nil
 		}
-		// Locked from its own table alone: a worker may be running a step
-		// of it, and what it left behind is what counts.
-		var (
-			esc  = escalation{groupID: ev.GroupID}
-			next *time.Time
-		)
-		err = tx.QueryRow(ctx, `SELECT escalation_policy_id::text, status, next_step_at FROM escalations
-			WHERE alert_group_id = $1 AND status <> 'resolved' FOR UPDATE`, ev.GroupID).Scan(&esc.policyID, &esc.status, &next)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return fmt.Errorf("read escalation: %w", err)
-		}
-		if resolved {
-			return p.endEscalation(ctx, tx, esc, escalationResolved, nil)
-		}
-		if esc.status != escalationActive && next != nil {
-			// The re-page that waits keeps its time, and its silence.
-			_, err := tx.Exec(ctx, `UPDATE escalations SET status = 'acknowledged', updated_at = $2 WHERE alert_group_id = $1`, ev.GroupID, now)
-			if err != nil {
-				return fmt.Errorf("mark escalation as acknowledged: %w", err)
-			}
-			return nil
-		}
-		var repage *time.Time
-		if acknowledged {
-			repage = p.repageAt((*p.policies.Load())[esc.policyID])
-		}
-		return p.endEscalation(ctx, tx, esc, escalationAcknowledged, repage)
-	case alert.EventSnoozeEnded:
-		_, err := tx.Exec(ctx, `
-			UPDATE escalations SET status = 'active', step_index = -1, pass = 0, next_step_at = $2, silence_id = NULL, updated_at = $2
-			WHERE alert_group_id = $1 AND status = 'acknowledged'`, ev.GroupID, now)
+		_, err := tx.Exec(ctx, `UPDATE escalations SET status = 'active', step_index = -1, pass = 0, next_step_at = $2, silence_id = NULL, updated_at = $2
+			WHERE alert_group_id = $1`, ev.GroupID, now)
 		if err != nil {
 			return fmt.Errorf("restart escalation: %w", err)
 		}
+		return nil
 	}
-	return nil
+
+	var resolved, firing bool
+	err = tx.QueryRow(ctx, `
+		SELECT g.status = 'resolved', EXISTS (SELECT 1 FROM alerts a WHERE a.group_id = g.id AND a.status = 'firing')
+		FROM alert_groups g WHERE g.id = $1`, ev.GroupID).Scan(&resolved, &firing)
+	switch {
+	case err != nil:
+		return fmt.Errorf("read the state of the group: %w", err)
+	case firing || esc.status == escalationResolved:
+		return nil
+	case resolved:
+		return p.endEscalation(ctx, tx, esc, escalationResolved, nil)
+	case esc.status == escalationAcknowledged && next != nil:
+		// The re-page that waits keeps its time.
+		return nil
+	}
+	return p.endEscalation(ctx, tx, esc, escalationAcknowledged, p.repageAt((*p.policies.Load())[esc.policyID]))
 }
 
 // WakeEscalationsWaitingFor makes the next step of every escalation that

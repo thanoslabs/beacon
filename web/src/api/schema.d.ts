@@ -2441,7 +2441,7 @@ export interface components {
         EscalationPolicy: {
             name: string;
             repeat: number;
-            /** @description How long after its escalation stopped a group that is still not resolved is paged again, such as 4h; null when a group is paged once */
+            /** @description How long after someone took it, or after the policy ran out, a group that is still not resolved is paged again, such as 4h; null when a group is paged once */
             repage_after: string | null;
             steps: {
                 timeout: string;

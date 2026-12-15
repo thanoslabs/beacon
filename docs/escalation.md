@@ -63,14 +63,17 @@ escalation_policies:
 
 With `repage_after`, a group that is still not resolved four hours after its escalation stopped is paged again, and again four hours after that, until it is resolved.
 
-- **The interval counts from when the escalation stopped**: the moment the last firing alert of the group was acknowledged, or the moment the policy ran out. Acknowledging further alerts of the group later does not push it back.
+- **The interval counts from when someone took the group**: the moment its last firing alert was acknowledged or snoozed. Acknowledging further alerts of the group later does not push it back. When nobody responds it counts from the moment the policy ran out, and whoever acknowledges after that gets the whole interval from then.
 - **An acknowledged group gets the first step**, and no more: someone has it, and this is a reminder. It stays acknowledged. The first step resolves its targets anew, so after a handoff it reaches whoever is on call by then, which may not be the person who acknowledged.
 - **A group with an alert that is firing gets the whole policy again**, step by step, until someone responds: one whose policy ran out, or one that an alert joined after it was acknowledged.
-- **A snooze is left alone.** When everything that is open in the group is snoozed there is no re-page; the end of the snooze starts the policy again anyway.
+- **A snooze is left alone.** While everything that is open in the group is snoozed, a re-page that falls due pages nobody and waits another interval. The end of the snooze starts the policy again anyway.
 - **A silence is left alone.** While every alert that the re-page would be about is silenced it waits for the silence to end, like a step does.
 - `repeat` is something else: it runs the steps again straight away while nobody has responded. `repage_after` is for a group that was taken, or given up on, and is still open much later.
 
 The timeline gets a `repaged` event, followed by the `escalated` event of the step. A reload applies here too: the setting is read when the timer runs out, so removing it stops re-pages that were already waiting. Adding or changing it applies from the next time an escalation stops.
+
+> [!warning] Upgrade every replica first
+> A replica of a release before `repage_after` clears the timer when it handles an acknowledgement, and the group is then not paged again. Add the setting once every replica runs a release that has it.
 
 ## Targets
 

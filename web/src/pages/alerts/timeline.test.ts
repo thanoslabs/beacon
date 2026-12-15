@@ -58,11 +58,12 @@ describe("describeEvent", () => {
   it("says why a group was paged again", () => {
     expect(describeEvent(eventOf("repaged", { data: { policy: "platform", repage: 1, repage_after: "4h", was: "acknowledged" } }))).toEqual({
       title: "Paged again, because the group is still not resolved",
-      details: ["The policy pages again 4h after it was acknowledged, for as long as the group is open."],
+      details: ["Someone had taken the group.", "The policy pages again after 4h, for as long as the group is open."],
       tone: "plain",
     });
     expect(describeEvent(eventOf("repaged", { data: { repage_after: "4h", was: "exhausted" } })).details).toEqual([
-      "The policy pages again 4h after nobody responded to the escalation, for as long as the group is open.",
+      "Nobody had responded when the escalation ended.",
+      "The policy pages again after 4h, for as long as the group is open.",
     ]);
   });
 
