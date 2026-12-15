@@ -223,6 +223,10 @@ type EscalationPolicy struct {
 	// Repeat is how many more times all steps run after the first pass.
 	Repeat int              `yaml:"repeat" json:"repeat,omitempty"`
 	Steps  []EscalationStep `yaml:"steps" json:"steps"`
+	// RepageAfter, when set, pages a group again from the first step when
+	// it is still not resolved this long after someone took it, or after
+	// every step ran and nobody responded. Zero means a group is paged once.
+	RepageAfter Duration `yaml:"repage_after" json:"repage_after,omitempty"`
 
 	Origin Origin `yaml:"-" json:"-"`
 }

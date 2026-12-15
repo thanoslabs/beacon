@@ -2309,7 +2309,7 @@ export interface components {
             /** @description Null for an event about the whole group */
             alert_id: string | null;
             group_id: string;
-            /** @description fired, acknowledged, snoozed, snooze_ended, resolved, escalated, notification_sent and others; show one you do not know by its name */
+            /** @description fired, acknowledged, snoozed, snooze_ended, resolved, escalated, repaged, notification_sent and others; show one you do not know by its name */
             type: string;
             /** Format: date-time */
             occurred_at: string;
@@ -2441,6 +2441,8 @@ export interface components {
         EscalationPolicy: {
             name: string;
             repeat: number;
+            /** @description How long after someone took it, or after the policy ran out, a group that is still not resolved is paged again, such as 4h; null when a group is paged once */
+            repage_after: string | null;
             steps: {
                 timeout: string;
                 notify: {

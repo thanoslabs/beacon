@@ -14,6 +14,7 @@ const policies = {
     {
       name: "platform",
       repeat: 1,
+      repage_after: "4h",
       provisioned: true,
       steps: [
         { timeout: "5m", notify: [{ ...target, kind: "schedule", schedule: "platform-primary" }] },
@@ -80,7 +81,14 @@ describe("escalation policies", () => {
     expect(steps[1]).toHaveTextContent("ada@example.com");
     expect(steps[1]).toHaveTextContent("The outbound webhook tickets");
     expect(policy).toHaveTextContent("After the last step it starts again, once, and then ends.");
+    expect(policy).toHaveTextContent("A group that is still not resolved 4h after that, or after someone acknowledged it, is paged again.");
     expectReadOnly();
+  });
+
+  it("say nothing of paging again when a policy does not", async () => {
+    fakeApi({ "GET /api/v1/escalation-policies": { escalation_policies: [{ ...policies.escalation_policies[0], repage_after: null }] } });
+    renderApp(<Policies />, { as: grace });
+    expect(await screen.findByRole("region", { name: "platform" })).not.toHaveTextContent("paged again");
   });
 
   it("say when there are none", async () => {

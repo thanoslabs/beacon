@@ -37,6 +37,10 @@ var reservedHeaders = map[string]bool{
 // maxRepeat bounds how often an escalation policy runs again.
 const maxRepeat = 100
 
+// minRepageAfter is the shortest wait before a group is paged again. A
+// shorter one is a policy that repeats, which is what repeat is for.
+const minRepageAfter = Duration(time.Minute)
+
 // maxServiceLength bounds the name of a service.
 const maxServiceLength = 100
 
@@ -288,6 +292,9 @@ func (c Config) validate(v *validator) {
 		o.name(p.Name, policies)
 		if p.Repeat < 0 || p.Repeat > maxRepeat {
 			o.errorf("repeat", "must be between 0 and %d", maxRepeat)
+		}
+		if p.RepageAfter != 0 && p.RepageAfter < minRepageAfter {
+			o.errorf("repage_after", "must be at least %s, or left out to page a group once", minRepageAfter)
 		}
 		if len(p.Steps) == 0 {
 			o.errorf("steps", "at least one step is required")

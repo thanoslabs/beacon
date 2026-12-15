@@ -542,7 +542,7 @@ func (p *provisioner) applyNotifications(ctx context.Context, cfg config.Config,
 	byID := make(map[string]notify.Policy, len(cfg.EscalationPolicies))
 	notifies := map[string]bool{}
 	for _, policy := range cfg.EscalationPolicies {
-		out := notify.Policy{Name: policy.Name, Repeat: policy.Repeat}
+		out := notify.Policy{Name: policy.Name, Repeat: policy.Repeat, RepageAfter: time.Duration(policy.RepageAfter)}
 		for _, step := range policy.Steps {
 			next := notify.Step{Timeout: time.Duration(step.Timeout)}
 			for _, t := range step.Notify {
@@ -579,7 +579,7 @@ func (p *provisioner) applyNotifications(ctx context.Context, cfg config.Config,
 			out.Steps = append(out.Steps, next)
 		}
 		byID[policies[policy.Name]] = out
-		p.logger.InfoContext(ctx, "escalation policy configured", slog.String("policy", policy.Name), slog.Int("steps", len(out.Steps)), slog.Int("repeat", out.Repeat))
+		p.logger.InfoContext(ctx, "escalation policy configured", slog.String("policy", policy.Name), slog.Int("steps", len(out.Steps)), slog.Int("repeat", out.Repeat), slog.Duration("repage_after", out.RepageAfter))
 		if !notifies[policy.Name] {
 			p.logger.WarnContext(ctx, "this escalation policy can notify nobody: its targets are people, and no integration in the configuration reaches a person; add a Slack, Discord or email integration",
 				slog.String("policy", policy.Name))

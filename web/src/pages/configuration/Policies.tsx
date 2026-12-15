@@ -51,6 +51,7 @@ function Policy({ policy }: { policy: EscalationPolicy }) {
             ? "After the last step the policy ends: it does not start again."
             : `After the last step it starts again, ${policy.repeat === 1 ? "once" : `${policy.repeat} times`}, and then ends.`}
         </p>
+        {policy.repage_after !== null && <p>A group that is still not resolved {policy.repage_after} after that, or after someone acknowledged it, is paged again.</p>}
       </div>
     </section>
   );

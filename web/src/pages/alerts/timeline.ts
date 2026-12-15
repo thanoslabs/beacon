@@ -110,6 +110,17 @@ export function describeEvent(event: AlertEvent, zone: ZoneOptions = {}): Descri
       }
       return { title, details, tone: "plain" };
     }
+    case "repaged": {
+      const after = text(data.repage_after);
+      return {
+        title: "Paged again, because the group is still not resolved",
+        details: [
+          data.was === "exhausted" ? "Nobody had responded when the escalation ended." : "Someone had taken the group.",
+          ...(after !== undefined ? [`The policy pages again after ${after}, for as long as the group is open.`] : []),
+        ],
+        tone: "plain",
+      };
+    }
     case "escalation_exhausted":
       return {
         title: "The escalation ended without a response",

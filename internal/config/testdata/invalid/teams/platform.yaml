@@ -25,6 +25,7 @@ schedules:
 escalation_policies:
   - name: default
     repeat: -1
+    repage_after: 30s
     steps:
       - notify:
           - schedule: secondary

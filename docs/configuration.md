@@ -129,6 +129,7 @@ A schedule is one rotation: its members take turns being on call, in the order o
 |---|---|---|
 | `name` | yes | Identity |
 | `repeat` | no | How many more times all steps run after the first pass (default `0`, at most `100`) |
+| `repage_after` | no | Page a group again when it is still not resolved this long after someone took it, or after the policy ran out without a response: `4h`, `1d`. At least `1m`. Without it a group is paged once. See [[escalation#Paging again]]. |
 | `steps` | yes | Ordered list, at least one |
 | `steps[].notify` | yes | Targets, at least one |
 | `steps[].timeout` | yes | How long to wait for a response before the next step |

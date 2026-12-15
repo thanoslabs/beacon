@@ -428,10 +428,10 @@ A unique index on (`source_id`, `fingerprint`) for rows whose status is not `res
 > [!note] Built up over several migrations
 > The first migration for these tables leaves out the columns that reference tables which do not exist yet: `routing_rule_id`, `team_id` and `escalation_policy_id`. The migrations that create those tables add them.
 
-**`escalations`**: one row per alert group that has been escalated, keyed by `alert_group_id`. `escalation_policy_id`, `step_index`, `pass` (which repeat), `next_step_at`, `status` (`active`, `acknowledged`, `exhausted` or `resolved`), `silence_id`, `created_at`, `updated_at`. Workers claim due rows with `SELECT ... FOR UPDATE SKIP LOCKED` and move `next_step_at` in the same transaction, so a timer fires once when several replicas run and survives a restart.
+**`escalations`**: one row per alert group that has been escalated, keyed by `alert_group_id`. `escalation_policy_id`, `step_index`, `pass` (which repeat), `next_step_at`, `status` (`active`, `acknowledged`, `exhausted` or `resolved`), `silence_id`, `repages`, `created_at`, `updated_at`. Workers claim due rows with `SELECT ... FOR UPDATE SKIP LOCKED` and move `next_step_at` in the same transaction, so a timer fires once when several replicas run and survives a restart.
 
 - `step_index` is the step that ran last in the pass in progress, counted from 0. It is -1 for an escalation that starts again, until its first step has run.
-- `next_step_at` is the timer, and is null exactly when the status is not `active`. A row is `acknowledged` when no alert of the group is firing, which acknowledging, snoozing and resolving bring about; it becomes `active` again when one fires.
+- `next_step_at` is the timer: of the next step while the status is `active`, and of the next re-page while it is `acknowledged` or `exhausted` under a policy with `repage_after`. Without that setting it is null whenever the status is not `active`, and it is always null when the status is `resolved`. `repages` counts how often the group was paged again. Both came with the re-page policy (issue 100), which uses the timer of the steps rather than one of its own. A row is `acknowledged` when no alert of the group is firing, which acknowledging, snoozing and resolving bring about; it becomes `active` again when one fires.
 - `silence_id` names the silence whose end the next step waits for when every firing alert of the group is silenced, as `alert_groups.silence_id` does for the group's notification. The first version of this design did not have it.
 - The policy itself is not copied into the row: the steps are read from the configuration when each step runs, so a reload applies to escalations in progress. [[escalation]] describes the rules.
 
@@ -442,7 +442,7 @@ A unique index on (`source_id`, `fingerprint`) for rows whose status is not `res
 | `id` | `bigint` | Identity |
 | `alert_id` | `uuid` | Nullable for events about a whole group |
 | `alert_group_id` | `uuid` | |
-| `type` | `text` | `fired`, `acknowledged`, `snoozed`, `snooze_ended`, `resolved`, `escalated`, `notification_sent`, `notification_failed` and so on |
+| `type` | `text` | `fired`, `acknowledged`, `snoozed`, `snooze_ended`, `resolved`, `escalated`, `repaged`, `notification_sent`, `notification_failed` and so on |
 | `actor_type` | `text` | `user`, `api_token`, `source` or `system` |
 | `actor_id` | `uuid` | Nullable |
 | `actor_provider`, `actor_external_id` | `text` | Nullable, set together. The chat account of a person who acted from Slack or Discord, in the same form as `user_identities`. `actor_id` stays null until that account is linked to a user. |

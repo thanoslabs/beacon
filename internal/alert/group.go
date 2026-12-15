@@ -162,7 +162,12 @@ func (s *Store) joinGroup(ctx context.Context, tx pgx.Tx, f Firing, now time.Tim
 func (s *Store) afterResolve(ctx context.Context, tx pgx.Tx, groupID string, bySource bool, now time.Time) error {
 	// The row is locked first, in a statement of its own, so that the next
 	// one sees an alert that joined the group a moment ago.
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM alert_groups WHERE id = $1 FOR UPDATE`, groupID); err != nil {
+	//
+	// NO KEY is enough for that, because an alert that joins updates the row
+	// too, and it lets others write rows that refer to the group. A worker
+	// that runs an escalation step does, while it holds the escalation that
+	// this transaction will wait for: with a full lock the two deadlock.
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM alert_groups WHERE id = $1 FOR NO KEY UPDATE`, groupID); err != nil {
 		return fmt.Errorf("lock alert group: %w", err)
 	}
 	_, err := tx.Exec(ctx, `
