@@ -110,6 +110,18 @@ export function describeEvent(event: AlertEvent, zone: ZoneOptions = {}): Descri
       }
       return { title, details, tone: "plain" };
     }
+    case "heartbeat_missed": {
+      const last = text(data.last_check_in_at);
+      const interval = text(data.interval);
+      const grace = text(data.grace);
+      const details = last !== undefined ? [`The last check-in was at ${formatDateTime(last, zone)}.`] : [];
+      if (interval !== undefined && grace !== undefined) {
+        details.push(`One is expected every ${interval}, with ${grace} of grace.`);
+      }
+      return { title: "The heartbeat was missed", details, tone: "problem" };
+    }
+    case "heartbeat_recovered":
+      return { title: "The heartbeat checked in again", details: [], tone: "plain" };
     case "repaged": {
       const after = text(data.repage_after);
       return {

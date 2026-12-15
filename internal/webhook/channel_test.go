@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"io"
 	"log/slog"
@@ -326,7 +325,7 @@ func TestFailuresOfTheNetwork(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
 	_, err := channelTo(closed.URL).Send(context.Background(), message(firing()))
-	if permanent, _ := notify.Classify(err); err == nil || permanent || !strings.Contains(err.Error(), "connection refused") || strings.Contains(err.Error(), "127.0.0.1") {
+	if permanent, _ := notify.Classify(err); err == nil || permanent || !strings.Contains(err.Error(), "connection was refused") || strings.Contains(err.Error(), "127.0.0.1") {
 		t.Errorf("Send to a closed port = %v, want a failure that is retried and names no address", err)
 	}
 
@@ -338,8 +337,8 @@ func TestFailuresOfTheNetwork(t *testing.T) {
 	defer cancel()
 	start := time.Now()
 	_, err = channelTo(slow.URL).Send(ctx, message(firing()))
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second || strings.Contains(err.Error(), queryToken) {
-		t.Errorf("Send to a receiver that does not answer = %v after %v, want the context deadline", err, time.Since(start))
+	if permanent, _ := notify.Classify(err); err == nil || permanent || !strings.Contains(err.Error(), "timed out") || time.Since(start) > 5*time.Second || strings.Contains(err.Error(), queryToken) {
+		t.Errorf("Send to a receiver that does not answer = %v after %v, want a timeout that is retried and names no address", err, time.Since(start))
 	}
 
 	// A receiver that answers without end is not read without end.
@@ -384,8 +383,8 @@ func TestPipelineDeliversEveryChange(t *testing.T) {
 	alerts.Observe(p.Observe)
 	runCtx, cancel := context.WithCancel(ctx)
 	var running sync.WaitGroup
-	running.Go(func() { p.Run(runCtx) })
-	running.Go(func() { p.RunGroups(runCtx, 10*time.Millisecond) })
+	running.Go(func() { p.Run(runCtx, nil) })
+	running.Go(func() { p.RunGroups(runCtx, 10*time.Millisecond, nil) })
 	t.Cleanup(func() {
 		cancel()
 		running.Wait()

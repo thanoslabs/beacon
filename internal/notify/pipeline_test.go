@@ -74,7 +74,7 @@ func (f *fixture) run(p *notify.Pipeline) (stop func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		p.Run(ctx)
+		p.Run(ctx, nil)
 	}()
 	var once sync.Once
 	stop = func() {

@@ -2,7 +2,7 @@ import { ErrorNotice, Loading, PageHead, Provisioned, useTitle } from "../../app
 import { useIntegrations, useSources, type Integration, type Source } from "./queries";
 import { Pairs } from "./Shell";
 
-const sourceTypes: Record<Source["type"], string> = { alertmanager: "Alertmanager", grafana: "Grafana alerting", webhook: "Generic webhook" };
+const sourceTypes: Record<Source["type"], string> = { alertmanager: "Alertmanager", grafana: "Grafana alerting", webhook: "Generic webhook", heartbeat: "Heartbeat" };
 const integrationTypes: Record<Integration["type"], string> = { slack: "Slack", discord: "Discord", email: "Email", webhook: "Outbound webhook" };
 
 /**
@@ -32,8 +32,16 @@ export function Connections() {
               </dd>
               <dt>Type</dt>
               <dd>{sourceTypes[source.type]}</dd>
-              <dt>Sends to</dt>
+              <dt>{source.heartbeat === null ? "Sends to" : "Checks in at"}</dt>
               <dd className="mono">{source.ingest_path}</dd>
+              {source.heartbeat !== null && (
+                <>
+                  <dt>Expected</dt>
+                  <dd>
+                    Every {source.heartbeat.interval}, and missed when it is more than {source.heartbeat.grace} late
+                  </dd>
+                </>
+              )}
               <dt>Severity</dt>
               <dd>
                 From the label <code>{source.severity.label}</code>, <code>{source.severity.default}</code> when it says nothing known

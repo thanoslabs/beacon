@@ -48,12 +48,15 @@ A source is an authenticated endpoint that receives alerts. Its URL is `/api/v1/
 | Field | Required | Meaning |
 |---|---|---|
 | `name` | yes | Identity, and the last segment of the ingest URL |
-| `type` | yes | `alertmanager`, `grafana` or `webhook` |
+| `type` | yes | `alertmanager`, `grafana`, `webhook` or `heartbeat` |
 | `token` | yes | Secret that the sender presents as a bearer token |
 | `labels` | no | Labels added to every alert from this source. They do not replace a label the alert already has. |
 | `severity` | no | How to derive severity; see below |
+| `heartbeat` | for `heartbeat` | `interval` and `grace`: when a source that stops checking in is missed |
 
 `severity.label` names the label that carries severity (default `severity`). `severity.mapping` maps label values to Beacon's levels `critical`, `warning` and `info`. `severity.default` applies when the label is missing or unmapped (default `warning`).
+
+A heartbeat is a type of source and not a kind of its own: it needs a name, a token, an endpoint and labels, which a source has, and an alert must belong to a source. [[heartbeats]] describes it.
 
 ### Integrations
 
@@ -164,6 +167,10 @@ auth:
 ```
 
 The first version of this design listed the identity provider client under process settings. It moved into the files because issue 19 asks for it there, and because it then follows the same review, validation and reload as everything else.
+
+### Dead man's switch
+
+`dead_mans_switch` (`url`, a secret reference, and `interval`) is one group of settings like `auth`, and is not copied into the database. Nothing about it is stored: whether a replica is healthy is a fact about that process. [[dead-mans-switch]] describes it.
 
 ### Worked example
 
@@ -442,12 +449,14 @@ A unique index on (`source_id`, `fingerprint`) for rows whose status is not `res
 | `id` | `bigint` | Identity |
 | `alert_id` | `uuid` | Nullable for events about a whole group |
 | `alert_group_id` | `uuid` | |
-| `type` | `text` | `fired`, `acknowledged`, `snoozed`, `snooze_ended`, `resolved`, `escalated`, `repaged`, `notification_sent`, `notification_failed` and so on |
+| `type` | `text` | `fired`, `acknowledged`, `snoozed`, `snooze_ended`, `resolved`, `escalated`, `repaged`, `heartbeat_missed`, `heartbeat_recovered`, `notification_sent`, `notification_failed` and so on |
 | `actor_type` | `text` | `user`, `api_token`, `source` or `system` |
 | `actor_id` | `uuid` | Nullable |
 | `actor_provider`, `actor_external_id` | `text` | Nullable, set together. The chat account of a person who acted from Slack or Discord, in the same form as `user_identities`. `actor_id` stays null until that account is linked to a user. |
 | `occurred_at` | `timestamptz` | |
 | `data` | `jsonb` | Details specific to the type |
+
+**`heartbeats`**: `source_id` (primary key), `last_check_in_at`, `due_at`, `missed_alert_id`. One row per heartbeat source that has checked in; before the first check-in there is none, which is why such a heartbeat is never missed. `due_at` is the timer, claimed with `SELECT ... FOR UPDATE SKIP LOCKED` in the transaction that opens the alert, like the timers of groups and escalations. It is null exactly while the heartbeat is missed, when `missed_alert_id` names the alert. A row is deleted when its source leaves the configuration, unless the heartbeat is missed at that moment: that row stays, so that the next check-in resolves the alert if the source returns.
 
 **`silences`**: `id`, `matchers` (`jsonb`: list of label, operator, value), `starts_at`, `ends_at`, `created_by`, `created_by_token`, `comment`, `created_at`. Expiring a silence early sets `ends_at` to now, and `starts_at` too when the silence had not begun.
 

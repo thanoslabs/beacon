@@ -6,7 +6,7 @@ Operational expectations for humans and AI agents working in this repository.
 
 Beacon is an open-source alerting and on-call platform. It takes alerts from Prometheus-style sources and gets them to the right on-call person, with schedules, escalation and acknowledgement in one tool that is easy to run.
 
-What exists: provisioned objects are read from YAML files, people sign in through an OpenID Connect identity provider, alerts are received from Alertmanager, Grafana alerting or over a generic webhook, stored, routed by label, grouped and posted to the Slack channel of their escalation policy, where people can acknowledge, snooze and resolve them. Schedules run their rotations with overrides, and escalation policies page the person on call, teams and channels step by step until someone responds. The same works in Discord, where people link their accounts themselves, and alert groups are also sent as email and posted to outbound webhooks. The web interface is a single-page app in `web/`, embedded in the binary; people sign in to it, act on alerts, see who is on call, arrange overrides and silences, read what the configuration defines, link their chat accounts and, as admins, manage API tokens. Beacon reports on itself and on how alerts are handled as Prometheus metrics, and `docs/quickstart.md` takes a new person from `docker compose up` to a test page. `docs/requirements.md` is the source of truth for what Beacon must do, which requirements are in the MVP, and the design decisions already made. Read it before proposing designs or writing code, and update it in the same PR when a decision changes.
+What exists: provisioned objects are read from YAML files, people sign in through an OpenID Connect identity provider, alerts are received from Alertmanager, Grafana alerting or over a generic webhook, or opened by Beacon when a heartbeat source stops checking in, stored, routed by label, grouped and posted to the Slack channel of their escalation policy, where people can acknowledge, snooze and resolve them. Schedules run their rotations with overrides, and escalation policies page the person on call, teams and channels step by step until someone responds. The same works in Discord, where people link their accounts themselves, and alert groups are also sent as email and posted to outbound webhooks. The web interface is a single-page app in `web/`, embedded in the binary; people sign in to it, act on alerts, see who is on call, arrange overrides and silences, read what the configuration defines, link their chat accounts and, as admins, manage API tokens. Beacon reports on itself and on how alerts are handled as Prometheus metrics, and `docs/quickstart.md` takes a new person from `docker compose up` to a test page. `docs/requirements.md` is the source of truth for what Beacon must do, which requirements are in the MVP, and the design decisions already made. Read it before proposing designs or writing code, and update it in the same PR when a decision changes.
 
 ## Tech stack
 
@@ -61,20 +61,24 @@ Tooling:
 │   │   └── oidctest/         # Test helper: sign in through the Dex of compose.yaml
 │   ├── cli/                  # Subcommand dispatch and the subcommands themselves
 │   ├── config/               # Typed provisioned objects, the YAML loader and the Secret type
+│   ├── deadman/              # Pings an external dead man's switch while this replica is healthy
 │   ├── discord/              # Discord channel: HTTP API client, message rendering, button presses and the link command
 │   │   └── discordtest/      # Fake Discord for tests
 │   ├── e2e/                  # End-to-end tests: the real binary, Postgres, a fake Slack, a fake Discord and a real SMTP server
 │   ├── email/                # Email channel: SMTP delivery and message composition
 │   │   └── mailpittest/      # Test helper: the Mailpit of compose.yaml
+│   ├── heartbeat/            # When each heartbeat source last checked in, and the timer that notices when one stops
 │   ├── identity/             # Which Slack or Discord account belongs to which user: lookup by email, link codes
 │   ├── ingest/               # Receivers for Alertmanager, Grafana and the generic webhook: POST /api/v1/ingest/<source>
 │   ├── logging/              # slog setup; request identifiers in log records
 │   ├── metrics/              # The catalogue of Beacon's own metrics, the allow-list of their labels, and the collector of what is read from Postgres
 │   │   └── metricstest/      # Test helper: the series of a registry or a scrape, by name
 │   ├── notify/               # Notification queue, workers, retries and the Channel interface
+│   ├── outbound/             # The HTTP client for addresses the operator names: outbound webhooks, the dead man's switch
 │   ├── postgres/             # Connection pool, migrator, and transactions with things to do after the commit
 │   │   ├── migrations/       # Versioned SQL migrations, embedded in the binary
 │   │   └── postgrestest/     # Test helper: one empty database per test
+│   ├── progress/             # Whether the background workers of this process complete their passes
 │   ├── provision/            # Reconciles provisioned objects into Postgres
 │   ├── routing/              # Routing rules: which team, service, policy and grouping an alert gets
 │   │   └── provisiontest/    # Test helper: a provisioned row to reference
@@ -225,7 +229,7 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 - The API reads alerts through `internal/alert/query.go` (`List`, `View`, `Events`), which joins the names of what an alert refers to, and changes them through `Store.Apply` and `Store.ApplyToGroup` like chat does, as `alert.User` or `alert.APIToken`. A list is ordered by (`started_at`, `id`), newest first, and continues from an `alert.Position`: keep the order total, or pages skip and repeat.
 - To react to a state change, register an `alert.Observer`. It runs inside the transaction that makes the change, so what it writes commits or rolls back with it.
 - The store takes the time from its clock, not from Postgres, so tests can move time with `SetClock`.
-- Background work started by `beacon serve` watches the command's context and is waited for before the command returns. Anything it needs to remember goes in Postgres.
+- Background work of `beacon serve` is started by `serveWith`, watches the context it is given, which also ends when the server fails, and is waited for before the command returns. Anything it needs to remember goes in Postgres.
 
 ### Schedules
 
@@ -290,6 +294,8 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 - The generic payload may name the alert's escalation policy (`escalation_policy`). It replaces only the policy: the alert keeps the team and service of routing, and its group key has the policy as its scope (`policy:<id>`), so such alerts never join a group that routing placed. `beacon test-alert --policy` depends on it.
 - A sender repeats and retries. Whatever a receiver does must be safe to do twice, and a notification that could not be stored in full is answered with `500` so that it is sent again.
 - Receivers change alerts only through `alert.Store`.
+- A heartbeat is a source of the type `heartbeat` (`internal/ingest/heartbeat.go`; `docs/heartbeats.md` is the guide, keep it true). `internal/heartbeat` owns the `heartbeats` table, whose `due_at` is the timer: `Store.MissDue` claims a due row under `FOR UPDATE SKIP LOCKED`, and the alert opens (`alert.Store.FireIn`) in the same transaction, as it resolves in the one that records a check-in. Open the alert through `Handler.firing`, so that it is routed and grouped like any other. The fingerprint is fixed, never made from the labels, so that a changed label leaves no alert behind.
+- Check-ins are counted apart from the requests of other sources (`Handler.requested`): a heartbeat that is rightly quiet for a day must not trip `BeaconSourceSilent`.
 
 ### Routing
 
@@ -367,10 +373,16 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 
 - `internal/webhook` is the outbound webhook channel: one `POST` per notification, with the standard library. `docs/outbound-webhook.md` is the contract for the payload, the headers and the signature. **The payload is versioned**: adding a field is free, and removing one or changing its meaning needs a new `Version`. `testdata/payload.golden.json` holds version 1; a change to it is a change to the contract, and to the page. An alert's `url` is its address in the API and `web_url` its page in the web interface; neither may come to mean the other.
 - Every request is signed (`Sign`: HMAC-SHA256 over `v1:<timestamp>:<body>`), and the signing secret is required by validation. `Verify` is what a receiver does; the tests use it in a receiver's place. The notification's identifier is the idempotency key, in the `Idempotency-Key` header and as the payload's `id`, and is the same in every attempt.
-- The address is the operator's, and usually internal, so private addresses are allowed. The client (`newClient`) never follows a redirect, refuses link-local addresses when the connection is made, reads a bounded part of an answer, and bounds every attempt. Keep all four.
+- The address is the operator's, and usually internal, so private addresses are allowed. The client (`outbound.NewClient`, shared with the dead man's switch) never follows a redirect, refuses link-local addresses when the connection is made, reads a bounded part of an answer, and bounds every attempt. Keep all four.
 - **Nothing of the address, the headers or the answer goes into an error or a log**: the address can hold a token, and an answer can repeat one. An error names the status code. The destination of a webhook notification is the name of the integration.
 - A webhook has one address and no channels: its target is `{integration: <name>}`, and validation refuses it a `channel` and refuses it in `via`.
 - A `3xx` and a `410` are permanent; every other failure is retried, and `Retry-After` is honoured up to an hour.
+
+### Dead man's switch
+
+- `internal/deadman` pings the address of `dead_mans_switch` while this replica is healthy: Postgres answers and `progress.Tracker` names no stalled worker. `docs/dead-mans-switch.md` is the guide; keep it true. Every replica pings for itself, so there is no state in Postgres and no claim; do not add one.
+- **A worker that an alert depends on to reach someone reports every look for work** to a `progress.Worker`, which `serve.go` hands to its loop: whether it found an item, and the error. A worker that puts failed items back must report each failure (`Report(true, err)`), because the next look finds nothing and succeeds. A new loop of that kind is added to `serve.go` and `TestWorkersReportProgress`, and gets a test with `progresstest.StallsWhileWorkFails`. A loop that Beacon can page without, such as the cleanup of sessions, is not.
+- The address is a secret. No log or error names it, nor the answer: errors of requests go through `outbound.Cause`, which has words of its own and passes on none of `net/http`'s.
 
 ### First run
 

@@ -28,6 +28,17 @@ sources:
     type: grafana
     token: {file: /run/secrets/grafana-source-token}
 
+  # Pages when the backup has not checked in for a day and two hours.
+  - name: nightly-backup
+    type: heartbeat
+    token: {env: BEACON_HEARTBEAT_BACKUP_TOKEN}
+    heartbeat:
+      interval: 1d
+      grace: 2h
+    labels:
+      team: platform
+      severity: critical
+
 integrations:
   - name: slack
     type: slack
@@ -122,6 +133,12 @@ routing:
       team: platform
       escalation_policy: platform-default
       group_wait: 10s
+
+# An outside service that tells someone when Beacon is down: it is pinged
+# while Beacon is healthy. docs/dead-mans-switch.md shows how to set one up.
+dead_mans_switch:
+  url: {env: BEACON_DEAD_MANS_SWITCH_URL}
+  interval: 1m
 
 # How people sign in: through an OpenID Connect identity provider.
 # docs/access.md explains each setting and what to register with the provider.

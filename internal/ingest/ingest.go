@@ -24,6 +24,7 @@ import (
 
 	"github.com/thanoslabs/beacon/internal/alert"
 	"github.com/thanoslabs/beacon/internal/config"
+	"github.com/thanoslabs/beacon/internal/heartbeat"
 	"github.com/thanoslabs/beacon/internal/metrics"
 	"github.com/thanoslabs/beacon/internal/routing"
 )
@@ -69,6 +70,14 @@ type Handler struct {
 	requests     *prometheus.CounterVec
 	received     *prometheus.CounterVec
 	unauthorized prometheus.Counter
+
+	// heartbeats holds the state of the heartbeat sources, and txAlerts
+	// changes their alerts with it. checkIns counts the requests to them,
+	// apart from the others: a heartbeat may rightly be silent for a day.
+	heartbeats  *heartbeat.Store
+	txAlerts    TxAlerts
+	checkIns    *prometheus.CounterVec
+	missedTotal *prometheus.CounterVec
 }
 
 // The values of the result label of the request counter.
@@ -84,6 +93,7 @@ func New(logger *slog.Logger, alerts Alerts, sources []Source) *Handler {
 		logger: logger, alerts: alerts, unmatched: metrics.NewCounterVec(metrics.RoutingUnmatched),
 		requests: metrics.NewCounterVec(metrics.IngestRequests), received: metrics.NewCounterVec(metrics.IngestAlerts),
 		unauthorized: metrics.NewCounter(metrics.IngestUnauthorized),
+		checkIns:     metrics.NewCounterVec(metrics.HeartbeatCheckIns), missedTotal: metrics.NewCounterVec(metrics.HeartbeatsMissed),
 	}
 	router, _ := routing.New(nil, routing.Refs{}) // without a routing block there is nothing to fail
 	h.SetRouter(router)
@@ -100,7 +110,7 @@ func (h *Handler) SetRouter(r *routing.Router) {
 
 // RegisterMetrics registers the handler's metrics on reg.
 func (h *Handler) RegisterMetrics(reg prometheus.Registerer) {
-	reg.MustRegister(h.unmatched, h.requests, h.received, h.unauthorized)
+	reg.MustRegister(h.unmatched, h.requests, h.received, h.unauthorized, h.checkIns, h.missedTotal)
 }
 
 // SetSources replaces the sources that the handler serves. It is safe while
@@ -113,6 +123,13 @@ func (h *Handler) SetSources(sources []Source) {
 		// empty, and a source that sends nothing shows as zero rather than
 		// as nothing. The label is bounded by the configuration.
 		h.unmatched.WithLabelValues(s.Name)
+		if s.Type == config.SourceTypeHeartbeat {
+			for _, result := range []string{requestAccepted, resultIgnored, requestInvalid, requestError} {
+				h.checkIns.WithLabelValues(s.Name, result)
+			}
+			h.missedTotal.WithLabelValues(s.Name)
+			continue
+		}
 		for _, result := range []string{requestAccepted, requestInvalid, requestError} {
 			h.requests.WithLabelValues(s.Name, result)
 		}
@@ -130,7 +147,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 
 // response is the body of a successful request to a webhook source.
 type response struct {
-	// Result is created, updated, resolved or not_found.
+	// Result is created, updated, resolved or not_found, and for a
+	// heartbeat source checked_in, resolved or ignored.
 	Result  string `json:"result"`
 	AlertID string `json:"alert_id,omitempty"`
 	Status  string `json:"status,omitempty"`
@@ -197,7 +215,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
-		h.requests.WithLabelValues(src.Name, requestInvalid).Inc()
+		h.requested(src, requestInvalid)
 		if errors.As(err, &tooLarge) {
 			h.write(w, r, http.StatusRequestEntityTooLarge, errorResponse{Error: fmt.Sprintf("the body is larger than %d bytes", limit)})
 			return
@@ -207,6 +225,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch src.Type {
+	case config.SourceTypeHeartbeat:
+		h.serveHeartbeat(w, r, src, body)
 	case config.SourceTypeAlertmanager:
 		g, err := parseAlertmanager(body)
 		h.serveGroup(w, r, src, g, err, AlertmanagerVersion)
@@ -299,6 +319,15 @@ func (h *Handler) serveGroup(w http.ResponseWriter, r *http.Request, src Source,
 	h.write(w, r, http.StatusOK, out)
 }
 
+// requested counts a request that carried the token of src.
+func (h *Handler) requested(src Source, result string) {
+	if src.Type == config.SourceTypeHeartbeat {
+		h.checkIns.WithLabelValues(src.Name, result).Inc()
+		return
+	}
+	h.requests.WithLabelValues(src.Name, result).Inc()
+}
+
 func (h *Handler) invalid(w http.ResponseWriter, r *http.Request, src Source, err error) {
 	h.requests.WithLabelValues(src.Name, requestInvalid).Inc()
 	var fe *fieldError
@@ -307,8 +336,8 @@ func (h *Handler) invalid(w http.ResponseWriter, r *http.Request, src Source, er
 }
 
 func (h *Handler) failed(w http.ResponseWriter, r *http.Request, src Source, err error) {
-	h.requests.WithLabelValues(src.Name, requestError).Inc()
-	h.logger.ErrorContext(r.Context(), "store alert", slog.String("source", src.Name), slog.Any("error", err))
+	h.requested(src, requestError)
+	h.logger.ErrorContext(r.Context(), "store what the source sent", slog.String("source", src.Name), slog.Any("error", err))
 	h.write(w, r, http.StatusInternalServerError, errorResponse{Error: "internal error"})
 }
 
@@ -327,13 +356,8 @@ func (h *Handler) authenticate(r *http.Request) (Source, bool) {
 
 // apply hands one alert to the alert model.
 func (h *Handler) apply(ctx context.Context, src Source, d delivery) (response, error) {
-	fingerprint := d.Fingerprint
-	if fingerprint == "" {
-		fingerprint = Fingerprint(d.Labels)
-	}
-
 	if d.Resolved {
-		a, found, err := h.alerts.ResolveFromSource(ctx, src.ID, fingerprint, d.EndsAt)
+		a, found, err := h.alerts.ResolveFromSource(ctx, src.ID, d.fingerprint(), d.EndsAt)
 		if err != nil {
 			return response{}, err
 		}
@@ -343,6 +367,33 @@ func (h *Handler) apply(ctx context.Context, src Source, d delivery) (response, 
 		return response{Result: resultResolved, AlertID: a.ID, Status: string(a.Status)}, nil
 	}
 
+	firing, matched := h.firing(src, d)
+	a, created, err := h.alerts.Fire(ctx, firing)
+	if err != nil {
+		return response{}, err
+	}
+	// Only an alert that this delivery opened was routed by it.
+	if created && !matched {
+		h.unmatched.WithLabelValues(src.Name).Inc()
+	}
+	if created {
+		return response{Result: resultCreated, AlertID: a.ID, Status: string(a.Status)}, nil
+	}
+	return response{Result: resultUpdated, AlertID: a.ID, Status: string(a.Status)}, nil
+}
+
+// fingerprint is the identity of the alert within its source.
+func (d delivery) fingerprint() string {
+	if d.Fingerprint != "" {
+		return d.Fingerprint
+	}
+	return Fingerprint(d.Labels)
+}
+
+// firing returns a delivery as the alert model takes it: with the labels of
+// its source, its severity, and where routing sends it. matched is false
+// when no routing rule matched.
+func (h *Handler) firing(src Source, d delivery) (f alert.Firing, matched bool) {
 	labels := make(map[string]string, len(d.Labels)+len(src.Labels))
 	for k, v := range src.Labels {
 		labels[k] = v
@@ -366,9 +417,9 @@ func (h *Handler) apply(ctx context.Context, src Source, d delivery) (response, 
 		scope = "policy:" + d.PolicyID
 	}
 	key, groupLabels := alert.GroupKey(scope, route.Grouping.By, labels)
-	a, created, err := h.alerts.Fire(ctx, alert.Firing{
+	return alert.Firing{
 		SourceID:      src.ID,
-		Fingerprint:   fingerprint,
+		Fingerprint:   d.fingerprint(),
 		Severity:      src.Severity.Resolve(labels),
 		Labels:        labels,
 		Annotations:   d.Annotations,
@@ -381,18 +432,7 @@ func (h *Handler) apply(ctx context.Context, src Source, d delivery) (response, 
 			Key: key, Labels: groupLabels, Wait: route.Grouping.Wait, Interval: route.Grouping.Interval,
 			RoutingRuleID: route.RuleID, TeamID: route.TeamID, EscalationPolicyID: route.PolicyID,
 		},
-	})
-	if err != nil {
-		return response{}, err
-	}
-	// Only an alert that this delivery opened was routed by it.
-	if created && !route.Matched() {
-		h.unmatched.WithLabelValues(src.Name).Inc()
-	}
-	if created {
-		return response{Result: resultCreated, AlertID: a.ID, Status: string(a.Status)}, nil
-	}
-	return response{Result: resultUpdated, AlertID: a.ID, Status: string(a.Status)}, nil
+	}, route.Matched()
 }
 
 func (h *Handler) write(w http.ResponseWriter, r *http.Request, status int, body any) {

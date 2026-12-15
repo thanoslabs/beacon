@@ -1,0 +1,3 @@
+dead_mans_switch:
+  url: {env: GOOD_TOKEN}
+  interval: 5s

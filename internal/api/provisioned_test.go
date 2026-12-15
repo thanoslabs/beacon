@@ -23,6 +23,10 @@ import (
 // provisionedYAML has one object of every kind, with every credential the
 // kinds can hold.
 const provisionedYAML = `sources:
+  - name: backup
+    type: heartbeat
+    token: {env: T_SOURCE}
+    heartbeat: {interval: 1d, grace: 2h}
   - name: prod
     type: alertmanager
     token: {env: T_SOURCE}
@@ -157,8 +161,9 @@ func (f *provisionedFixture) get(role access.Role, path string) (int, map[string
 func TestProvisionedObjectsAreReadable(t *testing.T) {
 	f := newProvisionedFixture(t)
 	tests := []struct{ path, want string }{
-		{"/api/v1/sources/prod", `{"name":"prod","type":"alertmanager","ingest_path":"/api/v1/ingest/prod","labels":{"env":"prod"},"severity":{"label":"level","mapping":{"page":"critical"},"default":"info"},"provisioned":true}`},
-		{"/api/v1/sources/plain", `{"name":"plain","type":"webhook","ingest_path":"/api/v1/ingest/plain","labels":{},"severity":{"label":"severity","mapping":{},"default":"warning"},"provisioned":true}`},
+		{"/api/v1/sources/prod", `{"name":"prod","type":"alertmanager","ingest_path":"/api/v1/ingest/prod","labels":{"env":"prod"},"severity":{"label":"level","mapping":{"page":"critical"},"default":"info"},"heartbeat":null,"provisioned":true}`},
+		{"/api/v1/sources/backup", `{"name":"backup","type":"heartbeat","ingest_path":"/api/v1/ingest/backup","labels":{},"severity":{"label":"severity","mapping":{},"default":"warning"},"heartbeat":{"interval":"1d","grace":"2h"},"provisioned":true}`},
+		{"/api/v1/sources/plain", `{"name":"plain","type":"webhook","ingest_path":"/api/v1/ingest/plain","labels":{},"severity":{"label":"severity","mapping":{},"default":"warning"},"heartbeat":null,"provisioned":true}`},
 		{"/api/v1/integrations/slack", `{"name":"slack","type":"slack","interactions_path":"/api/v1/integrations/slack/interactions","settings":{},"provisioned":true}`},
 		{"/api/v1/integrations/discord", `{"name":"discord","type":"discord","interactions_path":"/api/v1/integrations/discord/interactions","settings":{"application_id":"400000000000000001","public_key":"5f1c0c8e7a9b4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b1c0d9e"},"provisioned":true}`},
 		{"/api/v1/integrations/email", `{"name":"email","type":"email","interactions_path":null,"settings":{"authenticated":true,"from":"beacon@example.com","host":"smtp.example.com","port":587,"tls":"starttls"},"provisioned":true}`},
@@ -182,7 +187,7 @@ func TestProvisionedObjectsAreReadable(t *testing.T) {
 		}
 	}
 	var everything strings.Builder
-	for path, want := range map[string]string{"/api/v1/sources": "prod plain", "/api/v1/integrations": "slack discord email tickets", "/api/v1/escalation-policies": "default", "/api/v1/teams": "platform empty"} {
+	for path, want := range map[string]string{"/api/v1/sources": "backup prod plain", "/api/v1/integrations": "slack discord email tickets", "/api/v1/escalation-policies": "default", "/api/v1/teams": "platform empty"} {
 		code, body, raw := f.get(access.RoleAdmin, path)
 		everything.WriteString(raw)
 		var names []string

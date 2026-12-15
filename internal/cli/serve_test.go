@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -30,6 +31,26 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// TestBackgroundWorkStopsWithTheServer: a listener that fails ends the
+// process, although nobody asked it to stop.
+func TestBackgroundWorkStopsWithTheServer(t *testing.T) {
+	failed := errors.New("the listener failed")
+	stopped := false
+	done := make(chan error, 1)
+	go func() {
+		done <- serveWith(context.Background(), func(context.Context) error { return failed },
+			func(ctx context.Context) { <-ctx.Done(); stopped = true })
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, failed) || !stopped {
+			t.Errorf("serveWith = %v with the work stopped: %t; want the server's error after the work stopped", err, stopped)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the process goes on without its server")
+	}
 }
 
 func TestServeSettingsErrors(t *testing.T) {

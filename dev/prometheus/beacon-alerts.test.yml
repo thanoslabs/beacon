@@ -118,3 +118,47 @@ tests:
             exp_annotations:
               summary: Nobody is on call for the schedule primary
               description: "The schedule primary has had nobody on call for 15 minutes. A step that names it pages no one. If the gap is intended, exclude the schedule from this rule."
+
+  # Beacon cannot store the deliveries of a source, nor the check-ins of a
+  # heartbeat. A heartbeat that checks in once a day is not a silent source.
+  - interval: 1m
+    input_series:
+      - series: 'beacon_ingest_requests_total{instance="a", source="alertmanager", result="error"}'
+        values: '0+1x30'
+      - series: 'beacon_heartbeat_check_ins_total{instance="a", source="backup", result="error"}'
+        values: '0+1x30'
+      - series: 'beacon_heartbeat_check_ins_total{instance="a", source="backup", result="accepted"}'
+        values: '1x120'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: BeaconIngestFailing
+        exp_alerts:
+          - exp_labels: {severity: critical, source: alertmanager}
+            exp_annotations:
+              summary: Beacon cannot store alerts from alertmanager
+              description: "Beacon answered deliveries of the source alertmanager with an error because it could not store them. The sender retries, so nothing is lost yet; the log of Beacon says what failed."
+          - exp_labels: {severity: critical, source: backup}
+            exp_annotations:
+              summary: Beacon cannot store alerts from backup
+              description: "Beacon answered deliveries of the source backup with an error because it could not store them. The sender retries, so nothing is lost yet; the log of Beacon says what failed."
+      - eval_time: 2h
+        alertname: BeaconSourceSilent
+
+  # The dead man's switch answers nothing at first. Once a ping gets through
+  # the failures before it are forgotten.
+  - interval: 1m
+    input_series:
+      - series: 'beacon_dead_mans_switch_pings_total{instance="a", result="failure"}'
+        values: '0+1x30 30x60'
+      - series: 'beacon_dead_mans_switch_pings_total{instance="a", result="success"}'
+        values: '0x30 0+1x60'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: BeaconDeadMansSwitchFailing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: Beacon cannot reach its dead man's switch
+              description: "Every ping of the external dead man's switch failed in the last 15 minutes. The switch is about to report Beacon as down, or is down itself and would not notice if Beacon were. The log of Beacon says what failed."
+      - eval_time: 35m
+        alertname: BeaconDeadMansSwitchFailing

@@ -55,6 +55,15 @@ describe("describeEvent", () => {
     expect(describeEvent(eventOf("not_notified", { data: { reason: "the group has no escalation policy" } })).title).toBe("Nobody was notified");
   });
 
+  it("says when a heartbeat was missed and when it came back", () => {
+    const missed = describeEvent(eventOf("heartbeat_missed", { data: { last_check_in_at: "2026-03-01T02:00:00Z", interval: "1d", grace: "2h" } }));
+    expect(missed).toMatchObject({ title: "The heartbeat was missed", tone: "problem" });
+    expect(missed.details[0]).toContain("The last check-in was at ");
+    expect(missed.details[1]).toBe("One is expected every 1d, with 2h of grace.");
+    expect(describeEvent(eventOf("heartbeat_missed", { data: {} })).details).toEqual([]);
+    expect(describeEvent(eventOf("heartbeat_recovered", { data: {} })).title).toBe("The heartbeat checked in again");
+  });
+
   it("says why a group was paged again", () => {
     expect(describeEvent(eventOf("repaged", { data: { policy: "platform", repage: 1, repage_after: "4h", was: "acknowledged" } }))).toEqual({
       title: "Paged again, because the group is still not resolved",

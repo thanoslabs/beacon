@@ -590,6 +590,7 @@ func TestSourceResolvesAnAlertNobodyTook(t *testing.T) {
 	}
 	alertID := res["alert_id"]
 	firing := b.message("the alert in Slack", contains("*Firing*"))
+	b.timeline(alertID, 3)
 
 	// The source repeats the alert, as monitoring systems do. Nothing new is
 	// posted and the alert is the same one.
@@ -2689,7 +2690,8 @@ func TestSilences(t *testing.T) {
 	// told about, alone.
 	fire("DiskFull", "db2")
 	msg := b.message("the alert that is not silenced", contains("*Firing*", "*DiskFull on db2*"))
-	if strings.Contains(msg.JSON(), "db1") {
+	// Not "db1" alone: the buttons carry an identifier, which can have it.
+	if strings.Contains(msg.JSON(), "host=db1") || strings.Contains(msg.JSON(), "on db1") {
 		t.Errorf("the message shows the silenced alert:\n%s", msg.JSON())
 	}
 

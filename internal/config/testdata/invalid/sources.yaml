@@ -11,6 +11,18 @@ sources:
       default: loud
   - name: ok
     token: {env: GOOD_TOKEN}
+  - name: beat-without-settings
+    type: heartbeat
+    token: {env: GOOD_TOKEN}
+    labels: {severity: urgent}
+  - name: beat
+    type: heartbeat
+    token: {env: GOOD_TOKEN}
+    heartbeat: {interval: 5s}
+  - name: not-a-beat
+    type: webhook
+    token: {env: GOOD_TOKEN}
+    heartbeat: {interval: 1d, grace: 1h}
 auth:
   public_url: http://beacon.example.com/app
   session_lifetime: 10s

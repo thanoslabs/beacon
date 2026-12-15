@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/thanoslabs/beacon/internal/alert"
+	"github.com/thanoslabs/beacon/internal/progress"
 	"github.com/thanoslabs/beacon/internal/silence"
 )
 
@@ -30,7 +31,7 @@ const DefaultGroupPollInterval = time.Second
 
 // RunGroups queues the notifications of groups as they fall due, until ctx is
 // cancelled. Several replicas may run it at once; see NotifyDueGroups.
-func (p *Pipeline) RunGroups(ctx context.Context, interval time.Duration) {
+func (p *Pipeline) RunGroups(ctx context.Context, interval time.Duration, worker *progress.Worker) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -39,7 +40,7 @@ func (p *Pipeline) RunGroups(ctx context.Context, interval time.Duration) {
 			return
 		case <-ticker.C:
 		}
-		if _, err := p.NotifyDueGroups(ctx); err != nil && ctx.Err() == nil {
+		if _, err := p.notifyDueGroups(ctx, worker); err != nil && ctx.Err() == nil {
 			p.logger.ErrorContext(ctx, "notify about due groups", slog.Any("error", err))
 		}
 	}
@@ -51,8 +52,14 @@ func (p *Pipeline) RunGroups(ctx context.Context, interval time.Duration) {
 // however many replicas call this at the same time, and a crash leaves it
 // due.
 func (p *Pipeline) NotifyDueGroups(ctx context.Context) (n int, err error) {
+	return p.notifyDueGroups(ctx, nil)
+}
+
+// notifyDueGroups tells worker what became of each group.
+func (p *Pipeline) notifyDueGroups(ctx context.Context, worker *progress.Worker) (n int, err error) {
 	for ctx.Err() == nil {
 		found, err := p.alerts.NotifyDueGroup(ctx, p.notifyGroup)
+		worker.Report(found, err)
 		if err != nil {
 			return n, err
 		}

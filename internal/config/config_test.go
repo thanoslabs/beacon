@@ -121,7 +121,7 @@ func TestValidate(t *testing.T) {
 		{name: "empty name", change: func(s *Source) { s.Name = "" }, want: `source "": name: must be`},
 		{name: "name with slash", change: func(s *Source) { s.Name = "a/b" }, want: "name: must be"},
 		{name: "long name", change: func(s *Source) { s.Name = "a" + strings.Repeat("b", 63) }, want: "name: must be"},
-		{name: "unknown type", change: func(s *Source) { s.Type = "pager" }, want: `type: "pager" is not alertmanager, grafana or webhook`},
+		{name: "unknown type", change: func(s *Source) { s.Type = "pager" }, want: `type: "pager" is not alertmanager, grafana, webhook or heartbeat`},
 		{name: "missing token", change: func(s *Source) { s.Token = Secret{} }, want: "token: is required"},
 		{name: "short token", change: func(s *Source) { s.Token = NewSecret(SecretRef{}, "hunter2") }, want: "token: must be at least 16 characters"},
 		{name: "bad mapping", change: func(s *Source) { s.Severity.Mapping = map[string]alert.Severity{"page": "urgent"} }, want: `severity.mapping.page: "urgent" is not`},
