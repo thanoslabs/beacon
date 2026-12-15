@@ -39,6 +39,8 @@ Any `2xx` answer is a success. Redirects are not followed. A ping that fails is 
 
 - **That messages arrive.** Beacon is healthy while Slack refuses its token. Watch deliveries with the rules in [[metrics#Alerting on Beacon itself]]. They need a Prometheus that works, with a route to people that does not go through Beacon.
 - **That every alert gets through.** When one group always fails and others succeed, Beacon is healthy. The log has an error for each attempt, with the identifier of the group or of the notification, or the name of the heartbeat. Snoozes and schedule handoffs are different: one that always fails holds up those behind it, so the replica is then not healthy.
+- **That the work it completed paged anyone.** A group that resolved before its first notification needs no page. It counts as completed work all the same, and clears the failures before it.
+- **That one notification is lost, with several replicas.** Each replica counts only the failures it saw itself, and the replicas share the attempts of a delivery. A notification that keeps failing inside Beacon may therefore stop the pings late, or not at all. `BeaconNotificationsGivenUp` ([[metrics#Alerting on Beacon itself]]) reports the loss, if your Prometheus works.
 - **That alerts come in.** A Prometheus that has stopped sends nothing, and Beacon is healthy. Watch it with a heartbeat ([[heartbeats]]).
 - **That one replica of several is broken**, as long as another is healthy.
 
