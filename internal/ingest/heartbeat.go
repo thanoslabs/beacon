@@ -128,10 +128,7 @@ func (h *Handler) RunHeartbeats(ctx context.Context, interval time.Duration, wor
 			return
 		case <-ticker.C:
 		}
-		_, err := h.MissHeartbeats(ctx)
-		if err == nil {
-			worker.Passed()
-		} else if ctx.Err() == nil {
+		if _, err := h.missHeartbeats(ctx, worker); err != nil && ctx.Err() == nil {
 			h.logger.ErrorContext(ctx, "look for missed heartbeats", slog.Any("error", err))
 		}
 	}
@@ -139,7 +136,9 @@ func (h *Handler) RunHeartbeats(ctx context.Context, interval time.Duration, wor
 
 // MissHeartbeats opens an alert for every heartbeat whose time has run out,
 // and reports how many it opened.
-func (h *Handler) MissHeartbeats(ctx context.Context) (int, error) {
+func (h *Handler) MissHeartbeats(ctx context.Context) (int, error) { return h.missHeartbeats(ctx, nil) }
+
+func (h *Handler) missHeartbeats(ctx context.Context, worker *progress.Worker) (int, error) {
 	byID := map[string]Source{}
 	var known []heartbeat.Heartbeat
 	for _, s := range *h.sources.Load() {
@@ -148,7 +147,7 @@ func (h *Handler) MissHeartbeats(ctx context.Context) (int, error) {
 			known = append(known, s.heartbeat())
 		}
 	}
-	return h.heartbeats.MissDue(ctx, known, func(ctx context.Context, tx pgx.Tx, m heartbeat.Miss) (string, error) {
+	return h.heartbeats.MissDue(ctx, known, worker, func(ctx context.Context, tx pgx.Tx, m heartbeat.Miss) (string, error) {
 		return h.missed(ctx, tx, byID[m.SourceID], m)
 	})
 }

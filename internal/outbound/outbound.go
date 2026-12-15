@@ -3,11 +3,12 @@
 package outbound
 
 import (
+	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"net"
 	"net/http"
-	"net/url"
 	"syscall"
 	"time"
 )
@@ -60,21 +61,40 @@ func NewClient() *http.Client {
 	}
 }
 
-// Cause returns why a request failed without the address it was made to,
-// which can hold a token.
+// Cause says why a request failed, in words of its own.
+//
+// The errors of net/http are never passed on: they name the address, which
+// can hold a token, and they quote what the other end answered, which can
+// repeat it. What is not recognised is therefore said in general terms.
 func Cause(err error) error {
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		err = urlErr.Err
-	}
-	if errors.Is(err, ErrBlockedAddress) {
+	var (
+		dns     *net.DNSError
+		timeout net.Error
+		cert    *tls.CertificateVerificationError
+		record  tls.RecordHeaderError
+		alert   tls.AlertError
+	)
+	switch {
+	case errors.Is(err, ErrBlockedAddress):
 		return ErrBlockedAddress
+	case errors.Is(err, context.Canceled):
+		return errors.New("the request was cancelled")
+	case errors.As(err, &dns):
+		return errors.New("the name of the host could not be resolved")
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return errors.New("the request timed out")
+	case errors.As(err, &cert):
+		return errors.New("the TLS certificate of the host is not trusted")
+	case errors.As(err, &record), errors.As(err, &alert), errors.Is(err, http.ErrSchemeMismatch):
+		return errors.New("the TLS handshake failed")
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return errors.New("the connection was refused")
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return errors.New("the connection was closed before an answer came")
+	case errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETUNREACH):
+		return errors.New("the host is not reachable")
 	}
-	var opErr *net.OpError
-	if errors.As(err, &opErr) && opErr.Err != nil {
-		err = opErr.Err
-	}
-	return err
+	return errors.New("the request failed, or its answer could not be read")
 }
 
 // Discard reads a little of an answer, so that the connection can be used

@@ -227,7 +227,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 	// skipped members are counted again, and the user's chat accounts are
 	// looked for without waiting.
 	prov.auth.AfterSignIn(func(ctx context.Context) {
-		schedules.AdvanceAndReport(ctx, logger)
+		_ = schedules.AdvanceAndReport(ctx, logger) // logged; the worker tries again
 		prov.refreshSkipped(ctx)
 		linker.Kick()
 	})

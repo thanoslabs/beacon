@@ -3,6 +3,7 @@ package schedule_test
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,8 @@ import (
 
 	"github.com/thanoslabs/beacon/internal/config"
 	"github.com/thanoslabs/beacon/internal/postgres/postgrestest"
+	"github.com/thanoslabs/beacon/internal/progress"
+	"github.com/thanoslabs/beacon/internal/progress/progresstest"
 	"github.com/thanoslabs/beacon/internal/provision"
 	"github.com/thanoslabs/beacon/internal/schedule"
 )
@@ -28,6 +31,12 @@ func (c *clock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.now
+}
+
+func (c *clock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
 }
 
 func (c *clock) Set(t time.Time) {
@@ -864,4 +873,15 @@ func TestPreviewWithOverridesIsWhatHappens(t *testing.T) {
 		got = append(got, line)
 	}
 	equal(t, "the timeline afterwards against the preview", got, want)
+}
+
+func TestHandoffsThatFailStallTheWorker(t *testing.T) {
+	f := newFixture(t)
+	f.users("ada@example.com", "grace@example.com")
+	f.apply(rota("primary", "UTC", "ada@example.com", "grace@example.com"))
+	f.clock.Advance(48 * time.Hour)
+	breakIt, repair := progresstest.RefuseWrites("UPDATE", "schedule_positions")
+	progresstest.StallsWhileWorkFails(t, f.pool, f.clock, breakIt, repair, func(ctx context.Context, w *progress.Worker) {
+		f.store.Run(ctx, slog.New(slog.DiscardHandler), 2*time.Millisecond, w)
+	})
 }

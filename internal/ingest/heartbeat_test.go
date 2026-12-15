@@ -19,6 +19,8 @@ import (
 	"github.com/thanoslabs/beacon/internal/heartbeat"
 	"github.com/thanoslabs/beacon/internal/ingest"
 	"github.com/thanoslabs/beacon/internal/metrics/metricstest"
+	"github.com/thanoslabs/beacon/internal/progress"
+	"github.com/thanoslabs/beacon/internal/progress/progresstest"
 	"github.com/thanoslabs/beacon/internal/provision"
 	"github.com/thanoslabs/beacon/internal/routing"
 )
@@ -463,4 +465,30 @@ func TestAHeartbeatThatReturnsCanBeMissedAgain(t *testing.T) {
 	if got := f.timeline(alerts[1].ID); !strings.HasPrefix(got, "fired ") {
 		t.Errorf("timeline of the second alert = %s, want it to begin with fired", got)
 	}
+}
+
+// lockedClock is the clock of the fixture for a loop that runs beside the
+// test.
+type lockedClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *lockedClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.now }
+func (c *lockedClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+}
+
+func TestMissesThatAlwaysFailStallTheWorker(t *testing.T) {
+	f := newHeartbeats(t)
+	f.checkIn("backup")
+	clock := &lockedClock{now: f.now.Add(26 * time.Hour)}
+	f.store.SetClock(clock.Now)
+	f.beats.SetClock(clock.Now)
+	breakIt, repair := progresstest.RefuseWrites("INSERT", "alerts")
+	progresstest.StallsWhileWorkFails(t, f.pool, clock, breakIt, repair, func(ctx context.Context, w *progress.Worker) {
+		f.handler.RunHeartbeats(ctx, 2*time.Millisecond, w)
+	})
 }

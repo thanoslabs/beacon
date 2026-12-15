@@ -326,15 +326,14 @@ func (p *Pipeline) EscalateDue(ctx context.Context) (n int, err error) {
 	return p.escalateDue(ctx, nil)
 }
 
-// escalateDue tells worker about every escalation it dealt with, so that a
-// long queue is not taken for a worker that is stuck.
+// escalateDue tells worker what became of each escalation.
 func (p *Pipeline) escalateDue(ctx context.Context, worker *progress.Worker) (n int, err error) {
 	for ctx.Err() == nil {
 		found, err := p.escalateOne(ctx)
+		worker.Report(found, err)
 		if err != nil {
 			return n, err
 		}
-		worker.Passed()
 		if !found {
 			break
 		}

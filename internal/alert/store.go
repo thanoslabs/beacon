@@ -263,9 +263,7 @@ func (s *Store) RunSnoozeExpiry(ctx context.Context, logger *slog.Logger, interv
 		case <-ticker.C:
 		}
 		n, err := s.ExpireSnoozes(ctx)
-		if err == nil {
-			worker.Passed()
-		}
+		worker.Report(false, err)
 		switch {
 		case err != nil && ctx.Err() == nil:
 			logger.ErrorContext(ctx, "expire snoozes", slog.Any("error", err))

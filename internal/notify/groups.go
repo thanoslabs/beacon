@@ -55,15 +55,14 @@ func (p *Pipeline) NotifyDueGroups(ctx context.Context) (n int, err error) {
 	return p.notifyDueGroups(ctx, nil)
 }
 
-// notifyDueGroups tells worker about every group it dealt with, so that a
-// long queue is not taken for a worker that is stuck.
+// notifyDueGroups tells worker what became of each group.
 func (p *Pipeline) notifyDueGroups(ctx context.Context, worker *progress.Worker) (n int, err error) {
 	for ctx.Err() == nil {
 		found, err := p.alerts.NotifyDueGroup(ctx, p.notifyGroup)
+		worker.Report(found, err)
 		if err != nil {
 			return n, err
 		}
-		worker.Passed()
 		if !found {
 			break
 		}

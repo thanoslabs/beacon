@@ -27,7 +27,7 @@ Without the block nothing is sent. It is in one file at most, and a reload appli
 A replica sends a `GET` request every `interval` while it is healthy, which means both of these:
 
 - **Postgres answers it.**
-- **Its background work gets on.** Delivering notifications, notifying about groups, running escalation steps, looking for missed heartbeats, ending snoozes and handing over schedules have each completed a pass in the last two minutes. A worker that hangs, or fails every time, completes none.
+- **Its background work gets on.** That is delivering notifications, notifying about groups, running escalation steps, looking for missed heartbeats, ending snoozes and handing over schedules. None of them hangs, and none has failed for more than two minutes without completing anything.
 
 A replica that is not healthy sends nothing, logs `not pinging the dead man's switch` with the reason, and starts again within seconds of recovering.
 
@@ -37,7 +37,8 @@ Any `2xx` answer is a success. Redirects are not followed. A ping that fails is 
 
 ### What it does not tell you
 
-- **That messages arrive.** Beacon is healthy while Slack refuses its token. Watch deliveries with the rules in [[metrics#Alerting on Beacon itself]].
+- **That messages arrive.** Beacon is healthy while Slack refuses its token. Watch deliveries with the rules in [[metrics#Alerting on Beacon itself]]. They need a Prometheus that works, with a route to people that does not go through Beacon.
+- **That every alert gets through.** When one group always fails and others succeed, Beacon is healthy. The log has an error for each attempt, with the identifier of the group or of the notification, or the name of the heartbeat. Snoozes and schedule handoffs are different: one that always fails holds up those behind it, so the replica is then not healthy.
 - **That alerts come in.** A Prometheus that has stopped sends nothing, and Beacon is healthy. Watch it with a heartbeat ([[heartbeats]]).
 - **That one replica of several is broken**, as long as another is healthy.
 

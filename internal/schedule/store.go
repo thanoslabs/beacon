@@ -487,9 +487,7 @@ func (s *Store) Run(ctx context.Context, logger *slog.Logger, interval time.Dura
 			return
 		case <-ticker.C:
 		}
-		if s.AdvanceAndReport(ctx, logger) {
-			worker.Passed()
-		}
+		worker.Report(false, s.AdvanceAndReport(ctx, logger))
 	}
 }
 
@@ -497,15 +495,15 @@ func (s *Store) Run(ctx context.Context, logger *slog.Logger, interval time.Dura
 // of the worker, for a caller that knows something has just changed: a
 // person who signs in may be the first member of a rotation to be a user,
 // and is then on call from that moment rather than from the worker's next
-// pass. A failure is logged and left to the worker. It reports whether the
-// pass succeeded.
-func (s *Store) AdvanceAndReport(ctx context.Context, logger *slog.Logger) bool {
+// pass. A failure is logged and left to the worker, which is whom the error
+// is returned for.
+func (s *Store) AdvanceAndReport(ctx context.Context, logger *slog.Logger) error {
 	done, err := s.Advance(ctx)
 	report(ctx, logger, done)
 	if err != nil && ctx.Err() == nil {
 		logger.ErrorContext(ctx, "advance schedules", slog.Any("error", err))
 	}
-	return err == nil
+	return err
 }
 
 // GapInCoverage is what the log says when a schedule has nobody on call. It

@@ -223,6 +223,23 @@ func TestFailedPings(t *testing.T) {
 	}
 }
 
+// TestAnAnswerCannotPutTheAddressInTheLog: the errors of net/http quote a
+// Location that cannot be parsed, and this one repeats the address.
+func TestAnAnswerCannotPutTheAddressInTheLog(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", "http://"+r.Host+r.URL.Path+"%zz")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer s.Close()
+	r := run(t, &config.DeadMansSwitch{
+		URL: config.NewSecret(config.SecretRef{Env: "URL"}, s.URL+"/"+token), Interval: config.Duration(5 * time.Millisecond),
+	})
+	eventually(t, "the failure in the log", func() bool { return strings.Contains(r.log.String(), "level=ERROR") })
+	if log := r.log.String(); strings.Contains(log, token) || strings.Contains(log, s.URL) {
+		t.Errorf("the log names the address: %s", log)
+	}
+}
+
 func TestFollowsTheConfiguration(t *testing.T) {
 	r := run(t, nil)
 	if got := metricstest.Values(t, r.reg); len(got) != 0 {

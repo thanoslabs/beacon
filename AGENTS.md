@@ -381,8 +381,8 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 ### Dead man's switch
 
 - `internal/deadman` pings the address of `dead_mans_switch` while this replica is healthy: Postgres answers and `progress.Tracker` names no stalled worker. `docs/dead-mans-switch.md` is the guide; keep it true. Every replica pings for itself, so there is no state in Postgres and no claim; do not add one.
-- **A worker that an alert depends on to reach someone reports its passes** to a `progress.Worker`, which `serve.go` hands to its loop, and only when a pass succeeded. A new loop of that kind is added there and to `TestWorkersReportProgress`. A loop that Beacon can page without, such as the cleanup of sessions, is not.
-- The address is a secret. No log or error names it, nor the answer.
+- **A worker that an alert depends on to reach someone reports every look for work** to a `progress.Worker`, which `serve.go` hands to its loop: whether it found an item, and the error. A worker that puts failed items back must report each failure (`Report(true, err)`), because the next look finds nothing and succeeds. A new loop of that kind is added to `serve.go` and `TestWorkersReportProgress`, and gets a test with `progresstest.StallsWhileWorkFails`. A loop that Beacon can page without, such as the cleanup of sessions, is not.
+- The address is a secret. No log or error names it, nor the answer: errors of requests go through `outbound.Cause`, which has words of its own and passes on none of `net/http`'s.
 
 ### First run
 
