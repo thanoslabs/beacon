@@ -119,6 +119,7 @@ var HandlingBuckets = []float64{15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200
 // The names of the metrics, for the code that creates them.
 const (
 	BuildInfo                 = "beacon_build_info"
+	DeadMansSwitchPings       = "beacon_dead_mans_switch_pings_total"
 	ConfigReloads             = "beacon_config_reloads_total"
 	ConfigLastReloadOK        = "beacon_config_last_reload_successful"
 	ConfigLastReloadTimestamp = "beacon_config_last_reload_success_timestamp_seconds"
@@ -132,6 +133,8 @@ const (
 	IngestUnauthorized = "beacon_ingest_unauthorized_requests_total"
 	IngestAlerts       = "beacon_ingest_alerts_total"
 	RoutingUnmatched   = "beacon_routing_unmatched_alerts_total"
+	HeartbeatCheckIns  = "beacon_heartbeat_check_ins_total"
+	HeartbeatsMissed   = "beacon_heartbeats_missed_total"
 
 	NotificationAttempts     = "beacon_notification_attempts_total"
 	NotificationsFailed      = "beacon_notifications_failed_total"
@@ -157,6 +160,10 @@ var catalog = []Def{
 	{
 		Name: BuildInfo, Type: Gauge, Scope: Replica, Group: GroupProcess, ConstLabels: []string{"version", "commit", "goversion"},
 		Help: "Build information for the running Beacon binary. The value is always 1.",
+	},
+	{
+		Name: DeadMansSwitchPings, Type: Counter, Scope: Replica, Group: GroupProcess, Labels: []string{"result"},
+		Help: "Pings of the external dead man's switch, by result: success, or failure (it did not answer, or not with a 2xx status). A replica that is not healthy sends none, and there is no series when no switch is configured.",
 	},
 	{
 		Name: ConfigReloads, Type: Counter, Scope: Replica, Group: GroupProcess, Labels: []string{"result"},
@@ -190,7 +197,7 @@ var catalog = []Def{
 
 	{
 		Name: IngestRequests, Type: Counter, Scope: Replica, Group: GroupIngest, Labels: []string{"source", "result"},
-		Help: "Requests to the ingest endpoint that carried the token of a source, by source and result: accepted, invalid (the payload was refused) or error (an alert could not be stored, and the sender is asked to send again).",
+		Help: "Requests to the ingest endpoint that carried the token of a source, by source and result: accepted, invalid (the payload was refused) or error (an alert could not be stored, and the sender is asked to send again). Heartbeat sources are not among them; their check-ins are counted on their own.",
 	},
 	{
 		Name: IngestUnauthorized, Type: Counter, Scope: Replica, Group: GroupIngest,
@@ -203,6 +210,15 @@ var catalog = []Def{
 	{
 		Name: RoutingUnmatched, Type: Counter, Scope: Replica, Group: GroupIngest, Labels: []string{"source"},
 		Help: "Alerts opened that matched no routing rule and took the routing default, by source. Repeated deliveries of an open alert are not counted.",
+	},
+
+	{
+		Name: HeartbeatCheckIns, Type: Counter, Scope: Replica, Group: GroupIngest, Labels: []string{"source", "result"},
+		Help: "Requests to the endpoint of a heartbeat source that carried its token, by source and result: accepted (a check-in), ignored (a notification that something was resolved, which is not a check-in), invalid (the body was too large) or error (the check-in could not be stored, and the sender is asked to send again).",
+	},
+	{
+		Name: HeartbeatsMissed, Type: Counter, Scope: Replica, Group: GroupIngest, Labels: []string{"source"},
+		Help: "Times a heartbeat source did not check in within its interval and grace, and an alert was opened for it.",
 	},
 
 	{

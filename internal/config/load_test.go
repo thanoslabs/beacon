@@ -180,6 +180,8 @@ func TestLoadReportsEveryStructuralError(t *testing.T) {
     token: {vault: x}
   - token:
       env: ""
+  - name: beat
+    heartbeat: {interval: daily, grace: 1h, timezone: UTC}
 integrations:
   - name: slack
     type: slack
@@ -224,8 +226,9 @@ routing:
 auth:
   public_url: https://beacon.example.com
   oidc: {client_secret: inline-secret-marker-3e9a, tenant: x}
+dead_mans_switch: {url: "https://hc-ping.com/inline-secret-marker-3e9a", interval: often, method: POST}
 `,
-		"e.yaml": "auth: {public_url: \"https://beacon.example.com\"}\n",
+		"e.yaml": "auth: {public_url: \"https://beacon.example.com\"}\ndead_mans_switch: {url: {env: A}, interval: 1m}\n",
 		"c.yaml": "sources: [\n",
 		"d.yaml": "teams: []\n---\nteams: []\n",
 	})
@@ -237,13 +240,15 @@ auth:
 		`a.yaml:9: source "other": token: a secret takes exactly one of env and file`,
 		`a.yaml:11: source "third": token: unknown field "vault"; a secret takes env or file`,
 		`a.yaml:13: source 4: token: must be the name of an environment variable or the path of a file`,
-		`a.yaml:18: integration "slack": slack.bot_token: secrets are never written inline; use {env: NAME} or {file: /path}`,
-		`a.yaml:19: integration "slack": slack.signing_secret: a secret takes exactly one of env and file`,
-		`a.yaml:20: integration "slack": slack.workspace: unknown field`,
-		`a.yaml:24: integration "email": email.port: must be a whole number, not a string`,
-		`a.yaml:28: integration "hook": webhook.signing_secret: secrets are never written inline; use {env: NAME} or {file: /path}`,
-		`a.yaml:30: routing: group_wait: "soon" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
-		`a.yaml:35: routing rule "r1": match: must be a mapping of names to values, not a number`,
+		`a.yaml:15: source "beat": heartbeat.interval: "daily" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
+		`a.yaml:15: source "beat": heartbeat.timezone: unknown field`,
+		`a.yaml:20: integration "slack": slack.bot_token: secrets are never written inline; use {env: NAME} or {file: /path}`,
+		`a.yaml:21: integration "slack": slack.signing_secret: a secret takes exactly one of env and file`,
+		`a.yaml:22: integration "slack": slack.workspace: unknown field`,
+		`a.yaml:26: integration "email": email.port: must be a whole number, not a string`,
+		`a.yaml:30: integration "hook": webhook.signing_secret: secrets are never written inline; use {env: NAME} or {file: /path}`,
+		`a.yaml:32: routing: group_wait: "soon" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
+		`a.yaml:37: routing rule "r1": match: must be a mapping of names to values, not a number`,
 		`b.yaml:3: team "platform": members: must be a list, not a string`,
 		`b.yaml:5: team "twice": name: the field is set twice; first at line 4`,
 		`b.yaml:8: escalation policy "p": repeat: must be a whole number, not a string`,
@@ -255,9 +260,13 @@ auth:
 		`b.yaml:18: routing: routing is already defined in ` + filepath.Join(dir, "a.yaml") + `; its rules are ordered, so the whole block must be in one file`,
 		`b.yaml:21: auth: oidc.client_secret: secrets are never written inline; use {env: NAME} or {file: /path}`,
 		`b.yaml:21: auth: oidc.tenant: unknown field`,
+		`b.yaml:22: dead_mans_switch: interval: "often" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
+		`b.yaml:22: dead_mans_switch: method: unknown field`,
+		`b.yaml:22: dead_mans_switch: url: secrets are never written inline; use {env: NAME} or {file: /path}`,
 		`c.yaml:1: invalid YAML: did not find expected node content`,
 		`d.yaml: the file holds more than one YAML document; use one document per file`,
 		`e.yaml:1: auth: auth is already defined in ` + filepath.Join(dir, "b.yaml") + `; it is one group of settings, so it must be in one file`,
+		`e.yaml:2: dead_mans_switch: dead_mans_switch is already defined in ` + filepath.Join(dir, "b.yaml") + `; there is one`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("errors:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

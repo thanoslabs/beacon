@@ -94,7 +94,7 @@ routing:
 		t.Errorf("exit %d, stdout %q", code, stdout)
 	}
 	for _, want := range []string{
-		path + `:3: source "prod": type: "pager" is not alertmanager, grafana or webhook`,
+		path + `:3: source "prod": type: "pager" is not alertmanager, grafana, webhook or heartbeat`,
 		path + `:4: source "prod": token: secrets are never written inline`,
 		path + `:6: team "Platform": name: must be lowercase`,
 		path + `:8: routing: default.escalation_policy: escalation policy "missing" does not exist`,

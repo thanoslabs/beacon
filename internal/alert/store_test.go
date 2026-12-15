@@ -14,6 +14,8 @@ import (
 
 	"github.com/thanoslabs/beacon/internal/alert"
 	"github.com/thanoslabs/beacon/internal/postgres/postgrestest"
+	"github.com/thanoslabs/beacon/internal/progress"
+	"github.com/thanoslabs/beacon/internal/progress/progresstest"
 )
 
 // clock is a settable time source.
@@ -378,7 +380,7 @@ func TestRunSnoozeExpiry(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		f.store.RunSnoozeExpiry(ctx, slog.New(slog.DiscardHandler), 10*time.Millisecond)
+		f.store.RunSnoozeExpiry(ctx, slog.New(slog.DiscardHandler), 10*time.Millisecond, nil)
 	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -529,4 +531,17 @@ func TestNotFound(t *testing.T) {
 	if _, err := f.store.ApplyToGroup(ctx, missing, alert.ActionResolve, alert.System(), alert.Options{}); !errors.Is(err, alert.ErrNotFound) {
 		t.Errorf("ApplyToGroup: err = %v, want ErrNotFound", err)
 	}
+}
+
+func TestSnoozesThatCannotEndStallTheWorker(t *testing.T) {
+	f := newFixture(t)
+	a := f.fire(t, "fp1")
+	if _, err := f.store.Apply(context.Background(), a.ID, alert.ActionSnooze, alert.System(), alert.Options{SnoozeUntil: f.clock.Now().Add(time.Minute)}); err != nil {
+		t.Fatalf("snooze: %v", err)
+	}
+	f.clock.Advance(time.Hour)
+	breakIt, repair := progresstest.RefuseWrites("UPDATE", "alerts")
+	progresstest.StallsWhileWorkFails(t, f.pool, f.clock, breakIt, repair, func(ctx context.Context, w *progress.Worker) {
+		f.store.RunSnoozeExpiry(ctx, slog.New(slog.DiscardHandler), 2*time.Millisecond, w)
+	})
 }

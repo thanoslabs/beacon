@@ -111,6 +111,7 @@ The thing that pages you needs watching by something else. [`dev/prometheus/beac
 | `BeaconDown` | A replica has not answered a scrape for two minutes |
 | `BeaconCannotReadState` | A replica cannot read the global metrics from Postgres |
 | `BeaconConfigurationRejected` | A reload was rejected, and a replica runs a configuration that differs from the files |
+| `BeaconDeadMansSwitchFailing` | Pings of the external dead man's switch fail, and none gets through |
 | `BeaconNotificationsGivenUp` | A notification was given up: somebody did not get a message |
 | `BeaconNotificationsFailing` | Most delivery attempts through an integration fail |
 | `BeaconNotificationQueueStuck` | The oldest notification has waited more than five minutes |
@@ -131,9 +132,13 @@ Three of them are the dead man's switches of the pipeline. **Notifications faili
   labels: {severity: info}
 ```
 
+Beacon can also watch such an alert itself and page when it stops, without a Prometheus to notice: see [[heartbeats#Watch a Prometheus and its Alertmanager]]. The rule here is for the sources that deliver alerts.
+
 Set the window of the rule to a little more than that interval, route the `Watchdog` alert in Beacon to a policy that notifies a quiet channel, and limit the rule to such sources with a matcher on `source` if your others are silent when all is well.
 
 The thresholds are starting points. The rules are checked and unit-tested with `promtool` in Beacon's CI ([`beacon-alerts.test.yml`](https://github.com/thanoslabs/beacon/blob/main/dev/prometheus/beacon-alerts.test.yml)), against the Prometheus version pinned in `compose.yaml`.
+
+These rules need a Prometheus that works. To hear of an outage without one, let Beacon ping an outside service while it is healthy: see [[dead-mans-switch]].
 
 ## Dashboard
 
@@ -160,6 +165,7 @@ Every metric Beacon exposes under the prefix `beacon_`. This part of the page is
 | Metric | Type | Labels | Scope | Meaning |
 |---|---|---|---|---|
 | `beacon_build_info` | gauge | `version`, `commit`, `goversion` | replica | Build information for the running Beacon binary. The value is always 1. |
+| `beacon_dead_mans_switch_pings_total` | counter | `result` | replica | Pings of the external dead man's switch, by result: success, or failure (it did not answer, or not with a 2xx status). A replica that is not healthy sends none, and there is no series when no switch is configured. |
 | `beacon_config_reloads_total` | counter | `result` | replica | Configuration reloads since the process started, by result: success or failure. Loading the configuration at start is not counted. |
 | `beacon_config_last_reload_successful` | gauge | none | replica | Whether the last attempt to load the configuration succeeded: 1 or 0. When 0, the configuration loaded before is still active. |
 | `beacon_config_last_reload_success_timestamp_seconds` | gauge | none | replica | Unix time at which the active configuration was loaded. |
@@ -177,10 +183,12 @@ Every metric Beacon exposes under the prefix `beacon_`. This part of the page is
 
 | Metric | Type | Labels | Scope | Meaning |
 |---|---|---|---|---|
-| `beacon_ingest_requests_total` | counter | `source`, `result` | replica | Requests to the ingest endpoint that carried the token of a source, by source and result: accepted, invalid (the payload was refused) or error (an alert could not be stored, and the sender is asked to send again). |
+| `beacon_ingest_requests_total` | counter | `source`, `result` | replica | Requests to the ingest endpoint that carried the token of a source, by source and result: accepted, invalid (the payload was refused) or error (an alert could not be stored, and the sender is asked to send again). Heartbeat sources are not among them; their check-ins are counted on their own. |
 | `beacon_ingest_unauthorized_requests_total` | counter | none | replica | Requests to the ingest endpoint that named no source of the configuration or carried a wrong token. The name that was asked for is not a label: anyone can ask for any name. |
 | `beacon_ingest_alerts_total` | counter | `source`, `result` | replica | Alerts in accepted deliveries, by source and by what became of them: created (a new alert), updated (a repeat of an open alert), resolved, or not_found (a resolution of an alert Beacon does not have open). |
 | `beacon_routing_unmatched_alerts_total` | counter | `source` | replica | Alerts opened that matched no routing rule and took the routing default, by source. Repeated deliveries of an open alert are not counted. |
+| `beacon_heartbeat_check_ins_total` | counter | `source`, `result` | replica | Requests to the endpoint of a heartbeat source that carried its token, by source and result: accepted (a check-in), ignored (a notification that something was resolved, which is not a check-in), invalid (the body was too large) or error (the check-in could not be stored, and the sender is asked to send again). |
+| `beacon_heartbeats_missed_total` | counter | `source` | replica | Times a heartbeat source did not check in within its interval and grace, and an alert was opened for it. |
 
 ### Alert handling
 

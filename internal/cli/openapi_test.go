@@ -27,6 +27,10 @@ const openAPIConfig = `sources:
     type: webhook
     token: {env: BEACON_SOURCE_TOKEN}
     labels: {env: test}
+  - name: backup
+    type: heartbeat
+    token: {env: BEACON_SOURCE_TOKEN}
+    heartbeat: {interval: 1d, grace: 2h}
 integrations:
   - name: slack
     type: slack
@@ -167,6 +171,8 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 	waitFor(t, "the group to be told about", func() bool { return len(fake.Messages()) > 0 })
 	code, body := call("POST", "/api/v1/ingest/default", sourceToken, `{"status": "resolved", "labels": {"alertname": "DiskFull", "host": "db3", "severity": "critical"}}`)
 	want("resolve from the source", code, body, http.StatusOK)
+	code, body = call("POST", "/api/v1/ingest/backup", sourceToken, "")
+	want("check in", code, body, http.StatusOK)
 	call("POST", "/api/v1/ingest/default", sourceToken, `{"labels": {}}`)
 	call("POST", "/api/v1/ingest/default", "wrong-token", `{}`)
 	// What a chat service sends: signed by Slack, and of a kind Beacon has
@@ -234,7 +240,7 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 
 	// What the configuration defines, as a member and as an admin.
 	for _, target := range []string{
-		"/api/v1/sources", "/api/v1/sources/default", "/api/v1/integrations", "/api/v1/integrations/slack", "/api/v1/integrations/tickets",
+		"/api/v1/sources", "/api/v1/sources/default", "/api/v1/sources/backup", "/api/v1/integrations", "/api/v1/integrations/slack", "/api/v1/integrations/tickets",
 		"/api/v1/escalation-policies", "/api/v1/escalation-policies/default", "/api/v1/routing", "/api/v1/teams", "/api/v1/teams/platform",
 		"/api/v1/teams/platform/on-call", "/api/v1/users", "/api/v1/users?role=admin&limit=1",
 		"/api/v1/schedules", "/api/v1/schedules/primary", "/api/v1/schedules/primary/shifts", "/api/v1/schedules/primary/overrides?past=true",

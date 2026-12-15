@@ -172,7 +172,7 @@ Beacon does alerting and paging. These are planned and not built; the [[requirem
 
 - **SMS, voice calls and a mobile app.** Pages go to Slack, Discord, email and outbound webhooks.
 - **Teams and Telegram.**
-- **Heartbeat checks**, a direct Prometheus endpoint, email ingestion and the Datadog, CloudWatch and Sentry integrations. Alerts come from Alertmanager, Grafana alerting and the JSON webhook.
+- **A direct Prometheus endpoint**, email ingestion and the Datadog, CloudWatch and Sentry integrations. Alerts come from Alertmanager, Grafana alerting, the JSON webhook and missed heartbeats.
 - **Inhibition, maintenance windows and flap detection.** There are silences.
 - **Layered and follow-the-sun schedules, shift swaps and calendar feeds.** There are rotations and overrides.
 - **Round-robin and conditional escalation steps.**

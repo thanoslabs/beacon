@@ -166,7 +166,12 @@ describe("teams", () => {
 describe("sources and integrations", () => {
   it("show what is not a credential, as text", async () => {
     fakeApi({
-      "GET /api/v1/sources": { sources: [{ name: "prod", type: "alertmanager", ingest_path: "/api/v1/ingest/prod", labels: { env: "prod" }, severity: { label: "severity", mapping: {}, default: "warning" }, provisioned: true }] },
+      "GET /api/v1/sources": {
+        sources: [
+          { name: "prod", type: "alertmanager", ingest_path: "/api/v1/ingest/prod", labels: { env: "prod" }, severity: { label: "severity", mapping: {}, default: "warning" }, heartbeat: null, provisioned: true },
+          { name: "backup", type: "heartbeat", ingest_path: "/api/v1/ingest/backup", labels: {}, severity: { label: "severity", mapping: {}, default: "warning" }, heartbeat: { interval: "1d", grace: "2h" }, provisioned: true },
+        ],
+      },
       "GET /api/v1/integrations": {
         integrations: [
           { name: "slack", type: "slack", interactions_path: "/api/v1/integrations/slack/interactions", settings: {}, provisioned: true },
@@ -181,6 +186,8 @@ describe("sources and integrations", () => {
     expect(await within(sources).findByText("Alertmanager")).toBeInTheDocument();
     expect(sources).toHaveTextContent("/api/v1/ingest/prod");
     expect(sources).toHaveTextContent('env="prod"');
+    expect(sources).toHaveTextContent("Checks in at/api/v1/ingest/backup");
+    expect(sources).toHaveTextContent("Every 1d, and missed when it is more than 2h late");
     const integrations = screen.getByRole("region", { name: "Integrations" });
     expect(await within(integrations).findByText("Outbound webhook")).toBeInTheDocument();
     expect(integrations).toHaveTextContent("https://tickets.example.com/hook");

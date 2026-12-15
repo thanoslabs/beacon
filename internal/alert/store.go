@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/thanoslabs/beacon/internal/postgres"
+	"github.com/thanoslabs/beacon/internal/progress"
 )
 
 // ErrNotFound is returned when no alert or group has the given identifier.
@@ -99,45 +100,52 @@ func collectAlerts(rows pgx.Rows, err error) ([]Alert, error) {
 // is false. Otherwise a new alert is opened in StatusFiring, in the group
 // that f.Group names.
 func (s *Store) Fire(ctx context.Context, f Firing) (a Alert, created bool, err error) {
+	err = postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error {
+		a, created, err = s.FireIn(ctx, tx, f)
+		return err
+	})
+	return a, created, err
+}
+
+// FireIn does what Fire does inside a transaction of the caller's, so that
+// the alert commits with the change that caused it. ctx and tx are the ones
+// postgres.InTx handed out.
+func (s *Store) FireIn(ctx context.Context, tx pgx.Tx, f Firing) (a Alert, created bool, err error) {
 	if !f.Severity.Valid() {
 		return Alert{}, false, fmt.Errorf("unknown severity %q", f.Severity)
 	}
-	err = postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error {
-		if err := lockFingerprint(ctx, tx, f.SourceID, f.Fingerprint); err != nil {
-			return err
-		}
-		now := s.now()
-		a, err = scanAlert(tx.QueryRow(ctx, `
-			UPDATE alerts SET severity = $3, labels = $4, annotations = $5, last_received_at = $6, links = $7
-			WHERE source_id = $1 AND fingerprint = $2 AND status <> 'resolved'
-			RETURNING `+alertColumns,
-			f.SourceID, f.Fingerprint, f.Severity, nonNil(f.Labels), nonNil(f.Annotations), now, nonNil(f.Links)))
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
+	if err := lockFingerprint(ctx, tx, f.SourceID, f.Fingerprint); err != nil {
+		return Alert{}, false, err
+	}
+	now := s.now()
+	a, err = scanAlert(tx.QueryRow(ctx, `
+		UPDATE alerts SET severity = $3, labels = $4, annotations = $5, last_received_at = $6, links = $7
+		WHERE source_id = $1 AND fingerprint = $2 AND status <> 'resolved'
+		RETURNING `+alertColumns,
+		f.SourceID, f.Fingerprint, f.Severity, nonNil(f.Labels), nonNil(f.Annotations), now, nonNil(f.Links)))
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return a, false, err
+	}
 
-		groupID, err := s.joinGroup(ctx, tx, f, now)
-		if err != nil {
-			return err
-		}
-		startedAt := f.StartsAt
-		if startedAt.IsZero() {
-			startedAt = now
-		}
-		a, err = scanAlert(tx.QueryRow(ctx, `
-			INSERT INTO alerts (source_id, fingerprint, severity, labels, annotations, group_id, started_at, last_received_at, links,
-				routing_rule_id, team_id, service, opened_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $8)
-			RETURNING `+alertColumns,
-			f.SourceID, f.Fingerprint, f.Severity, nonNil(f.Labels), nonNil(f.Annotations), groupID, startedAt, now, nonNil(f.Links),
-			nullable(f.RoutingRuleID), nullable(f.TeamID), nullable(f.Service)))
-		if err != nil {
-			return fmt.Errorf("create alert: %w", err)
-		}
-		created = true
-		return s.record(ctx, tx, a, EventFired, Source(f.SourceID), now, nil, false)
-	})
-	return a, created, err
+	groupID, err := s.joinGroup(ctx, tx, f, now)
+	if err != nil {
+		return Alert{}, false, err
+	}
+	startedAt := f.StartsAt
+	if startedAt.IsZero() {
+		startedAt = now
+	}
+	a, err = scanAlert(tx.QueryRow(ctx, `
+		INSERT INTO alerts (source_id, fingerprint, severity, labels, annotations, group_id, started_at, last_received_at, links,
+			routing_rule_id, team_id, service, opened_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $8)
+		RETURNING `+alertColumns,
+		f.SourceID, f.Fingerprint, f.Severity, nonNil(f.Labels), nonNil(f.Annotations), groupID, startedAt, now, nonNil(f.Links),
+		nullable(f.RoutingRuleID), nullable(f.TeamID), nullable(f.Service)))
+	if err != nil {
+		return Alert{}, false, fmt.Errorf("create alert: %w", err)
+	}
+	return a, true, s.record(ctx, tx, a, EventFired, Source(f.SourceID), now, nil, false)
 }
 
 // ResolveFromSource resolves the source's open alert with the fingerprint.
@@ -145,22 +153,28 @@ func (s *Store) Fire(ctx context.Context, f Firing) (a Alert, created bool, err 
 // resolve for an alert that was already resolved by hand.
 func (s *Store) ResolveFromSource(ctx context.Context, sourceID, fingerprint string, resolvedAt time.Time) (a Alert, found bool, err error) {
 	err = postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error {
-		if err := lockFingerprint(ctx, tx, sourceID, fingerprint); err != nil {
-			return err
-		}
-		a, err = scanAlert(tx.QueryRow(ctx, `SELECT `+alertColumns+` FROM alerts
-			WHERE source_id = $1 AND fingerprint = $2 AND status <> 'resolved' FOR UPDATE`, sourceID, fingerprint))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		found = true
-		a, err = s.transition(ctx, tx, a, ActionResolve, Source(sourceID), Options{ResolvedAt: resolvedAt})
+		a, found, err = s.ResolveFromSourceIn(ctx, tx, sourceID, fingerprint, resolvedAt)
 		return err
 	})
 	return a, found, err
+}
+
+// ResolveFromSourceIn does what ResolveFromSource does inside a transaction
+// of the caller's, the way FireIn does.
+func (s *Store) ResolveFromSourceIn(ctx context.Context, tx pgx.Tx, sourceID, fingerprint string, resolvedAt time.Time) (a Alert, found bool, err error) {
+	if err := lockFingerprint(ctx, tx, sourceID, fingerprint); err != nil {
+		return Alert{}, false, err
+	}
+	a, err = scanAlert(tx.QueryRow(ctx, `SELECT `+alertColumns+` FROM alerts
+		WHERE source_id = $1 AND fingerprint = $2 AND status <> 'resolved' FOR UPDATE`, sourceID, fingerprint))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Alert{}, false, nil
+	}
+	if err != nil {
+		return Alert{}, false, err
+	}
+	a, err = s.transition(ctx, tx, a, ActionResolve, Source(sourceID), Options{ResolvedAt: resolvedAt})
+	return a, true, err
 }
 
 // Apply takes action on one alert. It returns a *TransitionError when the
@@ -239,7 +253,7 @@ func (s *Store) ExpireSnoozes(ctx context.Context) (n int, err error) {
 }
 
 // RunSnoozeExpiry calls ExpireSnoozes every interval until ctx is cancelled.
-func (s *Store) RunSnoozeExpiry(ctx context.Context, logger *slog.Logger, interval time.Duration) {
+func (s *Store) RunSnoozeExpiry(ctx context.Context, logger *slog.Logger, interval time.Duration, worker *progress.Worker) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -249,6 +263,7 @@ func (s *Store) RunSnoozeExpiry(ctx context.Context, logger *slog.Logger, interv
 		case <-ticker.C:
 		}
 		n, err := s.ExpireSnoozes(ctx)
+		worker.Report(false, err)
 		switch {
 		case err != nil && ctx.Err() == nil:
 			logger.ErrorContext(ctx, "expire snoozes", slog.Any("error", err))

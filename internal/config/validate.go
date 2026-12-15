@@ -17,6 +17,8 @@ import (
 	// Time zones are checked against the embedded database, so that the
 	// answer does not depend on the machine that runs the check.
 	_ "time/tzdata"
+
+	"github.com/thanoslabs/beacon/internal/alert"
 )
 
 // minTokenLength is the shortest source token accepted. A token is the only
@@ -214,6 +216,32 @@ func validEmail(s string) bool {
 	return err == nil && a.Name == "" && a.Address == s && !strings.ContainsAny(s, " <>")
 }
 
+// minHeartbeatInterval is the shortest interval of a heartbeat. The timers
+// are looked at once a second, and a check-in has to cross a network.
+const minHeartbeatInterval = Duration(10 * time.Second)
+
+func (s Source) validateHeartbeat(o object) {
+	// Nothing sends this alert, so what it carries is all in the file, and a
+	// severity that would silently become the default is a mistake.
+	label := s.Severity.Label
+	if label == "" {
+		label = "severity"
+	}
+	if value, set := s.Labels[label]; set && len(s.Severity.Mapping) == 0 && !alert.Severity(value).Valid() {
+		o.errorf("labels."+label, "%q is not critical, warning or info", value)
+	}
+	if s.Heartbeat == nil {
+		o.errorf("heartbeat", "is required for a source of the type heartbeat: {interval, grace}")
+		return
+	}
+	if s.Heartbeat.Interval < minHeartbeatInterval {
+		o.errorf("heartbeat.interval", "is required, and must be at least %s", minHeartbeatInterval)
+	}
+	if s.Heartbeat.Grace <= 0 {
+		o.errorf("heartbeat.grace", "is required, and must be longer than zero: a check-in is never exactly on time")
+	}
+}
+
 func (c Config) validate(v *validator) {
 	sources := map[string]Origin{}
 	for _, s := range c.Sources {
@@ -221,10 +249,15 @@ func (c Config) validate(v *validator) {
 		o.name(s.Name, sources)
 		switch s.Type {
 		case SourceTypeAlertmanager, SourceTypeGrafana, SourceTypeWebhook:
+			if s.Heartbeat != nil {
+				o.errorf("heartbeat", "applies to a source of the type heartbeat only")
+			}
+		case SourceTypeHeartbeat:
+			s.validateHeartbeat(o)
 		case "":
-			o.errorf("type", "is required: alertmanager, grafana or webhook")
+			o.errorf("type", "is required: alertmanager, grafana, webhook or heartbeat")
 		default:
-			o.errorf("type", "%q is not alertmanager, grafana or webhook", s.Type)
+			o.errorf("type", "%q is not alertmanager, grafana, webhook or heartbeat", s.Type)
 		}
 		switch {
 		case !s.Token.IsReferenced() && !s.Token.IsSet():
@@ -316,6 +349,9 @@ func (c Config) validate(v *validator) {
 	if a := c.Auth; a != nil {
 		a.validate(object{v: v, origin: a.Origin, label: kindAuth})
 	}
+	if d := c.DeadMansSwitch; d != nil {
+		d.validate(object{v: v, origin: d.Origin, label: kindSwitch})
+	}
 
 	if r := c.Routing; r != nil {
 		o := object{v: v, origin: r.Origin, label: kindRouting}
@@ -383,6 +419,25 @@ const (
 	minSessionLifetime = time.Minute
 	maxSessionLifetime = 30 * Day
 )
+
+// minSwitchInterval is the shortest interval between pings, out of regard
+// for the service that takes them.
+const minSwitchInterval = Duration(10 * time.Second)
+
+func (d DeadMansSwitch) validate(o object) {
+	o.required("url", d.URL)
+	// The value is checked only once it has been read, and never repeated:
+	// it is a secret.
+	if d.URL.IsSet() {
+		u, err := url.Parse(d.URL.Reveal())
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			o.errorf("url", "must be an http or https URL")
+		}
+	}
+	if d.Interval < minSwitchInterval {
+		o.errorf("interval", "is required, and must be at least %s", minSwitchInterval)
+	}
+}
 
 func (a Auth) validate(o object) {
 	public, err := url.Parse(a.PublicURL)
