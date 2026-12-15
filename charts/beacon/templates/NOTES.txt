@@ -1,0 +1,17 @@
+Beacon {{ default .Chart.AppVersion .Values.image.tag }} is being rolled out as {{ include "beacon.fullname" . }}.
+
+  kubectl --namespace {{ .Release.Namespace }} rollout status deployment/{{ include "beacon.fullname" . }}
+  helm --namespace {{ .Release.Namespace }} test {{ .Release.Name }}
+
+{{ if .Values.ingress.enabled -}}
+It is served at{{ range .Values.ingress.hosts }} {{ . }}{{ end }}.
+{{- else -}}
+Reach it from here with:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "beacon.fullname" . }} 8080:{{ .Values.service.port }}
+{{- end }}
+
+When a pod does not start, its log says what is wrong with the configuration
+or the database:
+
+  kubectl --namespace {{ .Release.Namespace }} logs deployment/{{ include "beacon.fullname" . }}

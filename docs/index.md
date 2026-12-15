@@ -35,6 +35,7 @@ Link between pages with Obsidian-style `[[wikilinks]]`.
 
 ## Run it
 
+- [[kubernetes]]: install Beacon with its Helm chart, upgrade it and change its configuration
 - [[metrics]]: Beacon's own Prometheus metrics, alerting rules for Beacon itself and a Grafana dashboard
 - [[api]]: the REST API: how it behaves as a whole, the routes of alerts and of what the configuration defines, and its OpenAPI description
 - [[api-reference]]: every route of the API, generated from the OpenAPI description

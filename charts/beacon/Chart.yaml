@@ -1,0 +1,13 @@
+apiVersion: v2
+name: beacon
+description: Open-source alerting and on-call platform
+type: application
+# The release workflow sets both to the version it releases, so a chart and
+# the image it installs always have the same one.
+version: 0.0.0
+appVersion: "0.0.0"
+kubeVersion: ">=1.25.0-0"
+home: https://github.com/thanoslabs/beacon
+sources:
+  - https://github.com/thanoslabs/beacon
+keywords: [alerting, on-call, prometheus, alertmanager]

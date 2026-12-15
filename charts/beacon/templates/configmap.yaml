@@ -1,0 +1,17 @@
+{{- if .Values.config.files }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "beacon.configMap" . }}
+  labels:
+    {{- include "beacon.labels" . | nindent 4 }}
+data:
+  {{- range $name, $content := .Values.config.files }}
+  {{ $name | quote }}: |
+    {{- if kindIs "string" $content }}
+    {{- $content | nindent 4 }}
+    {{- else }}
+    {{- toYaml $content | nindent 4 }}
+    {{- end }}
+  {{- end }}
+{{- end }}

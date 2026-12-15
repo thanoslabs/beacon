@@ -23,7 +23,7 @@ Tooling:
 
 - **golangci-lint** for linting and formatting checks, configured in `.golangci.yml`
 - **ESLint** (with typescript-eslint) for the web interface, configured in `web/eslint.config.js`
-- **Renovate** for dependency updates (managers: `asdf`, `docker-compose`, `dockerfile`, `github-actions`, `gomod`, `npm`)
+- **Renovate** for dependency updates (managers: `asdf`, `docker-compose`, `dockerfile`, `github-actions`, `gomod`, `npm`, and a `custom.regex` one for versions in `.github/scripts`)
 - **GitHub Actions** for the CI, Renovate, release, and docs workflows
 - **[nebula-md](https://github.com/thanoslabs/nebula-md)** for building `docs/` into a static markdown site
 - **MIT License**
@@ -36,12 +36,14 @@ Tooling:
 ├── .github/
 │   ├── CODEOWNERS            # @thanoslabs/reviewers
 │   ├── renovate-config.js    # Renovate platform config
-│   ├── scripts/              # The checks of the CI job `validate` and a script that shows they can fail; the checks of the alerting rules and the dashboard; the walk through the quickstart guide
+│   ├── scripts/              # The checks of the CI job `validate` and a script that shows they can fail; the checks of the alerting rules and the dashboard; the check of the Helm chart; the walk through the quickstart guide
 │   └── workflows/
 │       ├── ci.yml            # Validation on pushes to main and on pull requests
 │       ├── docs.yaml         # nebula-md docs build + GitHub Pages deploy
 │       ├── release.yaml      # Label-driven SemVer release workflow
 │       └── renovate.yaml     # Renovate workflow
+├── charts/
+│   └── beacon/               # The Helm chart; files/ links to the alerting rules and the dashboard in dev/
 ├── cmd/
 │   └── beacon/               # Entry point of the single binary
 ├── dev/
@@ -147,12 +149,13 @@ Run `mise install` first so that the pinned versions are used.
 | Work on the web interface | in `web/`: `npm run dev:beacon` (a Beacon on `127.0.0.1:18080` with the Dex users) and `npm run dev` (the app on `http://127.0.0.1:5173`) |
 | Retake the screenshots of the docs | in `web/`: `BEACON_SCREENSHOTS=1 npx playwright test screenshots`, then look at `docs/images/web` |
 | Build the image | `docker build -t beacon:dev .` |
+| Check the Helm chart | `.github/scripts/check-chart.sh lint`, and `.github/scripts/check-chart.sh install` for a throwaway kind cluster with the image of this checkout |
 | Run Beacon and Postgres | `docker compose up --build -d --wait`, then `curl localhost:8080/readyz` (set `BEACON_PORT` if 8080 is taken) |
 | Run them with an Alertmanager that sends to Beacon | `BEACON_CONFIG_DIR=./examples/alertmanager docker compose --profile alertmanager up --build -d --wait` (set `BEACON_ALERTMANAGER_PORT` if 9093 is taken) |
 | Run them with a Grafana that sends to Beacon | `BEACON_CONFIG_DIR=./examples/grafana docker compose --profile grafana up --build -d --wait` (set `BEACON_GRAFANA_PORT` if 3000 is taken, `BEACON_PROMETHEUS_PORT` if 9090 is), then create the rule as `docs/grafana.md` shows. The profile also starts a Prometheus that scrapes Beacon, and Grafana has the Beacon dashboard |
 | Check the alerting rules and the dashboard | `.github/scripts/check-monitoring.sh rules` (promtool, from the pinned image), and with that profile running `.github/scripts/check-monitoring.sh live` |
 
-CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on every pull request, whatever its base branch. Its `validate` job refuses committed files that are sensitive by name or hold private key material, and YAML that does not parse (`.github/scripts`); `test-checks.sh` runs there too and shows that both checks fail when they should, so change a check and its cases together. It builds the web interface before the Go code, so the binary under test has the app in it. It starts Postgres, Dex and Mailpit from `compose.yaml`, so CI and development use the same versions. The tests include the end-to-end tests in `internal/e2e`. The `web` job checks that the generated API types are fresh, then type checks, lints, tests and builds the app; the `browser` job runs the Playwright tests against the real binary. A separate job builds the image, walks the quickstart guide command by command (`walk-quickstart.sh`), starts Beacon and Postgres with Compose and the configuration in `examples/quickstart`, and checks the endpoints, that the webhook accepts an alert, that the image serves the web interface, the non-root user and a clean exit on termination. It then starts the Alertmanager and the Grafana of the Compose profiles `alertmanager` and `grafana` and checks that an alert of each fires and resolves in Beacon, and that the Prometheus of the profile scrapes Beacon, loads the example alerting rules, and answers every query of the Beacon dashboard.
+CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on every pull request, whatever its base branch. Its `validate` job refuses committed files that are sensitive by name or hold private key material, and YAML that does not parse (`.github/scripts`); `test-checks.sh` runs there too and shows that both checks fail when they should, so change a check and its cases together. It builds the web interface before the Go code, so the binary under test has the app in it. It starts Postgres, Dex and Mailpit from `compose.yaml`, so CI and development use the same versions. The tests include the end-to-end tests in `internal/e2e`. The `web` job checks that the generated API types are fresh, then type checks, lints, tests and builds the app; the `browser` job runs the Playwright tests against the real binary. A separate job builds the image, walks the quickstart guide command by command (`walk-quickstart.sh`), starts Beacon and Postgres with Compose and the configuration in `examples/quickstart`, and checks the endpoints, that the webhook accepts an alert, that the image serves the web interface, the non-root user and a clean exit on termination. It then starts the Alertmanager and the Grafana of the Compose profiles `alertmanager` and `grafana` and checks that an alert of each fires and resolves in Beacon, and that the Prometheus of the profile scrapes Beacon, loads the example alerting rules, and answers every query of the Beacon dashboard. The `chart` job lints the Helm chart and installs it on a throwaway cluster (`check-chart.sh`).
 
 ### Container image
 
@@ -161,6 +164,14 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 - `.dockerignore` excludes everything except what the `Dockerfile` copies. A new top-level source directory must be added to both files.
 - The final stage has no `RUN` step, so building for another platform needs no emulation. Keep it that way, or add QEMU to the release workflow.
 - The image runs as the numeric user `65532`. Do not write to the container file system at runtime.
+
+### Helm chart
+
+- `charts/beacon` is the chart and `docs/kubernetes.md` the guide; keep it true. The versions in `Chart.yaml` are placeholders that the release workflow replaces, so a chart installs the image of its own version.
+- **No value is a secret.** A credential is the name of a Secret that exists. `values.schema.json` refuses values it does not know, so a new value goes into `values.yaml` and the schema together.
+- `files/` holds symbolic links into `dev/`, which Helm packages as the files themselves: the chart ships the rules and the dashboard that CI checks, and there is no copy to keep in step.
+- The templates are not YAML until they are rendered, so `check-yaml.sh` leaves them out. `check-chart.sh` covers them: add a case to it for what the chart refuses, and a step for what an operator is told to do.
+- A setting of the process that an operator needs gets no value of its own when `extraEnv` will do.
 
 ### Server
 
@@ -417,7 +428,7 @@ To add a subcommand, add a file under `internal/cli/` and register it in `comman
   - `patch` — fixes
   - No label — defaults to a `patch` bump
 - **Manual releases**: a specific version may be cut manually by supplying an explicit `X.Y.Z` version tag when needed (e.g. via a manual workflow dispatch). This bypasses the label-based bump.
-- Release automation lives in `.github/workflows/release.yaml`: it computes the next version, builds and pushes the container image `ghcr.io/thanoslabs/beacon:X.Y.Z` for `linux/amd64` and `linux/arm64`, then tags and creates the GitHub release. The image is pushed before the tag is created, so a failed build leaves no tag behind. Standalone binaries are not published yet.
+- Release automation lives in `.github/workflows/release.yaml`: it computes the next version, builds and pushes the container image `ghcr.io/thanoslabs/beacon:X.Y.Z` for `linux/amd64` and `linux/arm64`, pushes the Helm chart of the same version to `oci://ghcr.io/thanoslabs/charts/beacon`, then tags and creates the GitHub release. The image and the chart are pushed before the tag is created, so a failed build leaves no tag behind. Standalone binaries are not published yet.
 
 ## Docs
 

@@ -156,12 +156,12 @@ Beacon separates what is provisioned from what happens at runtime. Provisioned o
 |---|---|
 | Single Go binary | MVP |
 | Docker image | MVP |
+| Helm chart ([[kubernetes]]) | MVP |
 | Postgres as the only required dependency | MVP |
 | Docker Compose file that starts Beacon and Postgres together | MVP |
 | Stateless server process, so more replicas can be added later | MVP |
 | Frontend assets embedded in the binary for releases, so an install is still one binary | MVP |
 | Self-monitoring dead man's switch: pings an outside service while Beacon is healthy ([[dead-mans-switch]]) | MVP |
-| Helm chart | Later |
 | High availability with multiple replicas | Later |
 
 ## Metrics and insight

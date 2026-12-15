@@ -1,0 +1,123 @@
+# Values of the Beacon chart. docs/kubernetes.md walks through an install.
+#
+# No value here is a secret, and none is needed: every credential comes from
+# a Secret that you create, by name.
+
+# How many replicas run.
+#
+# One is enough to start with. More are safe as far as Beacon is concerned:
+# everything it remembers is in Postgres, and each timer and notification is
+# claimed there, so nothing is sent twice because two replicas run. Raise it
+# when all of these hold:
+#   - Postgres is highly available itself. Otherwise more replicas only
+#     survive the loss of a node that Postgres survives too.
+#   - Postgres accepts replicas x database.maxConns connections, and as many
+#     again while an upgrade runs old and new replicas side by side.
+#   - You reload the configuration by a rollout or a signal to every pod. The
+#     reload route of the API reaches one replica.
+replicaCount: 1
+
+image:
+  repository: ghcr.io/thanoslabs/beacon
+  # Empty means the version of the chart.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# The connection string of your Postgres, such as
+# postgres://user:password@host:5432/beacon?sslmode=require
+database:
+  # Required: the name of a Secret that holds it, and the key it is under.
+  existingSecret: ""
+  key: BEACON_DATABASE_URL
+  # The most connections each replica opens. Empty means Beacon's default.
+  maxConns: null
+
+# The configuration files (docs/configuration.md).
+config:
+  # Files by name, each as text or as plain YAML. From the files you have:
+  #   helm install ... --set-file 'config.files.beacon\.yaml=beacon.yaml'
+  # A change to them is rolled out: new pods start with it, and the old ones
+  # stay when it is not valid.
+  files: {}
+  # The name of a ConfigMap of your own in place of files. The chart cannot
+  # see when its content changes: restart or signal the pods yourself.
+  existingConfigMap: ""
+
+# The secrets that the configuration refers to.
+secrets:
+  # The name of a Secret whose keys become environment variables, for the
+  # references {env: NAME}. It may also hold BEACON_METRICS_TOKEN.
+  existingSecret: ""
+  # The name of a Secret that is mounted at /etc/beacon-secrets, for the
+  # references {file: /etc/beacon-secrets/<key>}.
+  existingFileSecret: ""
+
+# More environment variables for Beacon's process settings, as in a pod, such
+# as {name: BEACON_LOG_LEVEL, value: debug}. For a secret use valueFrom.
+extraEnv: []
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # Each host serves all of Beacon, which people and chat services reach by
+  # the address in auth.public_url of the configuration.
+  hosts: []
+  #   - beacon.example.com
+  tls: []
+  #   - secretName: beacon-tls
+  #     hosts: [beacon.example.com]
+
+# What Beacon ships for watching itself. serviceMonitor and prometheusRule
+# need the resource types of the Prometheus Operator in the cluster.
+monitoring:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+    # Labels by which your Prometheus selects what it scrapes.
+    labels: {}
+    # Where the metrics token is, when Beacon has one.
+    tokenSecret:
+      name: ""
+      key: BEACON_METRICS_TOKEN
+  # The alerting rules of dev/prometheus/beacon-alerts.yml.
+  # Route them to a receiver that does not go through Beacon.
+  prometheusRule:
+    enabled: false
+    labels: {}
+  # The Grafana dashboard, in a ConfigMap for the dashboard sidecar of the
+  # Grafana chart.
+  dashboard:
+    enabled: false
+    labels:
+      grafana_dashboard: "1"
+    annotations: {}
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+serviceAccount:
+  # Beacon does not talk to the Kubernetes API, so its token is not mounted.
+  create: true
+  name: ""
+  annotations: {}
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []

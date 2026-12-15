@@ -79,7 +79,7 @@ jobs:
           echo "base=${BASE} labels=[${LABELS:-none}] bump=${LEVEL} version=${VERSION}"
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
 
-      # The image is built and pushed before the tag is created. If the build
+      # The image and the chart are pushed before the tag is created. If one
       # fails, nothing has been tagged, and the next run computes the same
       # version again.
       - name: Set up Docker Buildx
@@ -115,6 +115,22 @@ jobs:
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=MIT
+
+      # Publishes oci://ghcr.io/<owner>/charts/beacon with the version of the
+      # release, which is also the image it installs. Helm reads the
+      # credentials that the login above stored.
+      - name: Install pinned tools
+        uses: jdx/mise-action@v5.2.9
+        with:
+          install_args: helm
+
+      - name: Package and push the Helm chart
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          helm package charts/beacon --version "${VERSION}" --app-version "${VERSION}" --destination "${RUNNER_TEMP}"
+          helm push "${RUNNER_TEMP}/beacon-${VERSION}.tgz" "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts"
 
       - name: Tag release
         env:

@@ -11,11 +11,22 @@
   "prHourlyLimit": 2,
   "enabledManagers": [
     "asdf",
+    "custom.regex",
     "docker-compose",
     "dockerfile",
     "github-actions",
     "gomod",
     "npm"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Versions in the check scripts, each under a comment that names its source.",
+      "managerFilePatterns": ["/^\\.github/scripts/.*\\.sh$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+\\w+=(?<currentValue>\\S+)"
+      ]
+    }
   ],
   "packageRules": [
     {

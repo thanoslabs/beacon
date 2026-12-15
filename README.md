@@ -20,6 +20,8 @@ docker compose up --build -d --wait             # Beacon and Postgres
 docker compose exec beacon beacon test-alert    # send a test alert
 ```
 
+On Kubernetes, a [Helm chart](docs/kubernetes.md) installs Beacon with a Postgres of your own.
+
 Open <http://localhost:8080>, sign in with the password `local-development-password`, and the alert is there. The **[quickstart guide](docs/quickstart.md)** takes it from here to a page in Slack or Discord, in about five minutes, and says what a real install needs beyond that. The password and the token of this first run are published in `compose.yaml` and are for your own machine only.
 
 ## What Beacon does
@@ -33,7 +35,7 @@ Open <http://localhost:8080>, sign in with the password `local-development-passw
 - **Metrics**: a Prometheus [`/metrics`](docs/metrics.md) endpoint for how Beacon runs and how alerts are handled, with alerting rules and a Grafana dashboard to copy. A [dead man's switch](docs/dead-mans-switch.md) outside Beacon is pinged while Beacon is healthy.
 - **Configuration as code**: sources, routing, policies, teams and schedules are [YAML files](docs/configuration.md), checked by `beacon validate` and reloaded without a restart.
 
-What is planned and not built, such as SMS, voice calls and a Helm chart, is listed in the [quickstart guide](docs/quickstart.md#what-is-not-in-this-release) and in the [requirements](docs/requirements.md).
+What is planned and not built, such as SMS and voice calls, is listed in the [quickstart guide](docs/quickstart.md#what-is-not-in-this-release) and in the [requirements](docs/requirements.md).
 
 ## Design principles
 

@@ -292,3 +292,23 @@ jobs:
         env:
           COMPOSE_PROFILES: alertmanager,grafana
         run: docker compose logs --no-color
+
+  # The Helm chart: linted and rendered, then installed on a throwaway
+  # cluster with the image of this commit.
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7.0.1
+
+      # Installs the helm, kind and kubectl versions pinned in .tool-versions.
+      - name: Install pinned tools
+        uses: jdx/mise-action@v5.2.9
+
+      - name: Lint and render the chart
+        run: .github/scripts/check-chart.sh lint
+
+      # Install, upgrade, an upgrade that brings a broken configuration, and
+      # a reload. The script says each step.
+      - name: Install the chart on a throwaway cluster
+        run: .github/scripts/check-chart.sh install

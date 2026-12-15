@@ -53,6 +53,9 @@ must_fail check-sensitive-files.sh internal/x/fixture.txt "-----BEGIN PRIVATE"" 
 must_fail check-yaml.sh examples/broken.yaml 'a: [1, 2\n'
 must_fail check-yaml.sh examples/second-document.yml 'a: 1\n---\nb: {\n'
 
+# Templates of a chart are left out, and nothing else of the chart is.
+must_fail check-yaml.sh charts/beacon/broken.yaml 'a: [1, 2\n'
+
 # What must stay allowed: a template of an environment file, and text that
 # only mentions such files.
 printf 'TOKEN=\n' > "$work/repo/.env.example"

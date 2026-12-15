@@ -1,0 +1,70 @@
+{{- with .Values.monitoring.serviceMonitor }}
+{{- if .enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "beacon.fullname" $ }}
+  labels:
+    {{- include "beacon.labels" $ | nindent 4 }}
+    {{- with .labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "beacon.selectorLabels" $ | nindent 6 }}
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .interval }}
+      relabelings:
+        # The alerting rule BeaconDown looks for this job, whatever the
+        # release is called.
+        - targetLabel: job
+          replacement: beacon
+      {{- if .tokenSecret.name }}
+      authorization:
+        type: Bearer
+        credentials:
+          name: {{ .tokenSecret.name }}
+          key: {{ .tokenSecret.key }}
+      {{- end }}
+{{- end }}
+{{- end }}
+{{- with .Values.monitoring.prometheusRule }}
+{{- if .enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "beacon.fullname" $ }}
+  labels:
+    {{- include "beacon.labels" $ | nindent 4 }}
+    {{- with .labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- $.Files.Get "files/beacon-alerts.yml" | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- with .Values.monitoring.dashboard }}
+{{- if .enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-dashboard" (include "beacon.fullname" $ | trunc 53 | trimSuffix "-") }}
+  labels:
+    {{- include "beacon.labels" $ | nindent 4 }}
+    {{- with .labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  beacon.json: |
+    {{- $.Files.Get "files/beacon-dashboard.json" | nindent 4 }}
+{{- end }}
+{{- end }}

@@ -148,7 +148,7 @@ docker compose exec beacon beacon hash-password
 
 `hash-password` asks for a password of at least 12 characters and prints its hash. Put the hash in a file that only you can read and name the file in the configuration, with `password_hash: {file: /path}` in place of `{env: ...}`; that avoids quoting the `$` signs of a hash in a shell. Better still, set up sign-in through your identity provider and take `bootstrap_admin` out ([[access]]).
 
-For anything beyond your own machine, run the released image with your own Postgres instead of this Compose file:
+For anything beyond your own machine, run the released image with your own Postgres instead of this Compose file. On Kubernetes the Helm chart does it ([[kubernetes]]). Elsewhere:
 
 ```sh
 docker run --rm -p 8080:8080 \
@@ -178,5 +178,5 @@ Beacon does alerting and paging. These are planned and not built; the [[requirem
 - **Round-robin and conditional escalation steps.**
 - **Local users with passwords, SCIM, fine-grained roles, an audit log and multi-tenancy.** People sign in through an OpenID Connect provider and are admins or members.
 - **Editing the configuration in the web interface**, a Terraform provider and Kubernetes resources. Sources, routing, policies, teams and schedules are YAML files.
-- **A Helm chart**, and built-in reports. There is a container image, a Compose file, and metrics with a dashboard.
+- **Built-in reports.** There are metrics with a dashboard.
 - **Incidents, postmortems and status pages.** Beacon is not an incident management tool.

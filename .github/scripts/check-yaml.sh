@@ -2,11 +2,14 @@
 # Fails when a committed YAML file cannot be parsed. Every document of a
 # file with several is read. Needs python3 with PyYAML, which the hosted
 # runners have; without it the check fails rather than pass unseen.
+#
+# The templates of a Helm chart are YAML only once they are rendered. They
+# are left to check-chart.sh, which lints and renders them.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
-git ls-files -z -- '*.yaml' '*.yml' | xargs -0 python3 -c '
+git ls-files -z -- '*.yaml' '*.yml' ':!charts/*/templates/*' | xargs -0 python3 -c '
 import sys
 
 try:

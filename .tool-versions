@@ -4,3 +4,7 @@
 golang 1.27.4
 golangci-lint 2.15.0
 nodejs 26.13.1
+# For the Helm chart and the throwaway cluster it is tested on.
+helm 4.3.3
+kind 0.33.0
+kubectl 1.37.4
