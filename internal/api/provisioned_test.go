@@ -61,6 +61,7 @@ schedules:
 escalation_policies:
   - name: default
     repeat: 2
+    repage_after: 4h
     steps:
       - notify:
           - schedule: primary
@@ -164,7 +165,7 @@ func TestProvisionedObjectsAreReadable(t *testing.T) {
 		// The address without what may hold a credential, and the names of
 		// the headers without their values.
 		{"/api/v1/integrations/tickets", `{"name":"tickets","type":"webhook","interactions_path":null,"settings":{"headers":["Authorization","X-Team"],"url":"https://tickets.example.com/hooks/beacon"},"provisioned":true}`},
-		{"/api/v1/escalation-policies/default", `{"name":"default","repeat":2,"steps":[` +
+		{"/api/v1/escalation-policies/default", `{"name":"default","repeat":2,"repage_after":"4h","steps":[` +
 			`{"timeout":"5m","notify":[{"kind":"schedule","schedule":"primary","team":null,"user":null,"channel":null,"integration":null,"via":["slack"]},` +
 			`{"kind":"channel","schedule":null,"team":null,"user":null,"channel":"C0ALERTS","integration":"slack","via":[]}]},` +
 			`{"timeout":"1h30m","notify":[{"kind":"team","schedule":null,"team":"platform","user":null,"channel":null,"integration":null,"via":[]},` +

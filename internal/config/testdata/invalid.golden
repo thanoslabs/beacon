@@ -52,39 +52,40 @@ testdata/invalid/teams/platform.yaml:15: schedule "weekly": rotation.members: at
 testdata/invalid/teams/platform.yaml:17: schedule "weekly": rotation.handoff.day: is required when shifts are whole weeks: a weekday such as monday
 testdata/invalid/teams/platform.yaml:24: schedule "daily": rotation.handoff.day: applies only when shifts are whole weeks
 testdata/invalid/teams/platform.yaml:27: escalation policy "default": repeat: must be between 0 and 100
-testdata/invalid/teams/platform.yaml:29: escalation policy "default": steps[0].timeout: is required, and must be longer than zero
-testdata/invalid/teams/platform.yaml:30: escalation policy "default": steps[0].notify[0].schedule: schedule "secondary" does not exist
-testdata/invalid/teams/platform.yaml:31: escalation policy "default": steps[0].notify[1].team: team "nobody" does not exist
-testdata/invalid/teams/platform.yaml:32: escalation policy "default": steps[0].notify[1].via[0]: integration "pagerduty" does not exist
-testdata/invalid/teams/platform.yaml:33: escalation policy "default": steps[0].notify[2].user: "ada" is not an email address
-testdata/invalid/teams/platform.yaml:34: escalation policy "default": steps[0].notify[3].integration: is required with channel
-testdata/invalid/teams/platform.yaml:35: escalation policy "default": steps[0].notify[4].channel: is required with integration
-testdata/invalid/teams/platform.yaml:37: escalation policy "default": steps[0].notify[5].integration: integration "carrier-pigeon" does not exist
-testdata/invalid/teams/platform.yaml:38: escalation policy "default": steps[0].notify[5].via: applies to schedule, team and user targets, not to a channel
-testdata/invalid/teams/platform.yaml:39: escalation policy "default": steps[0].notify[6]: a target is exactly one of {schedule}, {team}, {user} and {channel, integration}; an outbound webhook is {integration} alone
-testdata/invalid/teams/platform.yaml:41: escalation policy "default": steps[0].notify[7]: a target is exactly one of {schedule}, {team}, {user} and {channel, integration}; an outbound webhook is {integration} alone
-testdata/invalid/teams/platform.yaml:42: escalation policy "default": steps[0].notify[8].channel: must be the numeric ID of the Discord channel, in quotes; Discord does not take a channel by name
-testdata/invalid/teams/platform.yaml:44: escalation policy "default": steps[0].notify[9].channel: must be an email address: for an email integration the channel is where the message is sent
-testdata/invalid/teams/platform.yaml:46: escalation policy "default": steps[0].notify[10].channel: does not apply to an outbound webhook, whose address is in the integration; name it alone: {integration: hook}
-testdata/invalid/teams/platform.yaml:49: escalation policy "default": steps[0].notify[11].via[0]: "hook" is an outbound webhook, which cannot reach a person; name it as a target of its own: {integration: hook}
-testdata/invalid/teams/platform.yaml:50: escalation policy "default": steps[1].notify: at least one target is required
-testdata/invalid/teams/platform.yaml:51: escalation policy "default": steps[1].timeout: is required, and must be longer than zero
-testdata/invalid/teams/platform.yaml:52: escalation policy "empty": steps: at least one step is required
-testdata/invalid/teams/platform.yaml:54: routing: group_by[1]: "not a label" is not a label name
-testdata/invalid/teams/platform.yaml:54: routing: group_by[2]: "alertname" is listed twice
-testdata/invalid/teams/platform.yaml:56: routing: group_interval: must be longer than zero
-testdata/invalid/teams/platform.yaml:57: routing: default.escalation_policy: is required
-testdata/invalid/teams/platform.yaml:58: routing: default.team: team "nobody" does not exist
-testdata/invalid/teams/platform.yaml:60: routing rule "r1": match: a rule needs match, match_re or both
-testdata/invalid/teams/platform.yaml:61: routing rule "r1": escalation_policy: escalation policy "missing" does not exist
-testdata/invalid/teams/platform.yaml:62: routing rule "r1": team: team "nobody" does not exist
-testdata/invalid/teams/platform.yaml:63: routing rule "r1": escalation_policy: is required
-testdata/invalid/teams/platform.yaml:63: routing rule "r1": name: the name is used twice; first at testdata/invalid/teams/platform.yaml:60
-testdata/invalid/teams/platform.yaml:64: routing rule "r1": match: "bad-label" is not a label name
-testdata/invalid/teams/platform.yaml:65: routing rule "r1": match_re: "also bad" is not a label name
-testdata/invalid/teams/platform.yaml:65: routing rule "r1": match_re.severity: is not a regular expression: missing closing ): `^(?:(critical)$`
-testdata/invalid/teams/platform.yaml:66: routing rule "r1": group_interval: must be longer than zero
-testdata/invalid/teams/platform.yaml:68: routing rule "r3": match.severity: the label is in match and in match_re; use one of them
-testdata/invalid/teams/platform.yaml:68: routing rule "r3": match.team: is longer than 1024 characters
-testdata/invalid/teams/platform.yaml:69: routing rule "r3": match_re.instance: is longer than 1024 characters
-testdata/invalid/teams/platform.yaml:70: routing rule "r3": service: must be at most 100 characters, without control characters
+testdata/invalid/teams/platform.yaml:28: escalation policy "default": repage_after: must be at least 1m, or left out to page a group once
+testdata/invalid/teams/platform.yaml:30: escalation policy "default": steps[0].timeout: is required, and must be longer than zero
+testdata/invalid/teams/platform.yaml:31: escalation policy "default": steps[0].notify[0].schedule: schedule "secondary" does not exist
+testdata/invalid/teams/platform.yaml:32: escalation policy "default": steps[0].notify[1].team: team "nobody" does not exist
+testdata/invalid/teams/platform.yaml:33: escalation policy "default": steps[0].notify[1].via[0]: integration "pagerduty" does not exist
+testdata/invalid/teams/platform.yaml:34: escalation policy "default": steps[0].notify[2].user: "ada" is not an email address
+testdata/invalid/teams/platform.yaml:35: escalation policy "default": steps[0].notify[3].integration: is required with channel
+testdata/invalid/teams/platform.yaml:36: escalation policy "default": steps[0].notify[4].channel: is required with integration
+testdata/invalid/teams/platform.yaml:38: escalation policy "default": steps[0].notify[5].integration: integration "carrier-pigeon" does not exist
+testdata/invalid/teams/platform.yaml:39: escalation policy "default": steps[0].notify[5].via: applies to schedule, team and user targets, not to a channel
+testdata/invalid/teams/platform.yaml:40: escalation policy "default": steps[0].notify[6]: a target is exactly one of {schedule}, {team}, {user} and {channel, integration}; an outbound webhook is {integration} alone
+testdata/invalid/teams/platform.yaml:42: escalation policy "default": steps[0].notify[7]: a target is exactly one of {schedule}, {team}, {user} and {channel, integration}; an outbound webhook is {integration} alone
+testdata/invalid/teams/platform.yaml:43: escalation policy "default": steps[0].notify[8].channel: must be the numeric ID of the Discord channel, in quotes; Discord does not take a channel by name
+testdata/invalid/teams/platform.yaml:45: escalation policy "default": steps[0].notify[9].channel: must be an email address: for an email integration the channel is where the message is sent
+testdata/invalid/teams/platform.yaml:47: escalation policy "default": steps[0].notify[10].channel: does not apply to an outbound webhook, whose address is in the integration; name it alone: {integration: hook}
+testdata/invalid/teams/platform.yaml:50: escalation policy "default": steps[0].notify[11].via[0]: "hook" is an outbound webhook, which cannot reach a person; name it as a target of its own: {integration: hook}
+testdata/invalid/teams/platform.yaml:51: escalation policy "default": steps[1].notify: at least one target is required
+testdata/invalid/teams/platform.yaml:52: escalation policy "default": steps[1].timeout: is required, and must be longer than zero
+testdata/invalid/teams/platform.yaml:53: escalation policy "empty": steps: at least one step is required
+testdata/invalid/teams/platform.yaml:55: routing: group_by[1]: "not a label" is not a label name
+testdata/invalid/teams/platform.yaml:55: routing: group_by[2]: "alertname" is listed twice
+testdata/invalid/teams/platform.yaml:57: routing: group_interval: must be longer than zero
+testdata/invalid/teams/platform.yaml:58: routing: default.escalation_policy: is required
+testdata/invalid/teams/platform.yaml:59: routing: default.team: team "nobody" does not exist
+testdata/invalid/teams/platform.yaml:61: routing rule "r1": match: a rule needs match, match_re or both
+testdata/invalid/teams/platform.yaml:62: routing rule "r1": escalation_policy: escalation policy "missing" does not exist
+testdata/invalid/teams/platform.yaml:63: routing rule "r1": team: team "nobody" does not exist
+testdata/invalid/teams/platform.yaml:64: routing rule "r1": escalation_policy: is required
+testdata/invalid/teams/platform.yaml:64: routing rule "r1": name: the name is used twice; first at testdata/invalid/teams/platform.yaml:61
+testdata/invalid/teams/platform.yaml:65: routing rule "r1": match: "bad-label" is not a label name
+testdata/invalid/teams/platform.yaml:66: routing rule "r1": match_re: "also bad" is not a label name
+testdata/invalid/teams/platform.yaml:66: routing rule "r1": match_re.severity: is not a regular expression: missing closing ): `^(?:(critical)$`
+testdata/invalid/teams/platform.yaml:67: routing rule "r1": group_interval: must be longer than zero
+testdata/invalid/teams/platform.yaml:69: routing rule "r3": match.severity: the label is in match and in match_re; use one of them
+testdata/invalid/teams/platform.yaml:69: routing rule "r3": match.team: is longer than 1024 characters
+testdata/invalid/teams/platform.yaml:70: routing rule "r3": match_re.instance: is longer than 1024 characters
+testdata/invalid/teams/platform.yaml:71: routing rule "r3": service: must be at most 100 characters, without control characters

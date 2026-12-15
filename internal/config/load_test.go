@@ -211,6 +211,7 @@ routing:
 escalation_policies:
   - name: p
     repeat: twice
+    repage_after: often
     steps:
       - notify: [{user: ada@example.com, sms: true}]
         timeout: 5 minutes
@@ -246,13 +247,14 @@ auth:
 		`b.yaml:3: team "platform": members: must be a list, not a string`,
 		`b.yaml:5: team "twice": name: the field is set twice; first at line 4`,
 		`b.yaml:8: escalation policy "p": repeat: must be a whole number, not a string`,
-		`b.yaml:10: escalation policy "p": steps[0].notify[0].sms: unknown field`,
-		`b.yaml:11: escalation policy "p": steps[0].timeout: "5 minutes" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
-		`b.yaml:14: schedule "s": effective_from: must be a date and time with a zone, such as 2026-01-05T09:00:00Z`,
-		`b.yaml:15: dashboards: unknown field`,
-		`b.yaml:17: routing: routing is already defined in ` + filepath.Join(dir, "a.yaml") + `; its rules are ordered, so the whole block must be in one file`,
-		`b.yaml:20: auth: oidc.client_secret: secrets are never written inline; use {env: NAME} or {file: /path}`,
-		`b.yaml:20: auth: oidc.tenant: unknown field`,
+		`b.yaml:9: escalation policy "p": repage_after: "often" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
+		`b.yaml:11: escalation policy "p": steps[0].notify[0].sms: unknown field`,
+		`b.yaml:12: escalation policy "p": steps[0].timeout: "5 minutes" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
+		`b.yaml:15: schedule "s": effective_from: must be a date and time with a zone, such as 2026-01-05T09:00:00Z`,
+		`b.yaml:16: dashboards: unknown field`,
+		`b.yaml:18: routing: routing is already defined in ` + filepath.Join(dir, "a.yaml") + `; its rules are ordered, so the whole block must be in one file`,
+		`b.yaml:21: auth: oidc.client_secret: secrets are never written inline; use {env: NAME} or {file: /path}`,
+		`b.yaml:21: auth: oidc.tenant: unknown field`,
 		`c.yaml:1: invalid YAML: did not find expected node content`,
 		`d.yaml: the file holds more than one YAML document; use one document per file`,
 		`e.yaml:1: auth: auth is already defined in ` + filepath.Join(dir, "b.yaml") + `; it is one group of settings, so it must be in one file`,

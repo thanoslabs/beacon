@@ -37,14 +37,40 @@ With this policy the person on call for `platform-primary` is paged first. If fi
 | No alert of the group is firing any more | Escalation stops, at that moment. Nobody else is told. |
 | A new alert joins a group whose escalation had stopped | Nobody is paged. The messages that exist are updated. |
 | A snooze runs out in a group whose escalation had stopped | Escalation starts again from the first step |
-| Every step has run, `repeat` + 1 times, and an alert is still firing | Escalation ends. The timeline gets an `escalation_exhausted` event, and the log a warning. |
+| Every step has run, `repeat` + 1 times, and an alert is still firing | Escalation ends, and the alert stays firing. The timeline gets an `escalation_exhausted` event, and the log a warning. |
+| The policy has `repage_after`, that much time has passed since escalation stopped, and the group is still not resolved | The group is paged again: see [[#Paging again]] |
 
 - **Escalation is about the group**, like every notification. A group of fifty alerts is escalated once.
 - **"Still firing" means firing.** An alert that has been acknowledged or snoozed has been taken by someone, and a resolved one is over. Escalation goes on as long as at least one alert of the group is `firing`: acknowledging one alert of two does not stop it, acknowledging the group does.
 - **Acknowledging, snoozing and resolving stop it**, whoever does it and from wherever: a person in Slack, the source that resolves the alert. The escalation's timer is cleared in the same database transaction as the change.
-- **One page per alert group.** Once a group has been taken, which is when none of its alerts is firing any more, it never pages again because of new alerts. An alert that joins it later is firing, and every message about the group is edited to show it, but an edit notifies nobody and no step runs. The same holds for a group whose policy ran out. Whoever acknowledged the group has taken the problem, and more alerts of the same group are more of that problem; alerts that are a different problem belong in a different group, which `group_by` decides ([[configuration#Grouping]]). A policy that pages again after a stated time is planned and will be opt-in.
-- **A snooze that runs out starts the policy again**, from its first step, straight away. That is the one way an alert group pages a second time: whoever snoozed it asked to be reminded.
+- **One page per alert group.** Once a group has been taken, which is when none of its alerts is firing any more, it never pages again because of new alerts. An alert that joins it later is firing, and every message about the group is edited to show it, but an edit notifies nobody and no step runs. The same holds for a group whose policy ran out. Whoever acknowledged the group has taken the problem, and more alerts of the same group are more of that problem; alerts that are a different problem belong in a different group, which `group_by` decides ([[configuration#Grouping]]). A policy can opt in to [[#Paging again|paging again]] after a stated time.
+- **A snooze that runs out starts the policy again**, from its first step, straight away. Without `repage_after`, that is the one way an alert group pages a second time: whoever snoozed it asked to be reminded.
 - **A step that reaches a destination a second time says the alert again.** In Slack that is a new message, because editing the one that is there notifies nobody; the old message is turned into a pointer to the new one. See [[slack#The message]].
+
+## Paging again
+
+By default a group that has been acknowledged is never paged again, and a policy that ran out leaves its alerts firing in silence. A policy can ask for more:
+
+```yaml
+escalation_policies:
+  - name: platform-default
+    repage_after: 4h
+    steps:
+      - notify:
+          - schedule: platform-primary
+        timeout: 5m
+```
+
+With `repage_after`, a group that is still not resolved four hours after its escalation stopped is paged again, and again four hours after that, until it is resolved.
+
+- **The interval counts from when the escalation stopped**: the moment the last firing alert of the group was acknowledged, or the moment the policy ran out. Acknowledging further alerts of the group later does not push it back.
+- **An acknowledged group gets the first step**, and no more: someone has it, and this is a reminder. It stays acknowledged. The first step resolves its targets anew, so after a handoff it reaches whoever is on call by then, which may not be the person who acknowledged.
+- **A group with an alert that is firing gets the whole policy again**, step by step, until someone responds: one whose policy ran out, or one that an alert joined after it was acknowledged.
+- **A snooze is left alone.** When everything that is open in the group is snoozed there is no re-page; the end of the snooze starts the policy again anyway.
+- **A silence is left alone.** While every alert that the re-page would be about is silenced it waits for the silence to end, like a step does.
+- `repeat` is something else: it runs the steps again straight away while nobody has responded. `repage_after` is for a group that was taken, or given up on, and is still open much later.
+
+The timeline gets a `repaged` event, followed by the `escalated` event of the step. A reload applies here too: the setting is read when the timer runs out, so removing it stops re-pages that were already waiting. Adding or changing it applies from the next time an escalation stops.
 
 ## Targets
 
@@ -90,6 +116,7 @@ A silence keeps Beacon from telling people about an alert, and that includes tel
 
 The position of a group in its policy is a row in the database: the policy, the step that ran last, the pass, and when the next step is due.
 
+- **One timer.** The next step and the next re-page are the same column, because a group waits for one or the other and never for both.
 - **A restart loses nothing.** A step that fell due while no process ran is run by the next one to start.
 - **Once, with several replicas.** Every replica looks for due steps once a second. The one that runs a step holds the row and moves its timer in the same transaction, and the others skip it.
 - **A reload applies to escalations in progress.** The next step that runs is the next step of the policy as it is then. A timer that is already running keeps the timeout it started with. If the policy has left the configuration, escalation ends with an `escalation_exhausted` event that says so.
@@ -101,7 +128,8 @@ The position of a group in its policy is a row in the database: the policy, the 
 |---|---|
 | `escalated` | A step ran. The event holds the policy, the step and how many there are, the pass and how many there are, the timeout, everyone who was `notified` (target, user, integration and destination) and everyone who was `skipped` (target, user, integration and reason). |
 | `escalation_exhausted` | Every step ran, as often as the policy repeats, and an alert is still firing; or the policy left the configuration |
-| `notification_silenced` | A step waited for a silence. The event holds the silence and when it ends. |
+| `repaged` | The group was still not resolved `repage_after` after its escalation stopped, and is paged again. The event holds the policy, the interval (`repage_after`), how many times the group has been paged again (`repage`) and what the escalation had become (`was`: `acknowledged` or `exhausted`). |
+| `notification_silenced` | A step or a re-page waited for a silence. The event holds the silence and when it ends. |
 | `not_notified` | The group has no policy to run: the configuration had no `routing` block when it opened, or its policy has left the configuration |
 
 ```json

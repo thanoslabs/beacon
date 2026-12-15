@@ -55,6 +55,17 @@ describe("describeEvent", () => {
     expect(describeEvent(eventOf("not_notified", { data: { reason: "the group has no escalation policy" } })).title).toBe("Nobody was notified");
   });
 
+  it("says why a group was paged again", () => {
+    expect(describeEvent(eventOf("repaged", { data: { policy: "platform", repage: 1, repage_after: "4h", was: "acknowledged" } }))).toEqual({
+      title: "Paged again, because the group is still not resolved",
+      details: ["The policy pages again 4h after it was acknowledged, for as long as the group is open."],
+      tone: "plain",
+    });
+    expect(describeEvent(eventOf("repaged", { data: { repage_after: "4h", was: "exhausted" } })).details).toEqual([
+      "The policy pages again 4h after nobody responded to the escalation, for as long as the group is open.",
+    ]);
+  });
+
   it("says what was delivered and what was not", () => {
     expect(describeEvent(eventOf("notification_sent", { data: { destination: "oncall@example.invalid", reason: "escalation_step" } })).title).toBe(
       "Delivered a page to oncall@example.invalid",

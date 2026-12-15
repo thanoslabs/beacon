@@ -189,7 +189,11 @@ func (h *Provisioned) integrations(w http.ResponseWriter, r *http.Request) {
 type policyBody struct {
 	Name string `json:"name"`
 	// Repeat is how many more times all steps run after the first pass.
-	Repeat      int        `json:"repeat"`
+	Repeat int `json:"repeat"`
+	// RepageAfter is how long after its escalation stopped a group that is
+	// still not resolved is paged again, as a duration, or null when it is
+	// paged once.
+	RepageAfter *string    `json:"repage_after"`
 	Steps       []stepBody `json:"steps"`
 	Provisioned bool       `json:"provisioned"`
 }
@@ -216,6 +220,9 @@ func (h *Provisioned) policies(w http.ResponseWriter, r *http.Request) {
 	var out []policyBody
 	for _, p := range h.cfg.Load().EscalationPolicies {
 		body := policyBody{Name: p.Name, Repeat: p.Repeat, Steps: []stepBody{}, Provisioned: true}
+		if p.RepageAfter > 0 {
+			body.RepageAfter = optional(p.RepageAfter.String())
+		}
 		for _, s := range p.Steps {
 			step := stepBody{Timeout: s.Timeout.String(), Notify: []targetBody{}}
 			for _, t := range s.Notify {

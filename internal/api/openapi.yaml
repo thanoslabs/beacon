@@ -810,7 +810,7 @@ components:
         id: {type: integer}
         alert_id: {type: string, nullable: true, description: Null for an event about the whole group}
         group_id: {type: string}
-        type: {type: string, description: "fired, acknowledged, snoozed, snooze_ended, resolved, escalated, notification_sent and others; show one you do not know by its name"}
+        type: {type: string, description: "fired, acknowledged, snoozed, snooze_ended, resolved, escalated, repaged, notification_sent and others; show one you do not know by its name"}
         occurred_at: {type: string, format: date-time}
         actor:
           type: object
@@ -943,10 +943,11 @@ components:
     EscalationPolicy:
       type: object
       additionalProperties: false
-      required: [name, repeat, steps, provisioned]
+      required: [name, repeat, repage_after, steps, provisioned]
       properties:
         name: {type: string}
         repeat: {type: integer}
+        repage_after: {type: string, nullable: true, description: "How long after its escalation stopped a group that is still not resolved is paged again, such as 4h; null when a group is paged once"}
         steps:
           type: array
           items:

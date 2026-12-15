@@ -90,6 +90,8 @@ schedules:
 escalation_policies:
   - name: platform-default
     repeat: 2
+    # Page again when a group is still open a day after it was acknowledged.
+    repage_after: 1d
     steps:
       - notify:
           - schedule: platform-primary
