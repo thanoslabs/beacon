@@ -144,7 +144,7 @@ These rules need a Prometheus that works. To hear of an outage without one, let 
 
 [`dev/grafana/dashboards/beacon.json`](https://github.com/thanoslabs/beacon/blob/main/dev/grafana/dashboards/beacon.json) is a Grafana dashboard of all of the above: what is firing now, the queue, ingestion by source, time to acknowledge and to resolve by team, escalations, deliveries by integration, and the API. Import it in Grafana (Dashboards, New, Import) and choose your Prometheus data source; nothing in it belongs to one install.
 
-Its panels, and the rules above, read global metrics with `max without (instance)`. Your replicas must therefore differ in `instance` alone. A scrape that adds another label per replica, such as `pod`, counts every global metric once per replica, and `BeaconNotificationQueueGrowing` then fires too early: drop the label when you scrape, as the ServiceMonitor of the Helm chart does ([[kubernetes]]), or add it to the expressions.
+Its panels, and the rules above, read global metrics with `max without (instance)`. Your replicas must therefore differ in `instance` alone. A scrape that adds another label per replica, such as `pod`, counts every global metric once per replica, and `BeaconNotificationQueueGrowing` then fires too early: drop the label when you scrape, as the ServiceMonitor of the Helm chart does ([[kubernetes]]), or add it to the expressions. Several installs of Beacon in one Prometheus need the opposite, a label that tells them apart, or a schedule that is covered in one hides an uncovered one of the same name in another. The chart sets `release` for that.
 
 To see it with data, start Beacon with the Grafana of the Compose file, which now brings a Prometheus that scrapes Beacon and evaluates the rules:
 

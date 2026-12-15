@@ -168,9 +168,9 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 ### Helm chart
 
 - `charts/beacon` is the chart and `docs/kubernetes.md` the guide; keep it true. The versions in `Chart.yaml` are placeholders that the release workflow replaces, so a chart installs the image of its own version.
-- **No value is a secret.** A credential is the name of a Secret that exists. The schema refuses a literal value for the process settings that are secrets: add a new one to it.
+- **No value is a secret.** A credential is the name of a Secret that exists. `values.schema.json` refuses values it does not know, so a new value goes into `values.yaml` and the schema together. It also refuses a literal value for the process settings that are secrets: add a new one to it.
 - **Each configuration has its own ConfigMap**, immutable, named by a hash of its content and kept by `helm.sh/resource-policy`. Do not give it a fixed name: an old pod that restarts after a failed upgrade would read the broken files, and a whole install can go down that way. `check-chart.sh` deletes an old pod to show it. `config.files` takes text only, because Helm turns the numbers of YAML into floats and rounds the ID of a Discord channel.
-- The ServiceMonitor leaves replicas with no difference but `instance`, which is what `max without (instance)` in the rules and the dashboard needs. `values.schema.json` refuses values it does not know, so a new value goes into `values.yaml` and the schema together.
+- The ServiceMonitor leaves replicas with no difference but `instance`, which is what `max without (instance)` in the rules and the dashboard needs, and tells installs apart by `release`. Beacon must not get a metric label of that name.
 - `files/` holds symbolic links into `dev/`, which Helm packages as the files themselves: the chart ships the rules and the dashboard that CI checks, and there is no copy to keep in step.
 - The templates are not YAML until they are rendered, so `check-yaml.sh` leaves them out. `check-chart.sh` covers them: add a case to it for what the chart refuses, and a step for what an operator is told to do.
 - A setting of the process that an operator needs gets no value of its own when `extraEnv` will do.

@@ -31,6 +31,10 @@ spec:
           targetLabel: instance
         - action: labeldrop
           regex: pod|service
+        # Two releases in one namespace would otherwise be taken for
+        # replicas of one, and one could hide what is wrong with the other.
+        - targetLabel: release
+          replacement: {{ $.Release.Name }}
       {{- if .tokenSecret.name }}
       authorization:
         type: Bearer

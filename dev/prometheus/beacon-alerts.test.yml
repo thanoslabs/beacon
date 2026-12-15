@@ -76,6 +76,33 @@ tests:
       - eval_time: 1h
         alertname: BeaconNotificationQueueGrowing
 
+  # Two installs, each with a schedule of the same name, that differ in the
+  # instance alone are taken for replicas of one: the covered schedule hides
+  # the other. This is why the chart sets the label "release".
+  - interval: 1m
+    input_series:
+      - series: 'beacon_schedule_covered{instance="beacon-a", schedule="primary"}'
+        values: '1x60'
+      - series: 'beacon_schedule_covered{instance="other-a", schedule="primary"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: BeaconScheduleNotCovered
+  - interval: 1m
+    input_series:
+      - series: 'beacon_schedule_covered{instance="beacon-a", release="beacon", schedule="primary"}'
+        values: '1x60'
+      - series: 'beacon_schedule_covered{instance="other-a", release="other", schedule="primary"}'
+        values: '0x60'
+    alert_rule_test:
+      - eval_time: 1h
+        alertname: BeaconScheduleNotCovered
+        exp_alerts:
+          - exp_labels: {severity: warning, schedule: primary, release: other}
+            exp_annotations:
+              summary: Nobody is on call for the schedule primary
+              description: "The schedule primary has had nobody on call for 15 minutes. A step that names it pages no one. If the gap is intended, exclude the schedule from this rule."
+
   # Notifications are given up, the queue backs up, and a source that was
   # sending goes quiet.
   - interval: 1m

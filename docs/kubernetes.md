@@ -105,21 +105,26 @@ Beacon reads such a file again on a reload. A secret from an environment variabl
 
 **With `config.files`**, run `helm upgrade` with the changed file. The chart starts new pods with it and stops the old ones once the new ones are ready. A pod with a configuration that is not valid never becomes ready, so the old pods go on as before, also when one of them restarts. Add `--wait`, so that Helm tells you, and `helm rollback beacon` takes the change back.
 
-Each configuration has a ConfigMap of its own, named by its content, and the earlier ones stay. They are small, and can be removed when you like. This lists them, and then the one in use:
+Each configuration has a ConfigMap of its own, named by its content, and the earlier ones stay. They are small, and can be removed when you like.
+
+> [!warning] Not after an upgrade that failed
+> The old pods are then still running and need their configuration, and the newest one is the broken one. Delete nothing until `kubectl --namespace beacon rollout status deployment/beacon --timeout 60s` says that the rollout succeeded.
+
+The first command lists the configurations, and the second the one that each pod uses:
 
 ```sh
 kubectl --namespace beacon get configmaps --sort-by .metadata.creationTimestamp \
   --selector app.kubernetes.io/instance=beacon,app.kubernetes.io/component=configuration
-kubectl --namespace beacon get deployment beacon \
-  --output jsonpath='{.spec.template.spec.volumes[?(@.name=="config")].configMap.name}'
+kubectl --namespace beacon get pods --selector app.kubernetes.io/instance=beacon \
+  --output jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.volumes[?(@.name=="config")].configMap.name}{"\n"}{end}'
 ```
 
-Delete the others with `kubectl --namespace beacon delete configmap <name>`, but not while an upgrade is unfinished or has failed: the old pods need theirs. `helm rollback` makes one again that it needs.
+Delete the ones that no pod uses, with `kubectl --namespace beacon delete configmap <name>`. `helm rollback` makes one again that it needs.
 
 **With a ConfigMap of your own** (`config.existingConfigMap`), run `beacon validate` before you change it: every pod that restarts reads the new content, and with a broken one none comes back. The chart does not see its content change. Either restart the pods with `kubectl rollout restart`, or let them reload without a restart:
 
 ```sh
-kubectl --namespace beacon get pods --selector app.kubernetes.io/name=beacon --output name \
+kubectl --namespace beacon get pods --selector app.kubernetes.io/name=beacon,app.kubernetes.io/instance=beacon --output name \
   | xargs -I{} kubectl --namespace beacon exec {} -- kill -HUP 1
 ```
 
@@ -146,16 +151,29 @@ helm upgrade beacon oci://ghcr.io/thanoslabs/charts/beacon --version X.Y.Z \
     template:
       spec:
         restartPolicy: Never
+        automountServiceAccountToken: false
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          seccompProfile: {type: RuntimeDefault}
         containers:
           - name: migrate
             image: ghcr.io/thanoslabs/beacon:X.Y.Z
             args: [migrate]
-            envFrom:
-              - secretRef: {name: beacon-database}
+            env:
+              - name: BEACON_DATABASE_URL
+                valueFrom:
+                  # The key is database.key, if you set that.
+                  secretKeyRef: {name: beacon-database, key: BEACON_DATABASE_URL}
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: {drop: [ALL]}
   YAML
   kubectl --namespace beacon wait --for condition=complete --timeout 1h job/beacon-migrate
-  kubectl --namespace beacon delete job beacon-migrate
   ```
+
+  The wait does not end early when the Job fails. `kubectl --namespace beacon logs job/beacon-migrate` shows how it is going and what went wrong. Delete the Job once it has succeeded, and not before, because its log goes with it: `kubectl --namespace beacon delete job beacon-migrate`.
 - `--reset-then-reuse-values` keeps the values you gave and takes the new defaults for the rest. With a values file, give the file instead.
 - **`helm rollback` does not take migrations back.** Read the notes of the releases between before you go to an older version.
 
@@ -179,7 +197,7 @@ monitoring:
     enabled: true
 ```
 
-The labels are the ones by which your Prometheus selects its objects. In the metrics, `instance` is the name of the pod, and there is no label `pod`: see [[metrics#Dashboard]]. The rules and the dashboard are those of [[metrics]], of the same version as Beacon. Send the alerts of these rules to a receiver that does not go through Beacon.
+The labels are the ones by which your Prometheus selects its objects. In the metrics, `instance` is the name of the pod, there is no label `pod`, and `release` is the name of the Helm release: see [[metrics#Dashboard]]. The rules and the dashboard are those of [[metrics]], of the same version as Beacon. Send the alerts of these rules to a receiver that does not go through Beacon.
 
 When the metrics ask for a token, put `BEACON_METRICS_TOKEN` into the Secret of `secrets.existingSecret`, and name that Secret in `monitoring.serviceMonitor.tokenSecret.name`.
 

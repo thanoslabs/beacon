@@ -81,6 +81,7 @@ lint() {
   # What makes the replicas differ in the instance alone; the unit tests of
   # the rules show what happens otherwise.
   grep --quiet 'regex: pod|service$' "$work/rendered.yaml" || fail "the ServiceMonitor keeps the label pod"
+  grep --after-context 1 'targetLabel: release$' "$work/rendered.yaml" | grep --quiet 'replacement: beacon$' || fail "the ServiceMonitor does not name the release"
 }
 
 install() {
@@ -167,6 +168,12 @@ install() {
   kubectl get pods
   available() { kubectl get deployment/beacon --output 'jsonpath={.status.availableReplicas}'; }
   test "$(available)" = "2" || fail "the broken configuration took replicas away"
+  # What the guide says to look at before a configuration is deleted.
+  local in_use
+  in_use="$(kubectl get pods --selector app.kubernetes.io/instance=beacon \
+    --output 'jsonpath={range .items[*]}{.metadata.name}{" "}{.spec.volumes[?(@.name=="config")].configMap.name}{"\n"}{end}')"
+  echo "$in_use"
+  test "$(echo "$in_use" | awk '{print $2}' | sort -u | wc -l)" -eq 2 || fail "the guide's command does not show the old and the broken configuration"
   # An old pod that goes away now is replaced by one with the old files.
   local old
   old="$(kubectl get pods --selector app.kubernetes.io/name=beacon --no-headers | awk '$2 == "1/1" {print $1; exit}')"
@@ -188,10 +195,16 @@ install() {
   local configurations=(--selector app.kubernetes.io/instance=beacon,app.kubernetes.io/component=configuration)
   test "$(kubectl get configmaps "${configurations[@]}" --output name | wc -l)" -eq 3 || fail "an earlier configuration is gone"
 
-  echo "== migrate before an upgrade, as the guide says"
-  sed -n "/<<'YAML'\$/,/^ *YAML\$/p" docs/kubernetes.md | sed -e '1d;$d' -e 's|image: .*|image: beacon:chart-check|' | kubectl create --filename -
-  kubectl wait --for condition=complete --timeout 120s job/beacon-migrate
-  kubectl delete job beacon-migrate
+  echo "== migrate before an upgrade, as the guide says, in a namespace that enforces the restricted level"
+  kubectl create namespace strict
+  kubectl label namespace strict pod-security.kubernetes.io/enforce=restricted
+  kubectl --namespace strict create secret generic beacon-database --from-literal BEACON_DATABASE_URL="postgres://beacon:beacon@postgres.$ns:5432/beacon?sslmode=disable"
+  sed -n "/<<'YAML'\$/,/^ *YAML\$/p" docs/kubernetes.md | sed -e '1d;$d' -e 's|image: .*|image: beacon:chart-check|' | kubectl --namespace strict create --filename -
+  if ! kubectl --namespace strict wait --for condition=complete --timeout 120s job/beacon-migrate; then
+    kubectl --namespace strict get events
+    kubectl --namespace strict logs job/beacon-migrate
+    fail "the Job of the guide does not complete"
+  fi
 
   echo "== reload: a ConfigMap of the operator's own, and a signal"
   kubectl create configmap mine --from-file "beacon.yaml=$work/changed.yaml"
