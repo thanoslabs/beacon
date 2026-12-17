@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -279,7 +278,10 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 		p.alertMetrics.SetNames(metricNames(cfg, rows.IDs[provision.Teams]))
 	}
 	if p.state != nil {
-		live := maps.Clone(rows.IDs[provision.Schedules])
+		live := make(map[string]liveSchedule, len(cfg.Schedules))
+		for _, s := range cfg.Schedules {
+			live[s.Name] = liveSchedule{id: rows.IDs[provision.Schedules][s.Name], teamID: rows.IDs[provision.Teams][s.Team]}
+		}
 		p.state.live.Store(&live)
 	}
 

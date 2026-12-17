@@ -31,7 +31,7 @@ func TestLabelsAreOnTheAllowList(t *testing.T) {
 		}
 	}
 	// What must never be a label, under the names it would likely get.
-	for _, never := range []string{"alertname", "alert", "alert_id", "fingerprint", "group", "group_id", "id", "rule", "user", "user_id",
+	for _, never := range []string{"alertname", "alert", "alert_id", "fingerprint", "group", "group_id", "id", "rule", "user_id", "user_name",
 		"email", "name", "destination", "channel", "path", "url", "instance_id", "token", "error", "le"} {
 		if _, ok := metrics.Labels[never]; ok {
 			t.Errorf("the allow-list has %q, whose values are not a bounded set", never)

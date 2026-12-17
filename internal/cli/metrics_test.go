@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus/testutil/promlint"
 	dto "github.com/prometheus/client_model/go"
 	"github.com/prometheus/common/expfmt"
@@ -66,11 +67,12 @@ func TestMetricsMatchTheCatalogue(t *testing.T) {
 		botToken    = "xoxb-bot-token-marker-55d1"
 	)
 	fake := slacktest.New(t, botToken)
+	dbURL := postgrestest.NewURL(t)
 	deadMan := httptest.NewServer(http.NotFoundHandler())
 	defer deadMan.Close()
 	srv := startServe(t, map[string]string{
 		"BEACON_DEAD_MANS_SWITCH_URL": deadMan.URL + "/switch-marker-2f6c",
-		"BEACON_DATABASE_URL":         postgrestest.NewURL(t), "BEACON_CONFIG": writeConfig(t, openAPIConfig+"dead_mans_switch: {url: {env: BEACON_DEAD_MANS_SWITCH_URL}, interval: 10s}\n"), "BEACON_SOURCE_TOKEN": sourceToken,
+		"BEACON_DATABASE_URL":         dbURL, "BEACON_CONFIG": writeConfig(t, openAPIConfig+"dead_mans_switch: {url: {env: BEACON_DEAD_MANS_SWITCH_URL}, interval: 10s}\n"), "BEACON_SOURCE_TOKEN": sourceToken,
 		"BEACON_SLACK_BOT_TOKEN": botToken, "BEACON_SLACK_SIGNING_SECRET": "signing-secret-marker-e07b", "BEACON_SLACK_API_URL": fake.URL,
 		"BEACON_HOOK_SIGNING_SECRET": "hook-signing-secret-marker-4d1a", "BEACON_BOOTSTRAP_ADMIN_PASSWORD_HASH": "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W",
 	})
@@ -85,9 +87,33 @@ func TestMetricsMatchTheCatalogue(t *testing.T) {
 		resp.Body.Close() //nolint:errcheck,gosec // test cleanup
 		return resp.StatusCode
 	}
+	// Ada has signed in before, and Slack knows her. She is the first of the
+	// rotation who is a user, so the schedule's worker puts her on call.
+	pool, err := pgxpool.New(t.Context(), dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	var ada string
+	if err := pool.QueryRow(t.Context(), `INSERT INTO users (email, display_name, oidc_issuer, oidc_subject) VALUES ('ada@example.com', 'Ada Lovelace', 'https://idp.example.com', 'ada') RETURNING id::text`).Scan(&ada); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO user_identities (user_id, integration_id, provider, external_id, origin, created_at)
+		SELECT $1, id, 'slack', 'U0ADA', 'email', now() FROM integrations WHERE name = 'slack'`, ada); err != nil {
+		t.Fatal(err)
+	}
+	onCall := `beacon_schedule_on_call{schedule="primary",user="` + ada + `"}`
+	pages := func(team, severity string) string {
+		return `beacon_pages_total{severity="` + severity + `",team="` + team + `",user="` + ada + `"}`
+	}
+	waitFor(t, "Ada to be on call", func() bool {
+		_, _, families := scrapeMetrics(t, srv, "")
+		values := metricstest.FromFamilies(slices.Collect(mapValues(families)))
+		return values[onCall] == 1
+	})
 	// What must never show up in a label: all of it is sent or asked for
 	// below.
-	unbounded := []string{"QueueTooDeep", "db-host-7", "checkout-from-a-label", "a1b2c3d4fingerprint", "invented-source", "ada@example.com", "C0ALERTS", "no-such-page", "switch-marker-2f6c"}
+	unbounded := []string{"QueueTooDeep", "db-host-7", "checkout-from-a-label", "a1b2c3d4fingerprint", "invented-source", "ada@example.com", "Ada Lovelace", "C0ALERTS", "no-such-page", "switch-marker-2f6c"}
 	if code := post("default", sourceToken, `{"fingerprint": "a1b2c3d4fingerprint", "labels": {"alertname": "QueueTooDeep", "host": "db-host-7", "service": "checkout-from-a-label", "severity": "critical"}}`); code != http.StatusCreated {
 		t.Fatalf("fire = %d", code)
 	}
@@ -174,7 +200,8 @@ func TestMetricsMatchTheCatalogue(t *testing.T) {
 		}
 	}
 
-	// Nothing unbounded, nothing about a person and no credential.
+	// Nothing unbounded, no credential, and of a person the identifier of
+	// their row alone.
 	for _, leak := range slices.Concat(unbounded, []string{sourceToken, botToken, "bootstrap-admin", "U0"}) {
 		if strings.Contains(body, leak) {
 			t.Errorf("/metrics contains %q", leak)
@@ -182,7 +209,7 @@ func TestMetricsMatchTheCatalogue(t *testing.T) {
 	}
 	identifier := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[^" ]+@[^" ]+\.[a-z]+`)
 	for line := range strings.SplitSeq(body, "\n") {
-		if strings.HasPrefix(line, "beacon_") && identifier.MatchString(line) {
+		if strings.HasPrefix(line, "beacon_") && identifier.MatchString(strings.ReplaceAll(line, `user="`+ada+`"`, "")) {
 			t.Errorf("a series holds an identifier or an address: %s", line)
 		}
 	}
@@ -206,9 +233,14 @@ func TestMetricsMatchTheCatalogue(t *testing.T) {
 		`beacon_alert_time_to_acknowledge_seconds_count{severity="critical",team="platform"}`: 0,
 		`beacon_escalation_steps_total{policy="default",result="notified",step="1"}`:          2,
 		`beacon_escalations_exhausted_total{policy="default"}`:                                0,
-		// Nobody of the rotation has signed in, so nobody is on call.
-		`beacon_schedule_covered{schedule="primary"}`:                                          0,
-		`beacon_routing_unmatched_alerts_total{source="default"}`:                              1,
+		`beacon_schedule_covered{schedule="primary"}`:                                         1,
+		onCall: 1,
+		// The policy names Ada three times over, as the person on call and
+		// by name, which is one page for each of the two groups.
+		pages("platform", "critical"):                             1,
+		pages("none", "warning"):                                  1,
+		pages("platform", "info"):                                 0,
+		`beacon_routing_unmatched_alerts_total{source="default"}`: 1,
 		`beacon_http_requests_total{code="201",method="POST",route="/api/v1/ingest/{source}"}`: 2,
 		`beacon_http_requests_total{code="401",method="GET",route="/api/v1/alerts/{id}"}`:      1,
 		`beacon_http_requests_total{code="200",method="GET",route="/healthz"}`:                 1,

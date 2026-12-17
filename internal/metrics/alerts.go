@@ -23,12 +23,13 @@ var Severities = []string{"critical", "warning", "info"}
 // States are the values of the state label.
 var States = []string{"firing", "acknowledged", "snoozed"}
 
-// Alerts are the metrics of alert handling: how many alerts were opened and
-// how long people took over them.
+// Alerts are the metrics of alert handling: how many alerts were opened, how
+// long people took over them, and how often each person was paged.
 type Alerts struct {
 	opened        *prometheus.CounterVec
 	toAcknowledge *prometheus.HistogramVec
 	toResolve     *prometheus.HistogramVec
+	pages         *prometheus.CounterVec
 	names         atomic.Pointer[Names]
 }
 
@@ -38,6 +39,7 @@ func NewAlerts() *Alerts {
 		opened:        NewCounterVec(AlertsOpened),
 		toAcknowledge: NewHistogramVec(AlertTimeToAcknowledge),
 		toResolve:     NewHistogramVec(AlertTimeToResolve),
+		pages:         NewCounterVec(Pages),
 	}
 	a.SetNames(Names{})
 	return a
@@ -45,7 +47,7 @@ func NewAlerts() *Alerts {
 
 // Register registers the metrics on reg.
 func (a *Alerts) Register(reg prometheus.Registerer) {
-	reg.MustRegister(a.opened, a.toAcknowledge, a.toResolve)
+	reg.MustRegister(a.opened, a.toAcknowledge, a.toResolve, a.pages)
 }
 
 // SetNames replaces the names. It is safe while alerts are being counted.
@@ -115,4 +117,18 @@ func (a *Alerts) Acknowledged(teamID, severity string, took time.Duration) {
 // Resolved observes how long it took until an alert was resolved.
 func (a *Alerts) Resolved(teamID, severity string, took time.Duration) {
 	a.toResolve.WithLabelValues(a.Team(teamID), Severity(severity)).Observe(max(took, 0).Seconds())
+}
+
+// Paged counts a page to a person. userID is the identifier of their row.
+func (a *Alerts) Paged(userID, teamID, severity string) {
+	a.pages.WithLabelValues(userID, a.Team(teamID), Severity(severity)).Inc()
+}
+
+// ExpectPages gives the pages of a person for a team their zero. A counter
+// that first appears with a 1 hides that page from increase(), and a person
+// is paged so rarely that the first page matters.
+func (a *Alerts) ExpectPages(userID, teamID string) {
+	for _, severity := range Severities {
+		a.pages.WithLabelValues(userID, a.Team(teamID), severity)
+	}
 }

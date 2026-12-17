@@ -60,18 +60,21 @@ func metricNames(cfg config.Config, teams map[string]string) metrics.Names {
 }
 
 // installState reads what the metrics say about the whole install from
-// Postgres: the queue, the alerts that are open, and whether each schedule
-// has somebody on call. Each part is read by the package that owns it.
+// Postgres: the queue, the alerts that are open, and who is on call for each
+// schedule. Each part is read by the package that owns it.
 type installState struct {
 	pool      *pgxpool.Pool
 	pipeline  *notify.Pipeline
 	alerts    *alert.Store
 	schedules *schedule.Store
 	metrics   *metrics.Alerts
-	// live are the schedules of the active configuration: name to the
-	// identifier of the row.
-	live atomic.Pointer[map[string]string]
+	// live are the schedules of the active configuration, by name.
+	live atomic.Pointer[map[string]liveSchedule]
 }
+
+// liveSchedule is a schedule by the identifier of its row, and that of the
+// team that owns it.
+type liveSchedule struct{ id, teamID string }
 
 func (s *installState) read(ctx context.Context) (metrics.State, error) {
 	var (
@@ -87,10 +90,10 @@ func (s *installState) read(ctx context.Context) (metrics.State, error) {
 	}
 	state.OpenAlerts = s.openAlerts(open)
 
-	state.Covered = map[string]bool{}
+	state.Covered, state.OnCall = map[string]bool{}, map[string]string{}
 	if live := s.live.Load(); live != nil {
-		for name, id := range *live {
-			onCall, err := s.schedules.OnCall(ctx, s.pool, id)
+		for name, sched := range *live {
+			onCall, err := s.schedules.OnCall(ctx, s.pool, sched.id)
 			if errors.Is(err, schedule.ErrNotFound) {
 				// Not started yet, or just removed: no claim either way.
 				continue
@@ -99,6 +102,11 @@ func (s *installState) read(ctx context.Context) (metrics.State, error) {
 				return metrics.State{}, err
 			}
 			state.Covered[name] = onCall.UserID != ""
+			if onCall.UserID != "" {
+				state.OnCall[name] = onCall.UserID
+				// Whoever is on call is who will be paged next.
+				s.metrics.ExpectPages(onCall.UserID, sched.teamID)
+			}
 		}
 	}
 	return state, nil

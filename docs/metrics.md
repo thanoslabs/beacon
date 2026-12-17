@@ -44,11 +44,13 @@ The token guards `/metrics` and nothing else. The probes `/healthz` and `/readyz
 
 A reader of `/metrics` learns the **names** that the configuration files give to sources, integrations, teams, schedules, escalation policies and the services of routing rules, the routes of the API, and how much of everything there is: how many alerts a source sent, how many notifications failed.
 
-They do not learn anything an alert carried or anything about a person. No metric has a label for an alert's name, its labels, its fingerprint or an identifier; none names a user, an email address, a chat account, a channel or a webhook address; none holds a credential. `beacon_schedule_covered` says whether somebody is on call for a schedule, never who. That is a rule of the code, not a habit: the labels a metric may have are an allow-list ([Labels](#labels)), and a test fails when a metric gains another.
+They also learn **who is on call and how often each person is paged, by the identifier of the user**, a random value such as `7a0d3c52-…` that Beacon gave them when they first signed in. The name behind it takes a session to find out. Whoever works with your team may still guess it from the rota, so if these numbers are nobody else's business, give `/metrics` a token.
+
+They do not learn anything an alert carried, or a person's name. No metric has a label for an alert's name, its labels, its fingerprint or its identifier; none holds a person's name, an email address, a chat account, a channel or a webhook address; none holds a credential. That is a rule of the code, not a habit: the labels a metric may have are an allow-list ([Labels](#labels)), and a test fails when a metric gains another.
 
 ## Labels are bounded
 
-Every label value comes from a set that cannot grow with traffic: a list that is fixed in the code (an outcome, a status code, the pattern of a route) or a name from the configuration files. An install with ten sources has ten values of `source` however many alerts arrive.
+Every label value comes from a set that cannot grow with traffic: a list that is fixed in the code (an outcome, a status code, the pattern of a route), a name from the configuration files, or the users of Beacon ([On-call load](#on-call-load)). An install with ten sources has ten values of `source` however many alerts arrive.
 
 Three rules follow from that:
 
@@ -84,12 +86,39 @@ sum by (team) (max without (instance) (beacon_alerts_open{state="firing"}))
 
 Escalations are counted by step: `beacon_escalation_steps_total{policy, step, result}`. A step whose every target was skipped ran and paged no one, and is counted with `result="nobody"`; `beacon_escalations_exhausted_total` counts the escalations that ran out with an alert still firing. Both are worth an alert of their own.
 
+## On-call load
+
+Two metrics say who carries the on-call work.
+
+- `beacon_schedule_on_call{schedule, user}` is `1` for whoever is on call now, with overrides applied. A schedule with nobody on call has no series; alert on `beacon_schedule_covered == 0` for that.
+- `beacon_pages_total{user, team, severity}` counts pages to a person. **A page is one escalation step that reached someone**: through Slack and email at once it is one page, and the next step that names them is another. `team` is the team of the alert group, not that of the person, and `severity` the highest among the alerts the page is about. A message to a channel is nobody's page, and neither is an update of a message. The page is counted when it is queued; a message that could not be delivered is in `beacon_notifications_failed_total`.
+
+`user` is the identifier of the user in Beacon. It stays the same when someone's name or address changes. `GET /api/v1/users` says who it is:
+
+```sh
+curl -H "Authorization: Bearer $BEACON_TOKEN" https://beacon.example.com/api/v1/users | jq -r '.users[] | [.id, .display_name] | @tsv'
+```
+
+In Grafana, value mappings turn the identifiers into names on your own dashboard.
+
+```promql
+# Pages per person over the last four weeks
+sum by (user) (increase(beacon_pages_total[4w]))
+
+# Who is on call (a global metric: max, not sum)
+max by (schedule, user) (beacon_schedule_on_call)
+```
+
+**Cardinality** is bounded by the number of users. `beacon_schedule_on_call` has one series per schedule at any moment, and over time at most one per schedule and user. `beacon_pages_total` has at most one per user, team and severity: for 50 users and 5 teams, with `none` and `other`, at most 1,050 in each replica, and far fewer in practice, because a series exists only for someone who was on call for the team or was paged.
+
+A series of `beacon_pages_total` starts with `0` when someone goes on call, so that their first page shows in `increase()`. Two pages can still be missed by `increase()`: one that comes before Prometheus has scraped that `0`, within a scrape or two of the person first going on call, and the first page after a restart to someone who was not on call, such as a member of a team.
+
 ## Several replicas
 
 Each replica serves its own `/metrics`, and the reference says for every metric whether it is **replica** or **global**.
 
 - **Replica** metrics are what one process did. Add the replicas up: `sum by (source) (rate(beacon_ingest_alerts_total[5m]))`.
-- **Global** metrics are facts about the whole install: the depth of the notification queue, the alerts that are open, whether a schedule has somebody on call. They are read from Postgres, so **every replica reports the same number**. Take one of them, never the sum:
+- **Global** metrics are facts about the whole install: the depth of the notification queue, the alerts that are open, who is on call. They are read from Postgres, so **every replica reports the same number**. Take one of them, never the sum:
 
   ```promql
   max by (integration) (beacon_notifications_pending)
@@ -142,7 +171,7 @@ These rules need a Prometheus that works. To hear of an outage without one, let 
 
 ## Dashboard
 
-[`dev/grafana/dashboards/beacon.json`](https://github.com/thanoslabs/beacon/blob/main/dev/grafana/dashboards/beacon.json) is a Grafana dashboard of all of the above: what is firing now, the queue, ingestion by source, time to acknowledge and to resolve by team, escalations, deliveries by integration, and the API. Import it in Grafana (Dashboards, New, Import) and choose your Prometheus data source; nothing in it belongs to one install.
+[`dev/grafana/dashboards/beacon.json`](https://github.com/thanoslabs/beacon/blob/main/dev/grafana/dashboards/beacon.json) is a Grafana dashboard of all of the above: what is firing now, the queue, ingestion by source, time to acknowledge and to resolve by team, escalations, who is on call and pages per person, deliveries by integration, and the API. Import it in Grafana (Dashboards, New, Import) and choose your Prometheus data source; nothing in it belongs to one install.
 
 Its panels read global metrics with `max without (instance)`. If your replicas differ in another label, such as `pod`, add it there.
 
@@ -220,7 +249,9 @@ Every metric Beacon exposes under the prefix `beacon_`. This part of the page is
 
 | Metric | Type | Labels | Scope | Meaning |
 |---|---|---|---|---|
-| `beacon_schedule_covered` | gauge | `schedule` | global | Whether somebody is on call for the schedule now, by the rotation or by an override: 1, or 0 during a gap in coverage. It says that someone is on call, never who. |
+| `beacon_schedule_covered` | gauge | `schedule` | global | Whether somebody is on call for the schedule now, by the rotation or by an override: 1, or 0 during a gap in coverage. It says that someone is on call; beacon_schedule_on_call says who. |
+| `beacon_schedule_on_call` | gauge | `schedule`, `user` | global | Who is on call for the schedule now, by the rotation or by an override: 1 for that user, and no series during a gap in coverage. One series per schedule at any moment; over time at most the number of schedules times the number of users. |
+| `beacon_pages_total` | counter | `user`, `team`, `severity` | replica | Pages sent to a person, by user, by the team of the alert group and by the highest severity among the alerts it is about. An escalation step that reaches a person is one page, through however many integrations; a message to a channel is nobody's page. At most the number of users times the number of teams and three severities. |
 | `beacon_team_members_skipped` | gauge | `team` | replica | Email addresses in a team's members list that belong to no user, by team, as of the last time this process applied the configuration or completed a sign-in. Such a person joins the team when they first sign in. |
 | `beacon_schedule_members_skipped` | gauge | `schedule` | replica | Email addresses in a schedule's rotation that belong to no user, by schedule, as of the last time this process applied the configuration. Such a member is passed over until the person has signed in. |
 | `beacon_users_without_identity` | gauge | `integration` | replica | Users who have no linked account in the chat service of an integration, by integration, as of the last time this process looked. Such a person cannot be reached directly through that integration. |
@@ -248,4 +279,5 @@ The only labels a Beacon metric can have. A test fails when a metric gains one t
 | `step` | Number of a step in its escalation policy, from 1. The configuration says how many steps a policy has. |
 | `team` | Name of a team in the configuration; `none` for an alert that no team was assigned, and `other` for a team that has left the configuration. |
 | `type` | Type of the integration: `slack`, `discord`, `email` or `webhook`. |
+| `user` | Identifier of a user in Beacon, the `id` of `GET /api/v1/users`: it never changes and is no name or address. There are at most as many values as users. |
 | `version` | Version of the binary. |

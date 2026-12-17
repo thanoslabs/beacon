@@ -598,6 +598,8 @@ func TestPeopleTargets(t *testing.T) {
 	p := notify.New(f.pool, f.alerts, slog.New(slog.NewJSONHandler(logs, nil)), fastConfig())
 	p.SetClock(f.clock.Now)
 	p.Register(f.integrationID, undelivered)
+	var pages []notify.Page
+	p.OnPage(func(page notify.Page) { pages = append(pages, page) })
 	email := provisiontest.Row(t, f.pool, provision.Integrations, "email")
 
 	user := func(address string) notify.Person {
@@ -645,6 +647,15 @@ func TestPeopleTargets(t *testing.T) {
 	queued, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if got, want := strings.Join(queued, ", "), "#alerts, U0GRACE for grace@example.com, U0KEN for ken@example.com"; err != nil || got != want {
 		t.Errorf("notifications:\n got %s\nwant %s (%v)", got, want, err)
+	}
+
+	// Each person was paged once, whatever named them; Linus was not reached
+	// and the channel is nobody.
+	slices.SortFunc(pages, func(a, b notify.Page) int { return strings.Compare(a.UserID, b.UserID) })
+	want := []notify.Page{{UserID: grace.UserID, Severity: alert.SeverityCritical}, {UserID: ken.UserID, Severity: alert.SeverityCritical}}
+	slices.SortFunc(want, func(a, b notify.Page) int { return strings.Compare(a.UserID, b.UserID) })
+	if !slices.Equal(pages, want) {
+		t.Errorf("pages:\n got %v\nwant %v", pages, want)
 	}
 
 	events, _ := f.alerts.GroupTimeline(ctx, g)
