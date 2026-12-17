@@ -102,3 +102,66 @@ test("an override changes who is on call, and removing it changes it back", asyn
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await signOut(page);
 });
+
+test("two people swap shifts, and whoever offered is told about the one they got in return", async ({ page }) => {
+  await signIn(page, "grace");
+  await signOut(page);
+  await signIn(page, "ada");
+  await someoneOnCall(page, "platform-primary");
+  await page.goto("/schedules/platform-primary");
+  const swaps = page.getByRole("region", { name: "Swaps" });
+  await expect(swaps).toContainText("No shift is offered, and no swap is to come.");
+  await swaps.getByRole("button", { name: "Offer a shift" }).click();
+  const offer = page.getByRole("dialog", { name: "Offer a shift of platform-primary" });
+  await offer.getByLabel("Your shift").selectOption({ index: 1 });
+  await offer.getByLabel("I will take a shift in return").check();
+  const dates = await page.evaluate(() => {
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return [0, 60].map((days) => {
+      const at = new Date();
+      at.setDate(at.getDate() + days);
+      return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+    });
+  });
+  await offer.getByLabel("First day").fill(dates[0]);
+  await offer.getByLabel("Last day").fill(dates[1]);
+  await offer.getByLabel("Reason (optional)").fill("a browser test swaps");
+  await expectAccessible(page);
+  await offer.getByRole("button", { name: "Offer the shift" }).click();
+  await expect(offer).toHaveCount(0);
+  const row = swaps.getByRole("listitem").filter({ hasText: "a browser test swaps" });
+  await expect(row).toContainText("To any member of the rotation");
+  // It is Ada's own offer: they can withdraw it, and not accept it.
+  await expect(row.getByRole("button", { name: "Accept" })).toHaveCount(0);
+  await expect(row.getByRole("button", { name: "Withdraw" })).toBeVisible();
+  await signOut(page);
+
+  await signIn(page, "grace");
+  await page.goto("/schedules/platform-primary");
+  await row.getByRole("button", { name: "Accept the shift of Ada Example" }).click();
+  const accept = page.getByRole("dialog", { name: "Accept the shift of Ada Example?" });
+  await accept.getByLabel("Give a shift in return").selectOption({ index: 1 });
+  await expectAccessible(page);
+  await accept.getByRole("button", { name: "Accept the shift" }).click();
+  await expect(accept).toHaveCount(0);
+  await expect(row).toContainText("Grace Example for Ada Example");
+  await expect(row).toContainText("In return, Ada Example is on call");
+  // Both sides are overrides, which cannot be removed one by one.
+  const overrides = page.getByRole("region", { name: "Overrides" });
+  await expect(overrides.getByText("One side of a swap")).toHaveCount(2);
+  await expect(overrides.getByRole("button", { name: "Remove" })).toHaveCount(0);
+  await expect(page.getByText("You are on call in return")).toHaveCount(0);
+  await signOut(page);
+
+  await signIn(page, "ada");
+  await page.goto("/schedules/platform-primary");
+  await expect(page.getByText("You are on call in return")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Shifts" }).getByRole("listitem").filter({ hasText: "Swap" }).first()).toBeVisible();
+  await expectAccessible(page);
+  await row.getByRole("button", { name: "Cancel the swap of Ada Example" }).click();
+  await page.getByRole("dialog", { name: "Cancel this swap?" }).getByRole("button", { name: "Cancel the swap" }).click();
+  await expect(swaps).toContainText("No shift is offered, and no swap is to come.");
+  await expect(page.getByText("You are on call in return")).toHaveCount(0);
+  await expect(overrides).toContainText("No override is in force or to come.");
+  await signOut(page);
+});

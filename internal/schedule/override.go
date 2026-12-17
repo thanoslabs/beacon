@@ -64,6 +64,9 @@ type Override struct {
 	// CancelledAt is when it was removed, if it was.
 	CancelledAt *time.Time    `json:"cancelled_at,omitempty"`
 	State       OverrideState `json:"state"`
+	// SwapID is the swap that the override carries out, if it is one side of
+	// one; see Swap.
+	SwapID string `json:"swap_id,omitempty"`
 
 	userID string
 }
@@ -108,14 +111,14 @@ type NewOverride struct {
 }
 
 const overrideColumns = `o.id::text, s.name, o.user_id::text, u.email, o.starts_at, o.ends_at, o.reason,
-	COALESCE(a.email, ''), COALESCE(t.name, ''), o.created_at, o.cancelled_at`
+	COALESCE(a.email, ''), COALESCE(t.name, ''), o.created_at, o.cancelled_at, COALESCE(o.swap_id::text, '')`
 
 const overrideTables = `schedule_overrides o JOIN schedules s ON s.id = o.schedule_id JOIN users u ON u.id = o.user_id
 	LEFT JOIN users a ON a.id = o.created_by LEFT JOIN api_tokens t ON t.id = o.created_by_token`
 
 func scanOverride(row pgx.Row, now time.Time) (Override, error) {
 	var o Override
-	err := row.Scan(&o.ID, &o.Schedule, &o.userID, &o.User, &o.StartsAt, &o.EndsAt, &o.Reason, &o.CreatedBy, &o.CreatedByToken, &o.CreatedAt, &o.CancelledAt)
+	err := row.Scan(&o.ID, &o.Schedule, &o.userID, &o.User, &o.StartsAt, &o.EndsAt, &o.Reason, &o.CreatedBy, &o.CreatedByToken, &o.CreatedAt, &o.CancelledAt, &o.SwapID)
 	// Times are answered in UTC, whatever zone a request used.
 	o.StartsAt, o.EndsAt, o.CreatedAt = o.StartsAt.UTC(), o.EndsAt.UTC(), o.CreatedAt.UTC()
 	if o.CancelledAt != nil {
@@ -143,7 +146,7 @@ func findSchedule(ctx context.Context, q querier, name string) (id string, err e
 // Overrides of one schedule may overlap. Each new one lies on top of the
 // ones before it: where two cover the same time, the one created last is in
 // force, and the earlier one still holds outside that time. Nothing has to
-// be checked or locked for that; the order is the column layer.
+// be checked for that; the order is the column layer. The lock is for swaps.
 //
 // It returns ErrNotFound when no schedule has the name, and an *Error when
 // something is wrong with the request.
@@ -180,6 +183,9 @@ func (s *Store) CreateOverride(ctx context.Context, n NewOverride, by access.Pri
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		scheduleID, err := findSchedule(ctx, tx, n.Schedule)
 		if err != nil {
+			return err
+		}
+		if err := lockOverrides(ctx, tx, scheduleID); err != nil {
 			return err
 		}
 		email := config.NormalizeEmail(n.User)
@@ -226,7 +232,8 @@ func recordOverride(ctx context.Context, tx pgx.Tx, id, scheduleID, userID strin
 // override that lay beneath it is in force again for the time that is left,
 // and where there is none, the rotation. Removing an override that is over or was
 // removed before changes nothing and is not an error. It returns ErrNotFound
-// or ErrOverrideNotFound when there is no such schedule or override.
+// or ErrOverrideNotFound when there is no such schedule or override, and
+// ErrPartOfSwap for one side of a swap that is not over.
 func (s *Store) CancelOverride(ctx context.Context, scheduleName, id string) (Override, error) {
 	now := s.now()
 	var out Override
@@ -234,6 +241,17 @@ func (s *Store) CancelOverride(ctx context.Context, scheduleName, id string) (Ov
 		scheduleID, err := findSchedule(ctx, tx, scheduleName)
 		if err != nil {
 			return err
+		}
+		if err := lockOverrides(ctx, tx, scheduleID); err != nil {
+			return err
+		}
+		var swap bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM schedule_overrides
+			WHERE id = $1 AND schedule_id = $2 AND swap_id IS NOT NULL AND cancelled_at IS NULL AND ends_at > $3)`, id, scheduleID, now).Scan(&swap); err != nil {
+			return err
+		}
+		if swap {
+			return ErrPartOfSwap
 		}
 		tag, err := tx.Exec(ctx, `UPDATE schedule_overrides SET cancelled_at = $3
 			WHERE id = $1 AND schedule_id = $2 AND cancelled_at IS NULL AND ends_at > $3`, id, scheduleID, now)
@@ -252,7 +270,7 @@ func (s *Store) CancelOverride(ctx context.Context, scheduleName, id string) (Ov
 	if errors.Is(err, pgx.ErrNoRows) || notUUID(err) {
 		return Override{}, ErrOverrideNotFound
 	}
-	if err != nil && !errors.Is(err, ErrNotFound) {
+	if err != nil && !errors.Is(err, ErrNotFound) && !errors.Is(err, ErrPartOfSwap) {
 		return Override{}, fmt.Errorf("remove override: %w", err)
 	}
 	return out, err
@@ -305,7 +323,7 @@ func activeOverride(ctx context.Context, q querier, scheduleID string, at time.T
 // disagree.
 func overrideLayers(ctx context.Context, q querier, scheduleID string, from, to, now time.Time) ([]TimelineShift, error) {
 	rows, err := q.Query(ctx, `
-		SELECT u.email, o.user_id::text, o.starts_at, COALESCE(o.cancelled_at, o.ends_at), o.id::text
+		SELECT u.email, o.user_id::text, o.starts_at, COALESCE(o.cancelled_at, o.ends_at), o.id::text, COALESCE(o.swap_id::text, '')
 		FROM schedule_overrides o JOIN users u ON u.id = o.user_id
 		WHERE o.schedule_id = $1 AND o.starts_at < $3 AND COALESCE(o.cancelled_at, o.ends_at) > $2
 			AND COALESCE(o.cancelled_at, o.ends_at) > o.starts_at
@@ -315,7 +333,7 @@ func overrideLayers(ctx context.Context, q querier, scheduleID string, from, to,
 	}
 	var flat []TimelineShift
 	o := TimelineShift{Kind: KindOverride}
-	_, err = pgx.ForEachRow(rows, []any{&o.User, &o.UserID, &o.StartsAt, &o.EndsAt, &o.OverrideID}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&o.User, &o.UserID, &o.StartsAt, &o.EndsAt, &o.OverrideID, &o.SwapID}, func() error {
 		// What lies above is in flat already; this one gets what is left.
 		flat = append(flat, cover([]TimelineShift{o}, flat)...)
 		return nil

@@ -14,6 +14,7 @@ export const scheduleKeys = {
   detail: (name: string) => ["schedules", "detail", name] as const,
   shifts: (name: string, from: string, to: string) => ["schedules", "shifts", name, from, to] as const,
   overrides: (name: string) => ["schedules", "overrides", name] as const,
+  swaps: (name: string) => ["schedules", "swaps", name] as const,
 };
 
 export function useSchedules() {

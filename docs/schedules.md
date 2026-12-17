@@ -132,11 +132,12 @@ An override puts one person on call for a schedule for a period, in place of who
 - **Removing the one on top reveals the one beneath.** When an override is removed, whatever it covered falls back to the override created before it that covers that time, and to the rotation where there is none.
 - **Overrides are recorded as shifts.** When an override begins, a shift of kind `override` is written for its person, with the override's identifier, beside the rotation's shift, which stays as it is. It is closed when the override ends or is removed. An override that lies beneath another is recorded for its whole period all the same, as the rotation is beneath both. Who was really on call at a past moment is the person of the override created last among those whose shift covers it, and otherwise the person of the rotation shift; the [shifts route](#shifts-over-a-period) works that out.
 - An override cannot be edited. Remove it and create another.
+- **A swap is carried out by overrides.** When two people swap shifts, each side is an override that names the swap ([[shift-swaps]]). It cannot be removed by itself; cancel the swap before it begins, or lay another override on top.
 - When a schedule leaves the configuration, its overrides end with it.
 
 ### Who may do what
 
-Every route needs a signed-in user or an API token; see [[access]]. **Members and admins alike may list, create and remove overrides**, for themselves and for other people, including overrides that someone else created: covering for a colleague is part of being on call. The author and the time are stored with each override, and creating and removing are logged with who did it.
+Every route needs a signed-in user or an API token; see [[access]]. **Members and admins alike may list, create and remove overrides**, for themselves and for other people, including overrides that someone else created: covering for a colleague is part of being on call. The one exception is an override that belongs to a [[shift-swaps|swap]], which only the two people of the swap can cancel. The author and the time are stored with each override, and creating and removing are logged with who did it.
 
 ### API
 
@@ -184,7 +185,7 @@ The body may be at most 16 KiB, and a field that is not in this table is an erro
 }
 ```
 
-`state` is `pending` before the start, `active` during the period, `ended` afterwards and `cancelled` when the override was removed; a removed override also has `cancelled_at`. `created_by` is the email address of the user who created it; an override created with an API token has `created_by_token`, the name of the token, in its place. Times are answered in UTC.
+`state` is `pending` before the start, `active` during the period, `ended` afterwards and `cancelled` when the override was removed; a removed override also has `cancelled_at`. `created_by` is the email address of the user who created it; an override created with an API token has `created_by_token`, the name of the token, in its place. An override that is one side of a swap has `swap_id`. Times are answered in UTC.
 
 A list answers `{"overrides": [...]}`, by start, at most 1000.
 
@@ -196,6 +197,7 @@ A list answers `{"overrides": [...]}`, by start, at most 1000.
 | `401` | No valid session or token |
 | `403` | A request from another site in a browser |
 | `404` | No schedule has this name, or it has no override with this identifier |
+| `409` | The override is one side of a swap and cannot be removed by itself |
 | `413` | The body is larger than 16 KiB |
 
 ## Who is on call

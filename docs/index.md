@@ -28,6 +28,7 @@ Link between pages with Obsidian-style `[[wikilinks]]`.
 
 - [[alert-lifecycle]]: the states an alert moves through, and its timeline
 - [[schedules]]: on-call rotations, handoffs, time zones and recorded shifts
+- [[shift-swaps]]: offer a shift to a colleague, and take one of theirs in return
 - [[calendar-feeds]]: see on-call shifts in Google Calendar, Outlook or Apple Calendar
 - [[slack-user-groups]]: a Slack mention such as `@db-oncall` that reaches whoever is on call
 - [[escalation]]: how a policy pages people step by step until someone responds

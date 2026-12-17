@@ -40,7 +40,8 @@ func NewHandler(logger *slog.Logger, store *Store) *Handler {
 // on call is what every responder needs to know. A schedule itself is
 // provisioned and can only be read here; an override is runtime state, and covering for a colleague is part of being on call, so
 // members create and remove overrides, their own and other people's. The
-// author of every override is recorded.
+// author of every override is recorded. A swap is between two people, so who
+// may do what to one is decided by the store.
 func (h *Handler) Routes() []access.Route {
 	return []access.Route{
 		{Pattern: "GET " + Path, Level: access.Member, Handler: http.HandlerFunc(h.list)},
@@ -50,6 +51,10 @@ func (h *Handler) Routes() []access.Route {
 		{Pattern: "GET " + Path + "/{name}/overrides", Level: access.Member, Handler: http.HandlerFunc(h.listOverrides)},
 		{Pattern: "POST " + Path + "/{name}/overrides", Level: access.Member, Handler: http.HandlerFunc(h.createOverride)},
 		{Pattern: "DELETE " + Path + "/{name}/overrides/{id}", Level: access.Member, Handler: http.HandlerFunc(h.cancelOverride)},
+		{Pattern: "GET " + Path + "/{name}/swaps", Level: access.Member, Handler: http.HandlerFunc(h.listSwaps)},
+		{Pattern: "POST " + Path + "/{name}/swaps", Level: access.Member, Handler: http.HandlerFunc(h.offerSwap)},
+		{Pattern: "POST " + Path + "/{name}/swaps/{id}/accept", Level: access.Member, Handler: http.HandlerFunc(h.acceptSwap)},
+		{Pattern: "DELETE " + Path + "/{name}/swaps/{id}", Level: access.Member, Handler: http.HandlerFunc(h.cancelSwap)},
 	}
 }
 
@@ -176,6 +181,7 @@ type shiftBody struct {
 	EndsAt     time.Time `json:"ends_at"`
 	Kind       string    `json:"kind"`
 	OverrideID string    `json:"override_id,omitempty"`
+	SwapID     string    `json:"swap_id,omitempty"`
 	Planned    bool      `json:"planned"`
 }
 
@@ -215,7 +221,7 @@ func (h *Handler) shifts(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]shiftBody, 0, len(timeline))
 	for _, s := range timeline {
-		out = append(out, shiftBody{User: s.User, StartsAt: s.StartsAt, EndsAt: s.EndsAt, Kind: s.Kind, OverrideID: s.OverrideID, Planned: s.Planned})
+		out = append(out, shiftBody{User: s.User, StartsAt: s.StartsAt, EndsAt: s.EndsAt, Kind: s.Kind, OverrideID: s.OverrideID, SwapID: s.SwapID, Planned: s.Planned})
 	}
 	h.write(w, r, http.StatusOK, map[string]any{"schedule": name, "from": from.UTC(), "to": to.UTC(), "shifts": out})
 }
@@ -328,6 +334,8 @@ func (h *Handler) cancelOverride(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, http.StatusNotFound, "", "no such schedule")
 	case errors.Is(err, ErrOverrideNotFound):
 		h.fail(w, r, http.StatusNotFound, "", "no such override")
+	case errors.Is(err, ErrPartOfSwap):
+		h.fail(w, r, http.StatusConflict, "", err.Error())
 	case err != nil:
 		h.internal(w, r, "remove override", err)
 	default:

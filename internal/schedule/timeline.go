@@ -157,6 +157,8 @@ type TimelineShift struct {
 	Kind string
 	// OverrideID is the override, for KindOverride.
 	OverrideID string
+	// SwapID is the swap that the override belongs to, if it does.
+	SwapID string
 	// Planned is false for time that has passed and is on record, and true
 	// for a shift that has not ended: it is what will happen if nothing but
 	// time changes.
