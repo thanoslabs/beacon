@@ -183,7 +183,8 @@ func runServe(ctx context.Context, e env, args []string) error {
 	// the whole install is read from Postgres when the metrics are scraped.
 	alertMetrics := metrics.NewAlerts()
 	alerts.Observe(observeAlerts(alertMetrics))
-	state := &installState{pool: pool, pipeline: pipeline, alerts: alerts, schedules: schedules, metrics: alertMetrics}
+	pipeline.OnPage(func(page notify.Page) { alertMetrics.Paged(page.UserID, page.TeamID, string(page.Severity)) })
+	state := &installState{pool: pool, pipeline: pipeline, alerts: alerts, schedules: schedules, people: directory, metrics: alertMetrics}
 	workers := progress.NewTracker()
 	prov := &provisioner{
 		logger: logger, pool: pool, path: cfgPath, getenv: e.getenv, slackAPIURL: slackAPIURL, discordAPIURL: discordAPIURL,

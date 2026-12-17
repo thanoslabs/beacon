@@ -200,6 +200,21 @@ type People interface {
 // used. Without one, people targets notify nobody.
 func (p *Pipeline) SetPeople(people People) { p.people.Store(&people) }
 
+// Page is one escalation step that reached one person, through however many
+// integrations.
+type Page struct {
+	UserID string
+	// TeamID is the team of the alert group, or empty.
+	TeamID string
+	// Severity is the highest among the alerts that the message shows: one
+	// that a silence keeps out of it does not count.
+	Severity alert.Severity
+}
+
+// OnPage makes the pipeline call f for every page, once the step that sent
+// it has committed. Call it before the pipeline is used.
+func (p *Pipeline) OnPage(f func(Page)) { p.onPage.Store(&f) }
+
 // The values of the result label of the step counter.
 const (
 	stepNotified = "notified"
@@ -245,7 +260,7 @@ func (p *Pipeline) startEscalation(ctx context.Context, tx pgx.Tx, g alert.Group
 	}
 
 	esc := escalation{groupID: g.ID, policyID: g.EscalationPolicyID, stepIndex: 0}
-	if err := p.runStep(ctx, tx, g, policy, esc); err != nil {
+	if err := p.runStep(ctx, tx, g, alerts, policy, esc); err != nil {
 		return err
 	}
 	status, next := escalationActive, ptr(now.Add(policy.Steps[0].Timeout))
@@ -423,7 +438,7 @@ func (p *Pipeline) escalate(ctx context.Context, tx pgx.Tx, esc escalation) erro
 	if esc.pass > policy.Repeat {
 		return p.exhaust(ctx, tx, esc, "", policy)
 	}
-	if err := p.runStep(ctx, tx, g, policy, esc); err != nil {
+	if err := p.runStep(ctx, tx, g, alerts, policy, esc); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE escalations SET step_index = $2, pass = $3, next_step_at = $4, silence_id = NULL, updated_at = $5 WHERE alert_group_id = $1`,
@@ -498,7 +513,7 @@ func (p *Pipeline) repage(ctx context.Context, tx pgx.Tx, esc escalation, g aler
 		return err
 	}
 	esc.stepIndex, esc.pass = 0, 0
-	if err := p.runStep(ctx, tx, g, policy, esc); err != nil {
+	if err := p.runStep(ctx, tx, g, alerts, policy, esc); err != nil {
 		return err
 	}
 	status, next := escalationActive, now.Add(policy.Steps[0].Timeout)
@@ -585,15 +600,17 @@ type skipped struct {
 }
 
 // runStep notifies the targets of one step and records the step on the
-// timeline. A target that cannot be notified is skipped, logged and named in
-// the event; it never stops the others.
-func (p *Pipeline) runStep(ctx context.Context, tx pgx.Tx, g alert.Group, policy Policy, esc escalation) error {
+// timeline. alerts are all those of the group. A target that cannot be
+// notified is skipped, logged and named in the event; it never stops the
+// others.
+func (p *Pipeline) runStep(ctx context.Context, tx pgx.Tx, g alert.Group, alerts []alert.Alert, policy Policy, esc escalation) error {
 	step := policy.Steps[esc.stepIndex]
 	channels := *p.channels.Load()
 	var (
 		sent    = []notified{}
 		missed  = []skipped{}
 		queued  = map[Target]bool{}
+		paged   = map[string]bool{}
 		people  People
 		loadedP = p.people.Load()
 	)
@@ -617,6 +634,9 @@ func (p *Pipeline) runStep(ctx context.Context, tx pgx.Tx, g alert.Group, policy
 			return nil
 		}
 		queued[t] = true
+		if person.UserID != "" {
+			paged[person.UserID] = true
+		}
 		sent = append(sent, notified{Target: label, User: person.Email, Name: nameOf(person), Integration: via.Name, IntegrationID: via.IntegrationID, Destination: destination})
 		return p.Enqueue(ctx, tx, Notification{GroupID: g.ID, IntegrationID: via.IntegrationID, Destination: destination, Reason: ReasonEscalationStep, UserID: person.UserID})
 	}
@@ -676,6 +696,18 @@ func (p *Pipeline) runStep(ctx context.Context, tx pgx.Tx, g alert.Group, policy
 	// a step that is rolled back runs again, and is one step.
 	number := strconv.Itoa(esc.stepIndex + 1)
 	postgres.AfterCommit(ctx, func() { p.steps.WithLabelValues(policy.Name, number, result).Inc() })
+	if onPage := p.onPage.Load(); onPage != nil && len(paged) > 0 {
+		quiet, err := p.quiet(ctx, tx, alerts, p.now())
+		if err != nil {
+			return err
+		}
+		severity := WorstSeverity(shownAlerts(g, alerts, quiet))
+		postgres.AfterCommit(ctx, func() {
+			for userID := range paged {
+				(*onPage)(Page{UserID: userID, TeamID: g.TeamID, Severity: severity})
+			}
+		})
+	}
 	return alert.AppendEvent(ctx, tx, &alert.Event{GroupID: g.ID, Type: EventEscalated, Actor: alert.System(), OccurredAt: p.now(), Data: map[string]any{
 		"policy":   policy.Name,
 		"step":     esc.stepIndex + 1,

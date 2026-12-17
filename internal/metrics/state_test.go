@@ -164,9 +164,9 @@ func TestASlowDatabaseCannotHangAScrape(t *testing.T) {
 	}
 }
 
-// TestStateCollectorServesAlertsAndCoverage: the alerts that are open and
-// the schedules that have somebody on call are served as they were read,
-// and a schedule is named without the person.
+// TestStateCollectorServesAlertsAndCoverage: the alerts that are open, the
+// schedules that have somebody on call and who that is are served as they
+// were read. A schedule with a gap in coverage has no person.
 func TestStateCollectorServesAlertsAndCoverage(t *testing.T) {
 	c := metrics.NewStateCollector(quiet, func(context.Context) (metrics.State, error) {
 		return metrics.State{
@@ -175,14 +175,16 @@ func TestStateCollectorServesAlertsAndCoverage(t *testing.T) {
 				{Team: metrics.None, Severity: "info", State: "snoozed", Count: 0},
 			},
 			Covered: map[string]bool{"primary": true, "weekend": false},
+			OnCall:  map[string]string{"primary": "7a0d0000-0000-4000-8000-000000000001"},
 		}, nil
 	})
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(c)
 	want := help(metrics.AlertsOpen) +
 		"beacon_alerts_open{severity=\"critical\",state=\"firing\",team=\"platform\"} 4\nbeacon_alerts_open{severity=\"info\",state=\"snoozed\",team=\"none\"} 0\n" +
-		help(metrics.ScheduleCovered) + "beacon_schedule_covered{schedule=\"primary\"} 1\nbeacon_schedule_covered{schedule=\"weekend\"} 0\n"
-	if err := testutil.GatherAndCompare(reg, strings.NewReader(want), metrics.AlertsOpen, metrics.ScheduleCovered); err != nil {
+		help(metrics.ScheduleCovered) + "beacon_schedule_covered{schedule=\"primary\"} 1\nbeacon_schedule_covered{schedule=\"weekend\"} 0\n" +
+		help(metrics.ScheduleOnCall) + "beacon_schedule_on_call{schedule=\"primary\",user=\"7a0d0000-0000-4000-8000-000000000001\"} 1\n"
+	if err := testutil.GatherAndCompare(reg, strings.NewReader(want), metrics.AlertsOpen, metrics.ScheduleCovered, metrics.ScheduleOnCall); err != nil {
 		t.Error(err)
 	}
 }

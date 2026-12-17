@@ -22,6 +22,9 @@ type State struct {
 	OpenAlerts []OpenAlerts
 	// Covered says for each schedule, by name, whether somebody is on call.
 	Covered map[string]bool
+	// OnCall is who is on call, by the name of the schedule: the identifier
+	// of the user. A schedule with nobody on call is not in it.
+	OnCall map[string]string
 }
 
 // OpenAlerts is how many alerts of one team and severity are in one state.
@@ -58,7 +61,7 @@ type StateCollector struct {
 	maxAge  time.Duration
 	now     func() time.Time
 
-	up, duration, pending, oldest, open, covered *prometheus.Desc
+	up, duration, pending, oldest, open, covered, onCall *prometheus.Desc
 
 	mu sync.Mutex
 	// state is the last read and readAt when it was made; ok is whether it
@@ -83,7 +86,7 @@ func NewStateCollector(logger *slog.Logger, read func(context.Context) (State, e
 	return &StateCollector{
 		read: read, logger: logger, timeout: StateTimeout, maxAge: StateMaxAge, now: time.Now,
 		up: Desc(StateUp), duration: Desc(StateReadDuration), pending: Desc(NotificationsPending), oldest: Desc(NotificationsOldest),
-		open: Desc(AlertsOpen), covered: Desc(ScheduleCovered),
+		open: Desc(AlertsOpen), covered: Desc(ScheduleCovered), onCall: Desc(ScheduleOnCall),
 	}
 }
 
@@ -100,6 +103,7 @@ func (c *StateCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.oldest
 	ch <- c.open
 	ch <- c.covered
+	ch <- c.onCall
 }
 
 // Collect implements prometheus.Collector.
@@ -132,6 +136,9 @@ func (c *StateCollector) Collect(ch chan<- prometheus.Metric) {
 			value = 1
 		}
 		ch <- prometheus.MustNewConstMetric(c.covered, prometheus.GaugeValue, value, schedule)
+	}
+	for schedule, user := range c.state.OnCall {
+		ch <- prometheus.MustNewConstMetric(c.onCall, prometheus.GaugeValue, 1, schedule, user)
 	}
 }
 

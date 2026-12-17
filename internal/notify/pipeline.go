@@ -74,6 +74,8 @@ type Pipeline struct {
 	// people resolves the people targets of escalation steps. It holds nil
 	// until SetPeople is called.
 	people atomic.Pointer[People]
+	// onPage is told about every page to a person; see OnPage.
+	onPage atomic.Pointer[func(Page)]
 	// integrations names the integrations of the configuration, by
 	// identifier, for the labels of the metrics.
 	integrations atomic.Pointer[map[string]Via]
