@@ -95,7 +95,7 @@ export function ShiftCalendar({ schedule }: { schedule: string }) {
           </div>
           <p className="hint">
             <span className="legend legend-recorded" aria-hidden="true" /> On record <span className="legend legend-planned" aria-hidden="true" /> Planned{" "}
-            <span className="legend legend-override" aria-hidden="true" /> Override. The line is now.
+            <span className="legend legend-override" aria-hidden="true" /> Override or swap. The line is now.
           </p>
           {all.length === 0 ? (
             <p className="muted">Nobody is on call in these weeks.</p>
@@ -124,7 +124,7 @@ function ShiftList({ shifts, now }: { shifts: Shift[]; now: Date }) {
             </span>
             <span className="row">
               {current && <span className="badge status-acknowledged">Now</span>}
-              {shift.kind === "override" && <span className="badge status-snoozed">Override</span>}
+              {shift.kind === "override" && <span className="badge status-snoozed">{shift.swap_id === undefined ? "Override" : "Swap"}</span>}
               <span className="muted">{shift.planned ? "Planned" : "On record"}</span>
             </span>
           </li>

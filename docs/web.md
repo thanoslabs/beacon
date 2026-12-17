@@ -28,7 +28,7 @@ The page offers the ways to sign in that the configuration has ([[access]]): the
 | Alerts | The alerts, newest first, with filters for state, severity and team, and the buttons to acknowledge, snooze and resolve |
 | An alert | What it says (labels, annotations, links), what routing decided for it, its group, and its timeline, with the same buttons |
 | On call | Who is on call now, for every schedule, team by team |
-| A schedule | Who is on call, the shifts of four weeks at a time, past and to come, its overrides, with the ways to add and remove one, and the rotation as the files define it |
+| A schedule | Who is on call, the shifts of four weeks at a time, past and to come, its overrides and swaps, with the ways to add, offer, accept and cancel, and the rotation as the files define it |
 | Silences | The silences in force and to come, and on request the expired ones; a form for a new one, with a preview of the open alerts it matches; and the way to expire one |
 | Escalation policies | Each policy step by step: whom it notifies, how long it waits, how often it starts again |
 | Routing | The rules in the order they are tried, with their conditions, team, service, policy and grouping, and the default route |
@@ -78,7 +78,15 @@ An override puts someone on call for a period in place of whoever the rotation h
 
 **Add an override** asks who covers, when it ends, and optionally when it starts (now, when left empty) and why. The times are typed in the zone of your device. Beacon checks the request, and what it refuses is said in the dialog, at the field at fault. **Remove** asks first, because it changes who is on call: an override in force ends at once, and whoever is beneath takes over, an earlier override or else the rotation.
 
-Members and admins alike add and remove overrides, for themselves and for others. Who is on call, the calendar and the on-call page follow at once.
+Members and admins alike add and remove overrides, for themselves and for others. Who is on call, the calendar and the on-call page follow at once. An override that is one side of a swap has no **Remove**: cancel the swap.
+
+### Swaps
+
+Above the overrides, the page lists the shifts that are offered and the swaps that were accepted ([[shift-swaps]]). **Offer a shift** lists your shifts to come; take one whole or change its times to offer a part, choose one member or all, and tick the box to take a shift in return between two dates. **Accept** shows what you take on, and, when the offer allows it, lets you give a shift of yours that lies inside those dates and begins at least 24 hours later.
+
+![Offering a shift](images/web/swap-light.png)
+
+The buttons are those that the API lists for you (`actions`), so they differ from person to person: only a member of the rotation sees **Accept**, and only the two people of a swap see **Cancel**. When somebody gave you a shift in return, a notice at the top of the page says when you are on call because of it, until you pass it on. Beacon sends no message about swaps.
 
 ## Silences
 

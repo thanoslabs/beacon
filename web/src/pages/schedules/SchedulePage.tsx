@@ -6,6 +6,7 @@ import { OnCallNowLine } from "./OnCall";
 import { Overrides } from "./Overrides";
 import { usePersonName, useSchedule, type Schedule } from "./queries";
 import { ShiftCalendar } from "./ShiftCalendar";
+import { ReturnShifts, Swaps } from "./Swaps";
 
 type Rotation = Schedule["rotation"];
 
@@ -52,6 +53,8 @@ export function SchedulePage() {
         </p>
       )}
 
+      <ReturnShifts schedule={data.name} />
+
       <section className="card" aria-labelledby="schedule-now">
         <div className="card-body stack-small">
           <h2 id="schedule-now">On call now</h2>
@@ -66,6 +69,13 @@ export function SchedulePage() {
         <div className="card-body stack-small">
           <h2 id="schedule-shifts">Shifts</h2>
           <ShiftCalendar schedule={data.name} />
+        </div>
+      </section>
+
+      <section className="card" aria-labelledby="schedule-swaps">
+        <div className="card-body stack-small">
+          <h2 id="schedule-swaps">Swaps</h2>
+          <Swaps schedule={data} />
         </div>
       </section>
 
