@@ -302,7 +302,7 @@ schedules:
   - {name: primary, team: platform, time_zone: UTC, rotation: {members: [ada@example.com], shift_length: 1d, handoff: {time: "09:00"}}}
 escalation_policies:
   - name: default
-    steps: [{notify: [{schedule: primary}, {team: shop}, {user: ken@example.com}], timeout: 1h}]
+    steps: [{notify: [{schedule: primary}, {team: shop}, {user: Ken@Example.com}], timeout: 1h}]
 routing:
   group_wait: 0s
   default: {escalation_policy: default}

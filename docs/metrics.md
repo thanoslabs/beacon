@@ -113,7 +113,7 @@ max by (schedule, user) (beacon_schedule_on_call)
 
 `increase()` does not see a series that first appears with a `1`. So each scrape gives a `0` to everyone who can be paged, for every team of the configuration and for `none`, and every severity: whoever is on call, the members of teams that an escalation policy notifies, and the users it names.
 
-`increase()` can still miss a page that comes before Prometheus has scraped the `0` from the replica that sends it. That is possible for about one scrape interval after a replica starts, and after someone can be paged for the first time: they sign in, join such a team, go on call at a handoff or through an override, or a reload names them. It can also miss the first page for a group whose team has left the configuration, which counts as `other`.
+`increase()` can still miss a page that comes before Prometheus has scraped the `0` from the replica that sends it. That is possible for up to about two scrape intervals after a replica starts, and after someone can be paged for the first time: they sign in, join such a team, go on call at a handoff or through an override, or a reload names them. It can also miss the first page for a group whose team has left the configuration, which counts as `other`.
 
 ## Several replicas
 

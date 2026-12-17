@@ -94,7 +94,7 @@ func newLiveNames(cfg config.Config, rows map[provision.Kind]map[string]string) 
 					live.teams = append(live.teams, rows[provision.Teams][target.Team])
 				}
 				if target.User != "" {
-					live.users = append(live.users, target.User)
+					live.users = append(live.users, config.NormalizeEmail(target.User))
 				}
 			}
 		}
