@@ -245,9 +245,11 @@ func (s *Syncer) claim(ctx context.Context, g Group) (*claim, error) {
 		}
 		c := claim{until: now.Add(claimFor).Truncate(time.Microsecond), members: members, attempts: attempts + 1}
 		// Until Slack has confirmed the change, nobody knows who is in the
-		// group: a request that seemed to fail may have been carried out.
-		if _, err := tx.Exec(ctx, `UPDATE slack_user_groups SET members = NULL, refused = NULL, confirm_at = NULL, claimed_until = $3, attempts = $4 WHERE integration_id = $1 AND group_id = $2`,
-			g.IntegrationID, g.ID, c.until, c.attempts); err != nil {
+		// group: a request that seemed to fail may have been carried out. An
+		// extra send that was still to come is owed for the new members too.
+		if _, err := tx.Exec(ctx, `UPDATE slack_user_groups SET members = NULL, refused = NULL, unsure = unsure OR COALESCE(confirm_at > $5, false), confirm_at = NULL, claimed_until = $3, attempts = $4
+			WHERE integration_id = $1 AND group_id = $2`,
+			g.IntegrationID, g.ID, c.until, c.attempts, now); err != nil {
 			return fmt.Errorf("claim the user group: %w", err)
 		}
 		out = &c

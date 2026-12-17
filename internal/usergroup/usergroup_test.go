@@ -324,6 +324,33 @@ func TestOldRequestDoesNotHaveTheLastWord(t *testing.T) {
 	f.counted(2, 1, 0)
 }
 
+// TestExtraSendFollowsWhoIsOnCall: somebody else takes over while the members
+// are still to be sent once more. The old request can undo that change too,
+// so the new members are sent once more in their place.
+func TestExtraSendFollowsWhoIsOnCall(t *testing.T) {
+	f := newFixture(t)
+	f.link("ada", "grace")
+	c := &scripted{answer: func([]string) error { return context.DeadlineExceeded }}
+	f.at(begin.AddDate(0, 0, 1).Add(-5 * time.Second))
+	f.apply(f.planWith(c, "primary"))
+	f.asked(c, "the request for Ada times out", "U0ADA")
+	c.answer = func([]string) error { return nil }
+	f.after(10 * time.Second)
+	f.asked(c, "Grace has taken over", "U0ADA", "U0GRACE")
+	f.after(time.Minute)
+	if _, err := f.schedules.CreateOverride(context.Background(), schedule.NewOverride{Schedule: "primary", User: "ada@example.com", StartsAt: f.clock(), EndsAt: f.clock().Add(3 * time.Hour)},
+		access.Principal{UserID: f.users["ada"]}); err != nil {
+		t.Fatal(err)
+	}
+	f.asked(c, "Ada covers", "U0ADA", "U0GRACE", "U0ADA")
+	f.after(119 * time.Second)
+	f.asked(c, "a little later", "U0ADA", "U0GRACE", "U0ADA")
+	f.after(time.Second)
+	f.asked(c, "once more", "U0ADA", "U0GRACE", "U0ADA", "U0ADA")
+	f.after(time.Hour)
+	f.asked(c, "and that is all", "U0ADA", "U0GRACE", "U0ADA", "U0ADA")
+}
+
 // TestReplicaThatStalls: one replica claims the group, and hangs until
 // another has set it.
 func TestReplicaThatStalls(t *testing.T) {
