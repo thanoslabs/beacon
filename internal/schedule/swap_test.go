@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/thanoslabs/beacon/internal/access"
 	"github.com/thanoslabs/beacon/internal/schedule"
 )
@@ -38,7 +40,7 @@ func (f *fixture) accept(who, id string, in *schedule.Period) schedule.Swap {
 
 func (f *fixture) cancelSwap(who, id string) schedule.Swap {
 	f.t.Helper()
-	w, err := f.store.CancelSwap(context.Background(), "primary", id, f.as(who))
+	w, _, err := f.store.CancelSwap(context.Background(), "primary", id, f.as(who))
 	if err != nil {
 		f.t.Fatalf("CancelSwap: %v", err)
 	}
@@ -177,9 +179,9 @@ func TestCancelSwap(t *testing.T) {
 		in := period(day(6, 9, 0), day(7, 9, 0))
 		w := f.offer(ada, schedule.NewSwap{Period: period(day(5, 9, 0), day(6, 9, 0)), ReturnWithin: &within})
 		f.accept(grace, w.ID, &in)
-		_, err := f.store.CancelSwap(context.Background(), "primary", w.ID, f.as(linus))
+		_, _, err := f.store.CancelSwap(context.Background(), "primary", w.ID, f.as(linus))
 		f.refused("a third person cancels", err, false)
-		_, err = f.store.CancelSwap(context.Background(), "primary", w.ID, access.Principal{TokenID: f.token("bot")})
+		_, _, err = f.store.CancelSwap(context.Background(), "primary", w.ID, access.Principal{TokenID: f.token("bot")})
 		f.refused("a token cancels", err, false)
 
 		f.advance(day(5, 8, 59))
@@ -203,9 +205,9 @@ func TestCancelSwap(t *testing.T) {
 func TestSwapThatHasBegunStays(t *testing.T) {
 	f := started(t)
 	within := period(day(3, 0, 0), day(9, 0, 0))
-	// Linus takes Ada's 5th, which is later, for his own 4th.
-	in := period(day(4, 9, 0), day(5, 9, 0))
-	w := f.offer(ada, schedule.NewSwap{Period: period(day(5, 9, 0), day(6, 9, 0)), ReturnWithin: &within})
+	// Linus takes Ada's 8th, which is later, for his own 7th.
+	in := period(day(7, 9, 0), day(8, 9, 0))
+	w := f.offer(ada, schedule.NewSwap{Period: period(day(8, 9, 0), day(9, 9, 0)), ReturnWithin: &within})
 	f.accept(linus, w.ID, &in)
 	overrides, err := f.store.Overrides(context.Background(), "primary", false)
 	if err != nil || len(overrides) != 2 {
@@ -220,28 +222,28 @@ func TestSwapThatHasBegunStays(t *testing.T) {
 		}
 	}
 	remove("before the swap")
-	f.advance(day(4, 9, 0))
+	f.advance(day(7, 9, 0))
 	if got := f.onCall("primary"); got != "ada" {
 		t.Errorf("%s is on call, want ada in return", got)
 	}
 	remove("during the return")
 	for _, who := range []string{ada, linus} {
-		_, err := f.store.CancelSwap(context.Background(), "primary", w.ID, f.as(who))
+		_, _, err := f.store.CancelSwap(context.Background(), "primary", w.ID, f.as(who))
 		f.refused(who+" cancels a swap that has begun", err, true)
 		equal(t, "what "+who+" may do", f.actions(who, w.ID), nil)
 	}
 	// An override on top is the way out.
-	f.override(grace, day(5, 9, 0), day(5, 12, 0))
-	f.advance(day(5, 9, 0))
+	f.override(grace, day(8, 9, 0), day(8, 12, 0))
+	f.advance(day(8, 9, 0))
 	if got := f.onCall("primary"); got != "grace" {
 		t.Errorf("%s is on call, want grace", got)
 	}
-	f.advance(day(5, 12, 0))
+	f.advance(day(8, 12, 0))
 	if got := f.onCall("primary"); got != "linus" {
 		t.Errorf("%s is on call, want linus", got)
 	}
 	// Removing an override that is over is no change, as ever.
-	f.advance(day(6, 9, 0))
+	f.advance(day(9, 9, 0))
 	if _, err := f.store.CancelOverride(context.Background(), "primary", overrides[0].ID); err != nil {
 		t.Errorf("removing an override that is over: %v", err)
 	}
@@ -254,7 +256,7 @@ func TestOffersThatAreWithdrawnOrRunOut(t *testing.T) {
 	w := f.offer(ada, schedule.NewSwap{Period: shift})
 	_, err := f.store.OfferSwap(context.Background(), schedule.NewSwap{Schedule: "primary", Period: period(day(5, 12, 0), day(5, 13, 0))}, f.as(ada))
 	f.refused("the same time twice", err, true)
-	_, err = f.store.CancelSwap(context.Background(), "primary", w.ID, f.as(grace))
+	_, _, err = f.store.CancelSwap(context.Background(), "primary", w.ID, f.as(grace))
 	f.refused("cancelling an offer to everyone that is not one's own", err, false)
 	f.cancelSwap(ada, w.ID)
 	_, err = f.store.AcceptSwap(context.Background(), "primary", w.ID, nil, f.as(grace))
@@ -269,14 +271,19 @@ func TestOffersThatAreWithdrawnOrRunOut(t *testing.T) {
 	if w = f.cancelSwap(grace, w.ID); *w.CancelledBy != grace {
 		t.Errorf("declined = %+v", w)
 	}
-	// Once more, as when the answer to the first time was lost.
-	f.cancelSwap(grace, w.ID)
+	// Once more, as when the answer to the first time was lost, and by the
+	// other person. Neither changes who cancelled it.
+	for _, who := range []string{grace, ada} {
+		if w, changed, err := f.store.CancelSwap(context.Background(), "primary", w.ID, f.as(who)); err != nil || changed || *w.CancelledBy != grace {
+			t.Errorf("%s cancels again: %+v, changed %v, %v", who, w, changed, err)
+		}
+	}
 
 	w = f.offer(ada, schedule.NewSwap{Period: shift})
 	f.advance(day(5, 9, 0))
 	_, err = f.store.AcceptSwap(context.Background(), "primary", w.ID, nil, f.as(grace))
 	f.refused("accepting a shift that has begun", err, true)
-	_, err = f.store.CancelSwap(context.Background(), "primary", w.ID, f.as(ada))
+	_, _, err = f.store.CancelSwap(context.Background(), "primary", w.ID, f.as(ada))
 	f.refused("cancelling an offer whose time has come", err, true)
 	swaps, err := f.store.Swaps(context.Background(), "primary", true, f.as(ada))
 	if err != nil || len(swaps) != 3 {
@@ -430,7 +437,7 @@ func TestAnOfferIsAcceptedOnce(t *testing.T) {
 		}
 		store, as := f.restart(), f.as(ada)
 		wg.Go(func() {
-			if _, err := store.CancelSwap(context.Background(), "primary", w.ID, as); err != nil {
+			if _, _, err := store.CancelSwap(context.Background(), "primary", w.ID, as); err != nil {
 				t.Errorf("CancelSwap: %v", err)
 			}
 		})
@@ -442,6 +449,303 @@ func TestAnOfferIsAcceptedOnce(t *testing.T) {
 		if accepted > 1 || all != accepted || inForce != 0 {
 			t.Errorf("accepted %d times, with %d overrides of which %d hold after the swap was cancelled", accepted, all, inForce)
 		}
+	}
+}
+
+// TestReturnLeavesTimeToSeeIt: nobody tells whoever offered about a shift in
+// return, so it begins a day after the acceptance at the earliest.
+func TestReturnLeavesTimeToSeeIt(t *testing.T) {
+	f := started(t)
+	within := period(day(3, 0, 0), day(20, 0, 0))
+	w := f.offer(ada, schedule.NewSwap{Period: period(day(5, 9, 0), day(6, 9, 0)), ReturnWithin: &within})
+	in := period(day(4, 9, 59), day(5, 9, 0))
+	_, err := f.store.AcceptSwap(context.Background(), "primary", w.ID, &in, f.as(linus))
+	var bad *schedule.Error
+	if !errors.As(err, &bad) || bad.Field != "return.starts_at" {
+		t.Errorf("a return in less than a day: %v", err)
+	}
+	in = period(day(4, 10, 0), day(5, 9, 0))
+	f.accept(linus, w.ID, &in)
+}
+
+// TestReturnToSomebodyWhoLeftTheRotation is refused. They can still give
+// their shift away.
+func TestReturnToSomebodyWhoLeftTheRotation(t *testing.T) {
+	f := started(t)
+	f.override(ada, day(10, 9, 0), day(11, 9, 0))
+	within := period(day(3, 0, 0), day(20, 0, 0))
+	w := f.offer(ada, schedule.NewSwap{Period: period(day(10, 9, 0), day(11, 9, 0)), ReturnWithin: &within})
+	f.apply(rota("primary", "UTC", grace, linus))
+	f.advance(day(4, 10, 0))
+	in := period(day(6, 9, 0), day(7, 9, 0))
+	who := grace
+	if strings.HasPrefix(f.timeline(in.StartsAt, in.EndsAt)[0], "linus") {
+		who = linus
+	}
+	_, err := f.store.AcceptSwap(context.Background(), "primary", w.ID, &in, f.as(who))
+	f.refused("a return to somebody who left", err, true)
+	f.accept(who, w.ID, nil)
+}
+
+// TestSwapThatWasPassedOn: what a swap gave was given on in a later swap.
+// The first can then not be cancelled, because one side of it would stay
+// with the third person. Once the later one is cancelled it can be again.
+func TestSwapThatWasPassedOn(t *testing.T) {
+	first, back := period(day(5, 9, 0), day(6, 9, 0)), period(day(6, 9, 0), day(7, 9, 0))
+	for name, tc := range map[string]struct {
+		giver string
+		on    schedule.Period
+	}{
+		"the shift":          {grace, first},
+		"part of the shift":  {grace, period(day(5, 20, 0), day(5, 22, 0))},
+		"the return":         {ada, back},
+		"part of the return": {ada, period(day(6, 20, 0), day(7, 9, 0))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := started(t)
+			before := f.timeline(day(4, 10, 0), day(9, 9, 0))
+			within := period(day(3, 0, 0), day(20, 0, 0))
+			w := f.offer(ada, schedule.NewSwap{Period: first, ReturnWithin: &within})
+			f.accept(grace, w.ID, &back)
+			swapped := f.timeline(day(4, 10, 0), day(9, 9, 0))
+			later := f.offer(tc.giver, schedule.NewSwap{Period: tc.on})
+			equal(t, "what Ada may do while it is only offered", f.actions(ada, w.ID), []string{"cancel"})
+			f.accept(linus, later.ID, nil)
+			passed := f.timeline(day(4, 10, 0), day(9, 9, 0))
+			for _, who := range []string{ada, grace} {
+				equal(t, "what "+who+" may do", f.actions(who, w.ID), nil)
+				_, _, err := f.store.CancelSwap(context.Background(), "primary", w.ID, f.as(who))
+				f.refused(who+" cancels the first", err, true)
+			}
+			equal(t, "the plan", f.timeline(day(4, 10, 0), day(9, 9, 0)), passed)
+			f.cancelSwap(linus, later.ID)
+			equal(t, "the plan without the later swap", f.timeline(day(4, 10, 0), day(9, 9, 0)), swapped)
+			f.cancelSwap(ada, w.ID)
+			equal(t, "the plan without either", f.timeline(day(4, 10, 0), day(9, 9, 0)), before)
+		})
+	}
+}
+
+// TestOverrideOnTopDoesNotKeepASwap: an override that belongs to no swap
+// stays when the swap beneath it is cancelled.
+func TestOverrideOnTopDoesNotKeepASwap(t *testing.T) {
+	f := started(t)
+	w := f.offer(ada, schedule.NewSwap{Period: period(day(5, 9, 0), day(6, 9, 0))})
+	f.accept(grace, w.ID, nil)
+	f.override(linus, day(5, 9, 0), day(5, 12, 0))
+	f.cancelSwap(ada, w.ID)
+	f.advance(day(5, 9, 0))
+	if got := f.onCall("primary"); got != "linus" {
+		t.Errorf("%s is on call, want linus", got)
+	}
+	f.advance(day(5, 12, 0))
+	if got := f.onCall("primary"); got != "ada" {
+		t.Errorf("%s is on call, want ada", got)
+	}
+}
+
+// TestSwapsOfARemovedSchedule end with it, and do not come back with it.
+func TestSwapsOfARemovedSchedule(t *testing.T) {
+	f := started(t)
+	ctx := context.Background()
+	begun := f.offer(ada, schedule.NewSwap{Period: period(day(5, 9, 0), day(6, 9, 0)), ReturnWithin: &schedule.Period{StartsAt: day(6, 0, 0), EndsAt: day(8, 0, 0)}})
+	in := period(day(6, 9, 0), day(7, 9, 0))
+	f.accept(grace, begun.ID, &in)
+	f.advance(day(5, 10, 0))
+	accepted := f.offer(linus, schedule.NewSwap{Period: period(day(7, 9, 0), day(8, 9, 0))})
+	f.accept(grace, accepted.ID, nil)
+	open := f.offer(ada, schedule.NewSwap{Period: period(day(8, 9, 0), day(9, 9, 0))})
+
+	f.apply()
+	f.apply(rota("primary", "UTC", ada, grace, linus))
+	swaps, err := f.store.Swaps(ctx, "primary", false, f.as(ada))
+	if err != nil || len(swaps) != 0 {
+		t.Errorf("swaps to come = %+v, %v; want none", swaps, err)
+	}
+	all, err := f.store.Swaps(ctx, "primary", true, f.as(ada))
+	if err != nil || len(all) != 3 {
+		t.Fatalf("swaps on record = %+v, %v", all, err)
+	}
+	for _, w := range all {
+		switch w.ID {
+		case begun.ID:
+			if w.State != schedule.SwapAccepted || w.CancelledAt != nil {
+				t.Errorf("the swap that had begun = %+v", w)
+			}
+		case accepted.ID, open.ID:
+			if w.State != schedule.SwapCancelled || w.CancelledBy != nil || !w.CancelledAt.Equal(day(5, 10, 0)) || len(w.Actions) != 0 {
+				t.Errorf("the swap that had not = %+v", w)
+			}
+		}
+	}
+	_, err = f.store.AcceptSwap(ctx, "primary", open.ID, nil, f.as(grace))
+	f.refused("accepting an offer of the schedule that was removed", err, true)
+}
+
+// holdOverrides is somebody in the middle of a change of the overrides of
+// the primary schedule. release ends it.
+func (f *fixture) holdOverrides() (release func()) {
+	f.t.Helper()
+	ctx := context.Background()
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('schedule_overrides:' || $1, 0))`, f.ids["primary"]); err != nil {
+		f.t.Fatal(err)
+	}
+	return func() {
+		f.t.Helper()
+		if err := tx.Commit(ctx); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+// apart is another replica, with connections of its own: requests that wait
+// for a lock hold one each, and a small pool would have none left.
+func (f *fixture) apart() *schedule.Store {
+	f.t.Helper()
+	pool, err := pgxpool.NewWithConfig(context.Background(), f.pool.Config())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(pool.Close)
+	store := schedule.NewStore(pool)
+	store.SetClock(f.clock.Now)
+	return store
+}
+
+// waits returns once so many wait for an advisory lock.
+func (f *fixture) waits(want int) {
+	f.t.Helper()
+	for range 1000 {
+		var n int
+		if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'`).Scan(&n); err != nil {
+			f.t.Fatal(err)
+		}
+		if n >= want {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	f.t.Fatal("not enough wait for the lock")
+}
+
+// TestSwapThatWaitedPastTheBeginning: a request that waits for another while
+// the shift begins finds that it has begun.
+func TestSwapThatWaitedPastTheBeginning(t *testing.T) {
+	shift := period(day(5, 9, 0), day(6, 9, 0))
+	for name, request := range map[string]func(f *fixture, id string) error{
+		"offer": func(f *fixture, _ string) error {
+			_, err := f.store.OfferSwap(context.Background(), schedule.NewSwap{Schedule: "primary", Period: shift}, f.as(ada))
+			return err
+		},
+		"accept": func(f *fixture, id string) error {
+			_, err := f.store.AcceptSwap(context.Background(), "primary", id, nil, f.as(grace))
+			return err
+		},
+		"cancel": func(f *fixture, id string) error {
+			_, _, err := f.store.CancelSwap(context.Background(), "primary", id, f.as(ada))
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := started(t)
+			var id string
+			if name != "offer" {
+				id = f.offer(ada, schedule.NewSwap{Period: shift}).ID
+			}
+			if name == "cancel" {
+				f.accept(grace, id, nil)
+			}
+			f.as(ada)
+			f.as(grace)
+			f.advance(day(5, 8, 59))
+			release := f.holdOverrides()
+			done := make(chan error, 1)
+			go func() { done <- request(f, id) }()
+			f.waits(1)
+			f.advance(day(5, 9, 1))
+			before := f.onCall("primary")
+			release()
+			err := <-done
+			if name == "offer" {
+				var bad *schedule.Error
+				if !errors.As(err, &bad) || bad.Field != "starts_at" {
+					t.Errorf("offer: %v", err)
+				}
+			} else {
+				f.refused(name, err, true)
+			}
+			if got := f.onCall("primary"); got != before {
+				t.Errorf("%s is on call, and it was %s", got, before)
+			}
+		})
+	}
+}
+
+// TestCancelWithAClockThatIsBehind: the shift is on record, so the swap has
+// begun, whatever the clock of this replica says.
+func TestCancelWithAClockThatIsBehind(t *testing.T) {
+	f := started(t)
+	w := f.offer(ada, schedule.NewSwap{Period: period(day(5, 9, 0), day(6, 9, 0))})
+	f.accept(grace, w.ID, nil)
+	f.advance(day(5, 9, 0))
+	behind := schedule.NewStore(f.pool)
+	behind.SetClock(func() time.Time { return day(5, 9, 0).Add(-time.Second) })
+	_, _, err := behind.CancelSwap(context.Background(), "primary", w.ID, f.as(ada))
+	f.refused("cancel", err, true)
+	if got := f.onCall("primary"); got != "grace" {
+		t.Errorf("%s is on call, want grace", got)
+	}
+}
+
+// TestScheduleIsRemovedWhileSomebodyChangesIt: the configuration waits for
+// whoever is changing the overrides, and whoever comes after finds no
+// schedule. Nobody who pages waits for either.
+func TestScheduleIsRemovedWhileSomebodyChangesIt(t *testing.T) {
+	f := started(t)
+	primary, other := rota("primary", "UTC", ada, grace, linus), rota("other", "UTC", linus, ada)
+	f.apply(primary, other)
+	ctx := context.Background()
+	w := f.offer(ada, schedule.NewSwap{Period: period(day(5, 9, 0), day(6, 9, 0))})
+	asGrace, asAda := f.as(grace), f.as(ada)
+	id := f.ids["other"]
+	release := f.holdOverrides()
+	// Both found the schedule, and wait while it leaves the configuration.
+	replica := f.apart()
+	late := make(chan error, 2)
+	go func() {
+		_, err := replica.AcceptSwap(ctx, "primary", w.ID, nil, asGrace)
+		late <- err
+	}()
+	go func() {
+		_, err := replica.CreateOverride(ctx, schedule.NewOverride{Schedule: "primary", User: ada, EndsAt: day(9, 0, 0)}, asAda)
+		late <- err
+	}()
+	f.waits(2)
+	applied := make(chan struct{})
+	go func() { defer close(applied); f.applyWith(replica, other) }()
+	f.waits(3)
+	short, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if on, err := f.store.OnCall(short, f.pool, id); err != nil || on.Email != linus {
+		t.Errorf("OnCall of the other schedule = %+v, %v while the configuration waits", on, err)
+	}
+	if _, err := f.store.Advance(short); err != nil {
+		t.Errorf("Advance while the configuration waits: %v", err)
+	}
+	release()
+	<-applied
+	for range 2 {
+		if err := <-late; !errors.Is(err, schedule.ErrNotFound) {
+			t.Errorf("a change of a schedule that was removed: %v", err)
+		}
+	}
+	var n int
+	if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM schedule_overrides WHERE cancelled_at IS NULL`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d overrides of the removed schedule hold, %v", n, err)
 	}
 }
 

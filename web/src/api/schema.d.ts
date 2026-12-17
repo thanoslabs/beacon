@@ -2378,7 +2378,7 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        /** @description Time of one's own that the other takes over, inside return_within */
+                        /** @description Time of one's own that the other takes over, inside return_within and at least 24 hours from now */
                         return?: {
                             /** Format: date-time */
                             starts_at: string;
@@ -2711,6 +2711,7 @@ export interface components {
                 /** Format: date-time */
                 ends_at: string;
             } | null;
+            /** @description Who cancelled it. Null with a cancelled_at when the configuration ended it, because the schedule was removed. */
             cancelled_by: string | null;
             /** Format: date-time */
             cancelled_at: string | null;

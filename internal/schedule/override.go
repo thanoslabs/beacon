@@ -181,11 +181,8 @@ func (s *Store) CreateOverride(ctx context.Context, n NewOverride, by access.Pri
 
 	var out Override
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		scheduleID, err := findSchedule(ctx, tx, n.Schedule)
+		scheduleID, err := lockSchedule(ctx, tx, n.Schedule)
 		if err != nil {
-			return err
-		}
-		if err := lockOverrides(ctx, tx, scheduleID); err != nil {
 			return err
 		}
 		email := config.NormalizeEmail(n.User)
@@ -238,11 +235,8 @@ func (s *Store) CancelOverride(ctx context.Context, scheduleName, id string) (Ov
 	now := s.now()
 	var out Override
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
-		scheduleID, err := findSchedule(ctx, tx, scheduleName)
+		scheduleID, err := lockSchedule(ctx, tx, scheduleName)
 		if err != nil {
-			return err
-		}
-		if err := lockOverrides(ctx, tx, scheduleID); err != nil {
 			return err
 		}
 		var swap bool

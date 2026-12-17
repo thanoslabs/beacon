@@ -19,6 +19,8 @@ interface Period {
 const offerDays = 26 * 7;
 // The API answers at most a year of shifts at once.
 const mostDays = 365;
+// A shift in return begins this long after the acceptance at the earliest.
+const returnNotice = 24 * 60 * 60 * 1000;
 
 function useSwaps(schedule: string) {
   return useQuery({
@@ -35,20 +37,32 @@ function useSwaps(schedule: string) {
 export function ReturnShifts({ schedule }: { schedule: string }) {
   const me = useSession();
   const swaps = useSwaps(schedule);
+  const given = (swaps.data?.swaps ?? []).filter((swap) => swap.state === "accepted" && swap.offered_by === me.email && swap.return !== null);
+  return given.length > 0 && <GivenShifts schedule={schedule} swaps={given} />;
+}
+
+/**
+ * The shifts say who is on call in the end: whoever got one in return may
+ * have passed it on since, or a part of it.
+ */
+function GivenShifts({ schedule, swaps }: { schedule: string; swaps: Swap[] }) {
   const nameOf = usePersonName();
   const now = useNow();
-  const given = (swaps.data?.swaps ?? []).filter((swap) => swap.state === "accepted" && swap.offered_by === me.email && swap.return !== null && new Date(swap.return.ends_at) > now);
-  return given.map(
-    (swap) =>
-      swap.return !== null && (
-        <p key={swap.id} className="notice notice-warning">
+  const { mine } = useMyShifts(schedule, (from) => addDays(from, mostDays));
+  return mine.map((shift) => {
+    const swap = swaps.find((one) => one.id === shift.swap_id);
+    return (
+      swap !== undefined &&
+      new Date(shift.ends_at) > now && (
+        <p key={shift.starts_at} className="notice notice-warning">
           <span>
-            <strong>You are on call in return</strong> from <Time value={swap.return.starts_at} /> to <Time value={swap.return.ends_at} />. {nameOf(swap.accepted_by ?? "")} accepted your
-            shift of <Time value={swap.starts_at} /> and gave you this one.
+            <strong>You are on call in return</strong> from <Time value={shift.starts_at} /> to <Time value={shift.ends_at} />. {nameOf(swap.accepted_by ?? "")} accepted your shift of{" "}
+            <Time value={swap.starts_at} /> and gave you this one.
           </span>
         </p>
-      ),
-  );
+      )
+    );
+  });
 }
 
 /** The open offers and the accepted swaps of a schedule, and what the viewer may do about them. */
@@ -138,15 +152,16 @@ function SwapRow({ swap, onAccept, onCancel }: { swap: Swap; onAccept: () => voi
   );
 }
 
-/** Cancelling is three things to the people who do it. */
+/** Cancelling is three things to the people who do it. tell is who should hear of it. */
 function cancelWords(swap: Swap, me: string | null | undefined) {
+  const mine = swap.offered_by === me;
   if (swap.state === "accepted") {
-    return { button: "Cancel", title: "Cancel this swap?", confirm: "Cancel the swap", text: "Both sides of the swap are undone: whoever was on call for these shifts before is on call again." };
+    return { button: "Cancel", title: "Cancel this swap?", confirm: "Cancel the swap", tell: mine ? swap.accepted_by : swap.offered_by, text: "Both sides of the swap are undone, and the schedule is as if it had never been made. An override that lies on top of it stays in force." };
   }
-  if (swap.offered_by === me) {
-    return { button: "Withdraw", title: "Withdraw this offer?", confirm: "Withdraw the offer", text: "Nobody can accept the shift any more. It stays yours." };
+  if (mine) {
+    return { button: "Withdraw", title: "Withdraw this offer?", confirm: "Withdraw the offer", tell: swap.offered_to, text: "Nobody can accept the shift any more. It stays yours." };
   }
-  return { button: "Turn down", title: "Turn down this shift?", confirm: "Turn it down", text: "The offer ends. The shift stays with whoever offered it." };
+  return { button: "Turn down", title: "Turn down this shift?", confirm: "Turn it down", tell: swap.offered_by, text: "The offer ends. The shift stays with whoever offered it." };
 }
 
 /** Part of a shift, as typed: the fields hold times on the device's clock. */
@@ -168,16 +183,21 @@ function periodOf({ shift, starts, ends }: Part) {
   };
 }
 
-/** The shifts of whoever is signed in that have not begun, up to a moment. */
-function useOwnShifts(schedule: string, until: (now: Date) => Date) {
+/** The shifts of whoever is signed in from now on, up to a moment. */
+function useMyShifts(schedule: string, until: (now: Date) => Date) {
   const me = useSession();
   const [range] = useState(() => {
     const now = new Date();
     return { from: now, to: until(now) };
   });
   const shifts = useShifts(schedule, range.from, range.to);
-  const own = (shifts.data?.shifts ?? []).filter((shift) => shift.user === me.email && new Date(shift.starts_at) > range.from);
-  return { shifts, own };
+  return { shifts, from: range.from, mine: (shifts.data?.shifts ?? []).filter((shift) => shift.user === me.email) };
+}
+
+/** Those of them that have not begun, which are the ones that can be swapped. */
+function useOwnShifts(schedule: string, until: (now: Date) => Date) {
+  const { shifts, from, mine } = useMyShifts(schedule, until);
+  return { shifts, own: mine.filter((shift) => new Date(shift.starts_at) > from) };
 }
 
 function PartFields({ part, onChange, startsFault, endsFault }: { part: Part; onChange: (part: Part) => void; startsFault: boolean; endsFault: boolean }) {
@@ -305,7 +325,7 @@ function OfferShift({ schedule, onClose }: { schedule: Schedule; onClose: () => 
             {takes && (
               <>
                 <p className="hint" id={ids.within}>
-                  Whoever accepts may give you any shift of theirs that lies inside these dates. It takes effect at once: you are not asked again, and Beacon sends you no message.
+                  Whoever accepts may give you any shift of theirs that lies inside these dates and begins at least 24 hours later. It takes effect at once: you are not asked again, and Beacon sends you no message.
                 </p>
                 <div className="field">
                   <label htmlFor={ids.after}>First day</label>
@@ -341,6 +361,7 @@ function AcceptSwap({ swap, onClose }: { swap: Swap; onClose: () => void }) {
   const nameOf = usePersonName();
   const queryClient = useQueryClient();
   const [part, setPart] = useState<Part | null>(null);
+  const [earliest] = useState(() => new Date(Date.now() + returnNotice));
   const accept = useMutation({
     mutationFn: () =>
       unwrap(
@@ -367,7 +388,12 @@ function AcceptSwap({ swap, onClose }: { swap: Swap; onClose: () => void }) {
         <p>
           You will be on call for {swap.schedule} from <Time value={swap.starts_at} /> to <Time value={swap.ends_at} />. Both of you can cancel until the swap begins.
         </p>
-        {swap.return_within !== null && <ReturnFields schedule={swap.schedule} within={swap.return_within} part={part} onChange={setPart} fault={fault} />}
+        {swap.return_within !== null &&
+          (new Date(swap.return_within.ends_at) > earliest ? (
+            <ReturnFields schedule={swap.schedule} within={swap.return_within} earliest={earliest} part={part} onChange={setPart} fault={fault} />
+          ) : (
+            <p className="muted">It is too late to give a shift in return: the dates for it are over, or will be in 24 hours.</p>
+          ))}
         {accept.isError && <ErrorNotice error={accept.error} />}
         <div className="row">
           <button type="submit" className="button button-primary" disabled={accept.isPending}>
@@ -383,18 +409,18 @@ function AcceptSwap({ swap, onClose }: { swap: Swap; onClose: () => void }) {
 }
 
 /** Which shift of one's own to give in return, of those that the offer has room for. */
-function ReturnFields({ schedule, within, part, onChange, fault }: { schedule: string; within: Period; part: Part | null; onChange: (part: Part | null) => void; fault: string | undefined }) {
+function ReturnFields({ schedule, within, earliest, part, onChange, fault }: { schedule: string; within: Period; earliest: Date; part: Part | null; onChange: (part: Part | null) => void; fault: string | undefined }) {
   const ids = { shift: useId(), within: useId() };
   const { shifts, own } = useOwnShifts(schedule, (now) => {
     const most = addDays(now, mostDays);
     const end = new Date(within.ends_at);
     return end < most ? end : most;
   });
-  // The part of each shift that lies inside the dates.
+  // The part of each shift that lies inside the dates, if it begins late enough.
   const room = own.flatMap((shift) => {
     const starts_at = new Date(shift.starts_at) < new Date(within.starts_at) ? within.starts_at : shift.starts_at;
     const ends_at = new Date(shift.ends_at) > new Date(within.ends_at) ? within.ends_at : shift.ends_at;
-    return new Date(starts_at) < new Date(ends_at) ? [{ ...shift, starts_at, ends_at }] : [];
+    return new Date(starts_at) < new Date(ends_at) && new Date(starts_at) > earliest ? [{ ...shift, starts_at, ends_at }] : [];
   });
   return (
     <>
@@ -415,7 +441,7 @@ function ReturnFields({ schedule, within, part, onChange, fault }: { schedule: s
           <ShiftOptions shifts={room} />
         </select>
         <p className="hint" id={ids.within}>
-          It must lie between <Time value={within.starts_at} /> and <Time value={within.ends_at} />.{shifts.data !== undefined && room.length === 0 && " You have no shift to come there."}
+          It must lie between <Time value={within.starts_at} /> and <Time value={within.ends_at} />, and begin at least 24 hours from now.{shifts.data !== undefined && room.length === 0 && " You have no such shift."}
         </p>
       </div>
       {shifts.isError && <ErrorNotice error={shifts.error} onRetry={() => void shifts.refetch()} />}
@@ -426,6 +452,7 @@ function ReturnFields({ schedule, within, part, onChange, fault }: { schedule: s
 
 function CancelSwap({ swap, onClose }: { swap: Swap; onClose: () => void }) {
   const me = useSession();
+  const nameOf = usePersonName();
   const queryClient = useQueryClient();
   const words = cancelWords(swap, me.email);
   const cancel = useMutation({
@@ -438,6 +465,11 @@ function CancelSwap({ swap, onClose }: { swap: Swap; onClose: () => void }) {
   return (
     <Dialog title={words.title} onClose={onClose}>
       <p>{words.text}</p>
+      {words.tell !== null && (
+        <p>
+          <strong>Let {nameOf(words.tell)} know.</strong> Beacon sends no message about it.
+        </p>
+      )}
       {cancel.isError && <ErrorNotice error={cancel.error} />}
       <div className="row">
         <button type="button" className="button button-primary" disabled={cancel.isPending} onClick={() => cancel.mutate()}>

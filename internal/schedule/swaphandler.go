@@ -167,12 +167,14 @@ func (h *Handler) acceptSwap(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) cancelSwap(w http.ResponseWriter, r *http.Request) {
 	by, _ := access.FromContext(r.Context())
-	swap, err := h.store.CancelSwap(r.Context(), r.PathValue("name"), r.PathValue("id"), by)
+	swap, changed, err := h.store.CancelSwap(r.Context(), r.PathValue("name"), r.PathValue("id"), by)
 	if err != nil {
 		h.failSwap(w, r, "cancel a swap", err)
 		return
 	}
-	h.logSwap(r, "swap cancelled", swap, by)
+	if changed {
+		h.logSwap(r, "swap cancelled", swap, by)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
 }

@@ -24,6 +24,8 @@ CREATE TABLE shift_swaps (
     return_starts_at timestamptz,
     return_ends_at   timestamptz,
 
+    -- cancelled_at without a person means that the configuration ended it:
+    -- the schedule was removed before the swap began.
     cancelled_by     uuid        REFERENCES users (id),
     cancelled_at     timestamptz,
 
@@ -37,7 +39,7 @@ CREATE TABLE shift_swaps (
         -- Nobody gets time in return that they did not agree to.
         AND (return_starts_at IS NULL OR (accepted_by IS NOT NULL AND return_from IS NOT NULL
             AND return_ends_at > return_starts_at AND return_starts_at >= return_from AND return_ends_at <= return_until))),
-    CONSTRAINT shift_swaps_cancelled_check CHECK ((cancelled_by IS NULL) = (cancelled_at IS NULL))
+    CONSTRAINT shift_swaps_cancelled_check CHECK (cancelled_by IS NULL OR cancelled_at IS NOT NULL)
 );
 CREATE INDEX shift_swaps_schedule_idx ON shift_swaps (schedule_id, starts_at) WHERE cancelled_at IS NULL;
 

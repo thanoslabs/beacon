@@ -150,12 +150,22 @@ func (s *Store) Apply(ctx context.Context, schedules []Provisioned) (Applied, er
 			return fmt.Errorf("read the positions of removed schedules: %w", err)
 		}
 		for _, g := range gone {
+			// So that nobody adds an override or accepts a swap behind this.
+			// Whoever holds it is brief and never waits for a position.
+			if err := lockOverrides(ctx, tx, g.id); err != nil {
+				return err
+			}
 			if _, err := tx.Exec(ctx, `UPDATE shifts SET ends_at = GREATEST($2, starts_at) WHERE schedule_id = $1 AND ends_at IS NULL`, g.id, now); err != nil {
 				return fmt.Errorf("close the shift of schedule %q: %w", g.name, err)
 			}
 			// Its overrides end with it: one that has not begun never will.
 			if _, err := tx.Exec(ctx, `UPDATE schedule_overrides SET cancelled_at = $2 WHERE schedule_id = $1 AND cancelled_at IS NULL AND ends_at > $2`, g.id, now); err != nil {
 				return fmt.Errorf("end the overrides of schedule %q: %w", g.name, err)
+			}
+			// So do the offers and the swaps that have not begun. One that has
+			// is history. Nobody cancelled them, so no person is named.
+			if _, err := tx.Exec(ctx, `UPDATE shift_swaps SET cancelled_at = $2 WHERE schedule_id = $1 AND cancelled_at IS NULL AND LEAST(starts_at, return_starts_at) > $2`, g.id, now); err != nil {
+				return fmt.Errorf("end the swaps of schedule %q: %w", g.name, err)
 			}
 			if _, err := tx.Exec(ctx, `DELETE FROM schedule_positions WHERE schedule_id = $1`, g.id); err != nil {
 				return fmt.Errorf("drop the position of schedule %q: %w", g.name, err)

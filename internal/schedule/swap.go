@@ -18,6 +18,11 @@ import (
 // maxListedSwaps bounds how many swaps a list returns.
 const maxListedSwaps = 1000
 
+// returnNotice is how long after an acceptance a shift in return begins at
+// the earliest. Beacon does not tell whoever gets it, so they need the time
+// to look.
+const returnNotice = 24 * time.Hour
+
 var (
 	// ErrSwapNotFound means that the schedule has no swap with the
 	// identifier.
@@ -99,12 +104,20 @@ type Swap struct {
 	// Return is the time that the person who offered takes over.
 	Return *Period `json:"return"`
 
+	// CancelledBy is null when the configuration ended the swap: its
+	// schedule was removed.
 	CancelledBy *string    `json:"cancelled_by"`
 	CancelledAt *time.Time `json:"cancelled_at"`
 
 	State SwapState `json:"state"`
 	// Actions are what whoever asked may do to the swap now.
 	Actions []SwapAction `json:"actions"`
+
+	// recorded says that a side of the swap has a shift on record, and so
+	// has begun whatever the clock of this process says.
+	recorded bool
+	// passedOn says that a later swap hands on some of what this one gave.
+	passedOn bool
 }
 
 // begins returns when the first side of the swap begins.
@@ -150,15 +163,17 @@ func (w Swap) mayAccept(email string, members []string) error {
 // mayCancel says why a person cannot cancel the swap at now, or nil.
 func (w Swap) mayCancel(email string, now time.Time) error {
 	involved := email == w.OfferedBy || (w.AcceptedBy != nil && *w.AcceptedBy == email) ||
-		// Whoever cancelled it may say so again.
-		(w.CancelledBy != nil && *w.CancelledBy == email) ||
 		// Whoever an offer is for can turn it down.
-		(w.State == SwapOffered && w.OfferedTo != nil && *w.OfferedTo == email)
+		(w.OfferedTo != nil && *w.OfferedTo == email)
 	switch {
 	case email == "" || !involved:
 		return notYou("only the two people of a swap can cancel it")
-	case w.State == SwapExpired || (w.State == SwapAccepted && !now.Before(w.begins())):
+	case w.State == SwapExpired || (w.State == SwapAccepted && (w.recorded || !now.Before(w.begins()))):
 		return tooLate("the swap has begun and cannot be cancelled; an override can still change who is on call")
+	case w.State == SwapAccepted && w.passedOn:
+		// Whoever has the time now would keep it, and only the other side
+		// would be undone.
+		return tooLate("time of this swap was passed on in a later swap; that one has to be cancelled first")
 	}
 	return nil
 }
@@ -179,7 +194,11 @@ type NewSwap struct {
 }
 
 const swapQuery = `SELECT w.id::text, s.name, b.email, t.email, w.starts_at, w.ends_at, w.return_from, w.return_until, w.reason, w.created_at,
-		a.email, w.accepted_at, w.return_starts_at, w.return_ends_at, c.email, w.cancelled_at
+		a.email, w.accepted_at, w.return_starts_at, w.return_ends_at, c.email, w.cancelled_at,
+		EXISTS (SELECT 1 FROM shifts f JOIN schedule_overrides o ON o.id = f.override_id WHERE o.swap_id = w.id),
+		EXISTS (SELECT 1 FROM schedule_overrides o JOIN schedule_overrides later ON later.schedule_id = o.schedule_id AND later.layer > o.layer
+			AND later.starts_at < o.ends_at AND later.ends_at > o.starts_at
+			WHERE o.swap_id = w.id AND o.cancelled_at IS NULL AND later.swap_id <> w.id AND later.cancelled_at IS NULL)
 	FROM shift_swaps w JOIN schedules s ON s.id = w.schedule_id JOIN users b ON b.id = w.offered_by
 		LEFT JOIN users t ON t.id = w.offered_to LEFT JOIN users a ON a.id = w.accepted_by LEFT JOIN users c ON c.id = w.cancelled_by `
 
@@ -189,7 +208,7 @@ func scanSwap(row pgx.Row, now time.Time) (Swap, error) {
 		from, to, after, until *time.Time
 	)
 	err := row.Scan(&w.ID, &w.Schedule, &w.OfferedBy, &w.OfferedTo, &w.StartsAt, &w.EndsAt, &after, &until, &w.Reason, &w.CreatedAt,
-		&w.AcceptedBy, &w.AcceptedAt, &from, &to, &w.CancelledBy, &w.CancelledAt)
+		&w.AcceptedBy, &w.AcceptedAt, &from, &to, &w.CancelledBy, &w.CancelledAt, &w.recorded, &w.passedOn)
 	if err != nil {
 		return Swap{}, err
 	}
@@ -229,6 +248,19 @@ func lockOverrides(ctx context.Context, tx pgx.Tx, scheduleID string) error {
 		return fmt.Errorf("lock the overrides of the schedule: %w", err)
 	}
 	return nil
+}
+
+// lockSchedule finds a running schedule by its name and makes whatever
+// changes its overrides take turns. The schedule may have left the
+// configuration while this waited, so it is looked for once more.
+func lockSchedule(ctx context.Context, tx pgx.Tx, name string) (id string, err error) {
+	if id, err = findSchedule(ctx, tx, name); err != nil {
+		return "", err
+	}
+	if err := lockOverrides(ctx, tx, id); err != nil {
+		return "", err
+	}
+	return findSchedule(ctx, tx, name)
 }
 
 // rotationMembers returns the addresses in the rotation of a schedule, the
@@ -300,7 +332,6 @@ func (s *Store) isOnCall(ctx context.Context, tx pgx.Tx, scheduleID, email strin
 // It returns ErrNotFound when no schedule has the name, an *Error when
 // something is wrong with the request, and a *Refused when by cannot offer.
 func (s *Store) OfferSwap(ctx context.Context, n NewSwap, by access.Principal) (Swap, error) {
-	now := s.now()
 	reason := strings.TrimSpace(n.Reason)
 	if utf8.RuneCountInString(reason) > MaxReasonLength || !utf8.ValidString(reason) || strings.ContainsRune(reason, 0) {
 		return Swap{}, invalid("reason", "must be text of at most %d characters", MaxReasonLength)
@@ -308,28 +339,29 @@ func (s *Store) OfferSwap(ctx context.Context, n NewSwap, by access.Principal) (
 	if by.UserID == "" {
 		return Swap{}, notYou("an API token is not a person and has no shifts; sign in as the person")
 	}
-	n.Period = *n.truncated()
-	if err := checkPeriod(n.Period, "", now); err != nil {
-		return Swap{}, err
-	}
-	var after, until *time.Time
-	if in := n.ReturnWithin; in != nil {
-		in = in.truncated()
-		switch {
-		case in.StartsAt.IsZero():
-			return Swap{}, invalid("return_within.starts_at", "is required: the first moment at which you take a shift in return")
-		case in.EndsAt.IsZero():
-			return Swap{}, invalid("return_within.ends_at", "is required: when the last shift that you take in return must be over")
-		case !in.EndsAt.After(now):
-			return Swap{}, invalid("return_within.ends_at", "must be in the future")
-		case !in.EndsAt.After(in.StartsAt):
-			return Swap{}, invalid("return_within.ends_at", "must be after starts_at")
-		case in.EndsAt.Sub(now) > 2*MaxOverrideLength:
-			return Swap{}, invalid("return_within.ends_at", "must be within two years from now")
+	return s.changeSwap(ctx, n.Schedule, by, func(ctx context.Context, tx pgx.Tx, c swapContext) (id string, err error) {
+		now := c.now
+		n.Period = *n.truncated()
+		if err := checkPeriod(n.Period, "", now); err != nil {
+			return "", err
 		}
-		after, until = &in.StartsAt, &in.EndsAt
-	}
-	return s.changeSwap(ctx, n.Schedule, by, now, func(ctx context.Context, tx pgx.Tx, c swapContext) (id string, err error) {
+		var after, until *time.Time
+		if in := n.ReturnWithin; in != nil {
+			in = in.truncated()
+			switch {
+			case in.StartsAt.IsZero():
+				return "", invalid("return_within.starts_at", "is required: the first moment at which you take a shift in return")
+			case in.EndsAt.IsZero():
+				return "", invalid("return_within.ends_at", "is required: when the last shift that you take in return must be over")
+			case !in.EndsAt.After(now):
+				return "", invalid("return_within.ends_at", "must be in the future")
+			case !in.EndsAt.After(in.StartsAt):
+				return "", invalid("return_within.ends_at", "must be after starts_at")
+			case in.EndsAt.Sub(now) > 2*MaxOverrideLength:
+				return "", invalid("return_within.ends_at", "must be within two years from now")
+			}
+			after, until = &in.StartsAt, &in.EndsAt
+		}
 		var to string
 		if email := config.NormalizeEmail(n.OfferedTo); email != "" {
 			switch {
@@ -377,11 +409,11 @@ func (s *Store) OfferSwap(ctx context.Context, n NewSwap, by access.Principal) (
 // or swap, an *Error when something is wrong with the request, and a
 // *Refused when the swap cannot be accepted, or not by them.
 func (s *Store) AcceptSwap(ctx context.Context, scheduleName, id string, in *Period, by access.Principal) (Swap, error) {
-	now := s.now()
 	if by.UserID == "" {
 		return Swap{}, notYou("an API token is not a person and cannot be on call; sign in as the person")
 	}
-	return s.changeSwap(ctx, scheduleName, by, now, func(ctx context.Context, tx pgx.Tx, c swapContext) (string, error) {
+	return s.changeSwap(ctx, scheduleName, by, func(ctx context.Context, tx pgx.Tx, c swapContext) (string, error) {
+		now := c.now
 		w, offeredBy, err := lockSwap(ctx, tx, c.scheduleID, id, now)
 		if err != nil {
 			return "", err
@@ -405,10 +437,15 @@ func (s *Store) AcceptSwap(ctx context.Context, scheduleName, id string, in *Per
 			if within == nil {
 				return "", invalid("return", "whoever offered this shift does not take one in return")
 			}
+			if !slices.Contains(c.members, w.OfferedBy) {
+				return "", tooLate("whoever offered this shift has left the rotation and takes none in return; accept it without one")
+			}
 			if err := checkPeriod(*in, "return.", now); err != nil {
 				return "", err
 			}
 			switch {
+			case in.StartsAt.Before(now.Add(returnNotice)):
+				return "", invalid("return.starts_at", "must be at least 24 hours from now: Beacon sends no message, and whoever offered needs the time to see it")
 			case in.StartsAt.Before(within.StartsAt):
 				return "", invalid("return.starts_at", "is before the dates between which whoever offered takes a shift in return")
 			case in.EndsAt.After(within.EndsAt):
@@ -442,11 +479,18 @@ func (s *Store) AcceptSwap(ctx context.Context, scheduleName, id string, in *Per
 
 // CancelSwap withdraws an offer, turns one down, or takes back an accepted
 // swap together with its overrides. That is possible until the first side of
-// the swap begins. Cancelling a swap twice changes nothing and is not an
-// error. It returns the same errors as AcceptSwap.
-func (s *Store) CancelSwap(ctx context.Context, scheduleName, id string, by access.Principal) (Swap, error) {
-	now := s.now()
-	return s.changeSwap(ctx, scheduleName, by, now, func(ctx context.Context, tx pgx.Tx, c swapContext) (string, error) {
+// the swap begins, and while no later swap has passed on any of its time.
+// Cancelling a swap twice changes nothing and is not an error; changed is
+// then false. It returns the same errors as AcceptSwap.
+func (s *Store) CancelSwap(ctx context.Context, scheduleName, id string, by access.Principal) (w Swap, changed bool, err error) {
+	w, err = s.changeSwap(ctx, scheduleName, by, func(ctx context.Context, tx pgx.Tx, c swapContext) (string, error) {
+		now := c.now
+		// A replica whose clock is ahead may be recording a side of the swap
+		// at this moment. It holds the row of the override while it does, so
+		// that once these are held what is read next is true until the end.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM schedule_overrides WHERE swap_id::text = $1 AND schedule_id = $2 ORDER BY id FOR UPDATE`, id, c.scheduleID); err != nil {
+			return "", fmt.Errorf("lock the overrides of the swap: %w", err)
+		}
 		w, _, err := lockSwap(ctx, tx, c.scheduleID, id, now)
 		if err != nil {
 			return "", err
@@ -460,16 +504,21 @@ func (s *Store) CancelSwap(ctx context.Context, scheduleName, id string, by acce
 		if _, err := tx.Exec(ctx, `UPDATE shift_swaps SET cancelled_by = $2, cancelled_at = $3 WHERE id = $1`, w.ID, by.UserID, now); err != nil {
 			return "", fmt.Errorf("record the cancellation: %w", err)
 		}
-		// Neither side has begun, so there is no shift to close.
+		// Neither side has a shift on record, so there is none to close.
 		if _, err := tx.Exec(ctx, `UPDATE schedule_overrides SET cancelled_at = $2 WHERE swap_id = $1 AND cancelled_at IS NULL`, w.ID, now); err != nil {
 			return "", fmt.Errorf("remove the overrides of the swap: %w", err)
 		}
+		changed = true
 		return w.ID, nil
 	})
+	return w, changed && err == nil, err
 }
 
 // swapContext is what every change of a swap needs to know.
 type swapContext struct {
+	// now is the time once the lock was held: what waited for it may have
+	// waited past the beginning of a shift.
+	now        time.Time
 	scheduleID string
 	// email is the address of whoever acts, and empty for a token.
 	email   string
@@ -478,17 +527,15 @@ type swapContext struct {
 
 // changeSwap runs change while no other change of the schedule's swaps and
 // overrides can, and returns the swap whose identifier it returned.
-func (s *Store) changeSwap(ctx context.Context, scheduleName string, by access.Principal, now time.Time, change func(context.Context, pgx.Tx, swapContext) (string, error)) (Swap, error) {
+func (s *Store) changeSwap(ctx context.Context, scheduleName string, by access.Principal, change func(context.Context, pgx.Tx, swapContext) (string, error)) (Swap, error) {
 	var out Swap
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		var c swapContext
 		var err error
-		if c.scheduleID, err = findSchedule(ctx, tx, scheduleName); err != nil {
+		if c.scheduleID, err = lockSchedule(ctx, tx, scheduleName); err != nil {
 			return err
 		}
-		if err := lockOverrides(ctx, tx, c.scheduleID); err != nil {
-			return err
-		}
+		c.now = s.now()
 		if c.email, err = emailOf(ctx, tx, by.UserID); err != nil {
 			return err
 		}
@@ -499,11 +546,11 @@ func (s *Store) changeSwap(ctx context.Context, scheduleName string, by access.P
 		if err != nil {
 			return err
 		}
-		w, err := scanSwap(tx.QueryRow(ctx, swapQuery+`WHERE w.id = $1`, id), now)
+		w, err := scanSwap(tx.QueryRow(ctx, swapQuery+`WHERE w.id = $1`, id), c.now)
 		if err != nil {
 			return fmt.Errorf("read swap: %w", err)
 		}
-		out = w.describeFor(c.email, c.members, now)
+		out = w.describeFor(c.email, c.members, c.now)
 		return nil
 	})
 	return out, err
@@ -543,7 +590,8 @@ func (s *Store) Swaps(ctx context.Context, scheduleName string, past bool, by ac
 		return nil, err
 	}
 	rows, err := s.db.Query(ctx, swapQuery+`
-		WHERE w.schedule_id = $1 AND ($2 OR (w.cancelled_at IS NULL AND CASE WHEN w.accepted_at IS NULL THEN w.starts_at ELSE GREATEST(w.ends_at, w.return_ends_at) END > $3))
+		WHERE w.schedule_id = $1 AND ($2 OR (w.cancelled_at IS NULL AND CASE WHEN w.accepted_at IS NULL THEN w.starts_at > $3
+			ELSE EXISTS (SELECT 1 FROM schedule_overrides o WHERE o.swap_id = w.id AND o.cancelled_at IS NULL AND o.ends_at > $3) END))
 		ORDER BY w.starts_at, w.id LIMIT $4`, scheduleID, past, now, maxListedSwaps)
 	if err != nil {
 		return nil, fmt.Errorf("list swaps: %w", err)

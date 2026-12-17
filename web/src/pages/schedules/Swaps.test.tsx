@@ -161,22 +161,60 @@ describe("the swaps of a schedule", () => {
     const user = userEvent.setup();
     renderApp(<Swaps schedule={scheduleOf()} />, { as: ada });
     await user.click(await screen.findByRole("button", { name: "Withdraw the shift of Ada Example" }));
-    expect(screen.getByRole("dialog", { name: "Withdraw this offer?" })).toBeInTheDocument();
+    // The offer is to everybody, so there is nobody to tell.
+    expect(screen.getByRole("dialog", { name: "Withdraw this offer?" })).not.toHaveTextContent("Beacon sends no message");
     await user.click(screen.getByRole("button", { name: "Keep it" }));
     await user.click(screen.getByRole("button", { name: "Cancel the swap of Ada Example" }));
     expect(screen.getByRole("dialog", { name: "Cancel this swap?" })).toHaveTextContent("Both sides of the swap are undone");
+    expect(screen.getByRole("dialog")).toHaveTextContent("Let Grace Example know. Beacon sends no message about it.");
     await user.click(screen.getByRole("button", { name: "Cancel the swap" }));
     await waitFor(() => expect(beacon.callsTo(`DELETE ${path}/accepted`)).toHaveLength(1));
     expect(beacon.callsTo(`DELETE ${path}/${offer.id}`)).toHaveLength(0);
   });
 
+  it("shows only shifts in return that begin late enough, and none once the dates are over", async () => {
+    const soon = { ...offer, return_within: { starts_at: "2026-12-17T05:00:00Z", ends_at: "2027-01-05T05:00:00Z" } };
+    const late = { ...offer, id: "late", offered_by: "linus@example.com", return_within: { starts_at: "2026-12-10T05:00:00Z", ends_at: "2026-12-18T12:00:00Z" } };
+    const mine = [shift("grace@example.com", "2026-12-18T11:59:00Z", "2026-12-19T09:00:00Z"), ...shifts.shifts];
+    const beacon = fakeApi({ "GET /api/v1/users": users, [`GET ${path}`]: { swaps: [soon, late] }, [shiftsPath]: { ...shifts, shifts: mine }, [`POST ${path}/late/accept`]: accepted });
+    const user = userEvent.setup();
+    renderApp(<Swaps schedule={scheduleOf()} />, { as: grace });
+    await user.click(await screen.findByRole("button", { name: "Accept the shift of Ada Example" }));
+    const choice = within(screen.getByRole("dialog")).getByLabelText("Give a shift in return");
+    await waitFor(() => expect(within(choice).getAllByRole("option")).toHaveLength(3));
+    expect(within(choice).getAllByRole("option").map((option) => (option as HTMLOptionElement).value)).toEqual(["", "2026-12-28T09:00:30Z", "2027-01-04T09:00:00Z"]);
+    await user.click(screen.getByRole("button", { name: "Not now" }));
+    await user.click(screen.getByRole("button", { name: /Accept the shift of linus/i }));
+    expect(screen.getByRole("dialog")).toHaveTextContent("It is too late to give a shift in return");
+    expect(screen.queryByLabelText("Give a shift in return")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Accept the shift" }));
+    await waitFor(() => expect(beacon.callsTo(`POST ${path}/late/accept`)[0]?.body).toEqual({}));
+  });
+
   it("tells whoever offered, and nobody else, about the shift they got in return", async () => {
-    fakeApi({ "GET /api/v1/users": users, [`GET ${path}`]: { swaps: [offer, { ...accepted, id: "accepted" }, { ...accepted, id: "past", return: { starts_at: "2026-12-10T09:00:00Z", ends_at: "2026-12-11T09:00:00Z" } }] } });
+    const inReturn = (user: string, starts_at: string, ends_at: string, swap_id = "accepted") => ({ ...shift(user, starts_at, ends_at), kind: "override", swap_id });
+    const api = (list: object[]) => fakeApi({ "GET /api/v1/users": users, [`GET ${path}`]: { swaps: [offer, { ...accepted, id: "accepted" }] }, [shiftsPath]: { ...shifts, shifts: list } });
+    api([inReturn("grace@example.com", accepted.starts_at, accepted.ends_at), inReturn("ada@example.com", "2027-01-11T09:00:00Z", "2027-01-18T09:00:00Z")]);
     const mine = renderApp(<ReturnShifts schedule="platform-primary" />, { as: ada });
     expect(await screen.findAllByText(/You are on call in return/)).toHaveLength(1);
-    expect(mine.container).toHaveTextContent("from Jan 11, 2027, 04:00 AM EST to Jan 18, 2027, 04:00 AM EST. Grace Example accepted your shift of Dec 28, 2026, 04:00 AM EST");
+    await waitFor(() => expect(mine.container).toHaveTextContent("from Jan 11, 2027, 04:00 AM EST to Jan 18, 2027, 04:00 AM EST. Grace Example accepted your shift of Dec 28, 2026, 04:00 AM EST"));
     mine.unmount();
-    const beacon = fakeApi({ "GET /api/v1/users": users, [`GET ${path}`]: { swaps: [{ ...accepted, id: "accepted" }] } });
+
+    // Part of it was passed on since: what is left is said.
+    api([inReturn("ada@example.com", "2027-01-11T09:00:00Z", "2027-01-12T09:00:00Z"), inReturn("linus@example.com", "2027-01-12T09:00:00Z", "2027-01-18T09:00:00Z", "later")]);
+    const part = renderApp(<ReturnShifts schedule="platform-primary" />, { as: ada });
+    expect(await screen.findAllByText(/You are on call in return/)).toHaveLength(1);
+    expect(part.container).toHaveTextContent("to Jan 12, 2027, 04:00 AM EST");
+    part.unmount();
+
+    // All of it was.
+    let beacon = api([inReturn("linus@example.com", "2027-01-11T09:00:00Z", "2027-01-18T09:00:00Z", "later")]);
+    const passed = renderApp(<ReturnShifts schedule="platform-primary" />, { as: ada });
+    await waitFor(() => expect(beacon.callsTo(shiftsPath)).toHaveLength(1));
+    expect(passed.container).toBeEmptyDOMElement();
+    passed.unmount();
+
+    beacon = api([]);
     const other = renderApp(<ReturnShifts schedule="platform-primary" />, { as: grace });
     await waitFor(() => expect(beacon.callsTo(`GET ${path}`)).toHaveLength(1));
     expect(other.container).toBeEmptyDOMElement();

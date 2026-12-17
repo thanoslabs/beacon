@@ -82,11 +82,11 @@ Members and admins alike add and remove overrides, for themselves and for others
 
 ### Swaps
 
-Above the overrides, the page lists the shifts that are offered and the swaps that were accepted ([[shift-swaps]]). **Offer a shift** lists your shifts to come; take one whole or change its times to offer a part, choose one member or all, and tick the box to take a shift in return between two dates. **Accept** shows what you take on, and, when the offer allows it, lets you give a shift of yours that lies inside those dates.
+Above the overrides, the page lists the shifts that are offered and the swaps that were accepted ([[shift-swaps]]). **Offer a shift** lists your shifts to come; take one whole or change its times to offer a part, choose one member or all, and tick the box to take a shift in return between two dates. **Accept** shows what you take on, and, when the offer allows it, lets you give a shift of yours that lies inside those dates and begins at least 24 hours later.
 
 ![Offering a shift](images/web/swap-light.png)
 
-The buttons are those that the API lists for you (`actions`), so they differ from person to person: only a member of the rotation sees **Accept**, and only the two people of a swap see **Cancel**. When somebody gave you a shift in return, a notice at the top of the page says when you are on call because of it. Beacon sends no message about swaps.
+The buttons are those that the API lists for you (`actions`), so they differ from person to person: only a member of the rotation sees **Accept**, and only the two people of a swap see **Cancel**. When somebody gave you a shift in return, a notice at the top of the page says when you are on call because of it, until you pass it on. Beacon sends no message about swaps.
 
 ## Silences
 

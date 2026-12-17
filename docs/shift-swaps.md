@@ -21,16 +21,18 @@ An offer that nobody accepts ends when the time it offers begins, and the shift 
 
 ### A shift in return
 
-When you offer a shift you can tick **I will take a shift in return** and give the dates between which you will. Whoever accepts may then give you a shift of theirs, or part of one, that lies fully inside those dates.
+When you offer a shift you can tick **I will take a shift in return** and give the dates between which you will. Whoever accepts may then give you a shift of theirs, or part of one, that lies fully inside those dates and begins at least 24 hours after they accept.
 
-**That is your consent, and you are not asked again.** The swap takes effect when it is accepted. The page of the schedule then says at the top which time you were given. So choose dates on which any shift would suit you, and look at the page when somebody has accepted. Either of you can still cancel before the first of the two shifts begins.
+**That is your consent, and you are not asked again.** The swap takes effect when it is accepted. The page of the schedule then says at the top which time you were given. So choose dates on which any shift would suit you, and look at the page at least once a day while the offer is open: Beacon does not tell you, and the 24 hours are there so that you can find out in time. Either of you can still cancel before the first of the two shifts begins.
 
-It is off unless you tick it. Whoever accepts can also give nothing in return.
+It is off unless you tick it. Whoever accepts can also give nothing in return. They cannot give you anything once you have left the rotation.
 
 ### Cancelling
 
-- **Both sides go together.** Cancelling an accepted swap undoes both, and whoever was on call for that time before is on call again. Once the first of the two shifts has begun, neither can be cancelled.
+- **Both sides go together.** Cancelling an accepted swap undoes both, and the schedule is as if the swap had never been made. An ordinary override that lies on top of it stays in force. Once the first of the two shifts has begun, neither can be cancelled.
 - **Who can cancel**: the two people of the swap, and nobody else, admins included. A person to whom a shift is offered by name can also turn it down.
+- **Tell the other person.** Either of you can cancel until the last minute, and then the other one is on call again without having heard of it.
+- **When time of a swap was passed on** in a later swap, the first one cannot be cancelled, because one side of it would stay with the third person. Cancel the later one first; its two people can do that.
 - **When it is too late**, or when somebody else has to step in, add an override. It lies on top of the swap ([[schedules#Overrides]]).
 
 ### What a swap never does
@@ -44,13 +46,13 @@ Time on which **you will be on call**, as the plan stands now. That includes tim
 
 Whoever accepts must be a member of the rotation, or of the changed rotation that is about to take over. For anybody else there are overrides.
 
-A swap stays as it was agreed when the rotation changes afterwards, like every override. When you change a rotation, look at the swaps to come on the page of the schedule.
+A swap stays as it was agreed when the rotation changes afterwards, like every override. When the schedule is removed from the files, its open offers and the swaps that have not begun end with it, and they do not come back when the schedule does. When you change a rotation, look at the swaps to come on the page of the schedule.
 
 ## How it is stored
 
 An accepted swap is carried out by [[schedules#Overrides|overrides]], one for each side, which name the swap (`swap_id`). Everything that knows overrides therefore knows swaps, and the shifts are recorded like those of any override. Such an override cannot be removed by itself, because the other side would be left over.
 
-Beacon keeps every offer, with who made it, who accepted it and who cancelled it, and when. `?past=true` lists them, and each change is logged.
+Beacon keeps every offer, with who made it, who accepted it and who cancelled it, and when. A swap that ended because its schedule was removed has `cancelled_at` and no `cancelled_by`. `?past=true` lists them, and each change is logged.
 
 ## API
 
@@ -83,7 +85,7 @@ To offer a shift, as someone signed in:
 | `return_within` | no | The dates between which you take a shift in return. Without it you take none. |
 | `reason` | no | Why, at most 500 characters |
 
-To accept, send nothing, or the time you give in return:
+To accept, send nothing, or the time you give in return, which begins at least 24 hours from now:
 
 ```json
 {"return": {"starts_at": "2027-01-11T09:00:00Z", "ends_at": "2027-01-18T09:00:00Z"}}
@@ -120,7 +122,7 @@ An offer is answered with `201`, and an acceptance with `200`. Both answer the s
 | `401` | No valid session or token |
 | `403` | You are not somebody who may do this, or the request came from another site in a browser |
 | `404` | No schedule has this name, or it has no swap with this identifier |
-| `409` | It is too late: the offer was accepted, cancelled or has expired, the swap has begun, or the schedule has changed since |
+| `409` | It is too late: the offer was accepted, cancelled or has expired, the swap has begun, its time was passed on in a later swap, or the schedule has changed since |
 | `413` | The body is larger than 16 KiB |
 
 > [!note] Upgrading

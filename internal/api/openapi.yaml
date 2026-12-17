@@ -724,7 +724,7 @@ paths:
               properties:
                 return:
                   type: object
-                  description: "Time of one's own that the other takes over, inside return_within"
+                  description: "Time of one's own that the other takes over, inside return_within and at least 24 hours from now"
                   required: [starts_at, ends_at]
                   properties:
                     starts_at: {type: string, format: date-time}
@@ -1017,7 +1017,7 @@ components:
           properties:
             starts_at: {type: string, format: date-time}
             ends_at: {type: string, format: date-time}
-        cancelled_by: {type: string, nullable: true}
+        cancelled_by: {type: string, nullable: true, description: "Who cancelled it. Null with a cancelled_at when the configuration ended it, because the schedule was removed."}
         cancelled_at: {type: string, format: date-time, nullable: true}
         state: {type: string, enum: [offered, accepted, expired, cancelled]}
         actions: {type: array, items: {type: string, enum: [accept, cancel]}, description: What whoever asks may do to the swap now}
