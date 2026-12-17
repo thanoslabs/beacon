@@ -48,6 +48,7 @@ schedules:
     team: platform
     time_zone: Europe/London
     rotation: {members: [ada@example.com, bootstrap-admin@beacon.invalid], shift_length: 1w, handoff: {day: monday, time: "09:00"}}
+    slack_user_group: {integration: slack, id: S0PRIMARY}
 escalation_policies:
   - name: default
     repeat: 1

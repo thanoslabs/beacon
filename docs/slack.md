@@ -57,6 +57,7 @@ Slack renames the pages and buttons of its settings from time to time, so the na
 | `chat:write.public` | Post to public channels without being invited first. Leave it out if you prefer to invite the app to each channel. |
 | `users:read` | Ask what a member is called, to name someone who resolves an alert and is not a Beacon user. Without it, their Slack handle is shown. |
 | `users:read.email` | Find the Slack account of a Beacon user by their email address; see [People](#people). Without it nobody is linked, and then **nobody can acknowledge or snooze from Slack**. |
+| `usergroups:write` | Only for a schedule with a `slack_user_group`: keep the members of the group equal to who is on call ([[slack-user-groups]]). Add it when you use that; the manifest above leaves it out. |
 
 Beacon asks for nothing else: it does not read messages or channels, and of users it asks two questions, which account has a given email address and what a given account is called.
 

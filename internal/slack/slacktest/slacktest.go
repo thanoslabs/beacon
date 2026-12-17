@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -73,7 +74,9 @@ type Server struct {
 	order    []string
 	calls    []Call
 	failures map[string][]Failure
-	seq      int
+	// userGroups maps the ID of each user group to its members.
+	userGroups map[string][]string
+	seq        int
 
 	responses []map[string]any
 }
@@ -84,12 +87,13 @@ type Server struct {
 func New(t testing.TB, token string) *Server {
 	t.Helper()
 	s := &Server{
-		token:    token,
-		users:    map[string]string{},
-		profiles: map[string]Profile{},
-		channels: map[string]string{"alerts": "C0ALERTS", "C0ALERTS": "C0ALERTS"},
-		messages: map[string]*Message{},
-		failures: map[string][]Failure{},
+		token:      token,
+		users:      map[string]string{},
+		profiles:   map[string]Profile{},
+		channels:   map[string]string{"alerts": "C0ALERTS", "C0ALERTS": "C0ALERTS"},
+		messages:   map[string]*Message{},
+		failures:   map[string][]Failure{},
+		userGroups: map[string][]string{},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(srv.Close)
@@ -111,6 +115,21 @@ func (s *Server) AddUser(email, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.users[strings.ToLower(email)] = id
+}
+
+// AddUserGroup gives the workspace a user group with an ID, such as
+// "S0ONCALL", and its members.
+func (s *Server) AddUserGroup(id string, members ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.userGroups[id] = members
+}
+
+// UserGroup returns the members of a user group.
+func (s *Server) UserGroup(id string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.userGroups[id])
 }
 
 // Profile is what a member is called in the workspace. Slack guarantees
@@ -196,6 +215,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		body = map[string]any{"user": r.URL.Query().Get("user")}
 	}
 
+	// usergroups.users.update takes a form, with the users as one string.
+	form := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
+	if values, err := url.ParseQuery(string(raw)); method == "usergroups.users.update" && form && err == nil {
+		body = map[string]any{"usergroup": values.Get("usergroup"), "users": values.Get("users")}
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if strings.HasPrefix(method, "response/") {
@@ -228,6 +253,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	case r.Header.Get("Authorization") != "Bearer "+s.token:
 		reply(w, map[string]any{"ok": false, "error": "invalid_auth"})
+	case method == "usergroups.users.update" && form:
+		reply(w, s.updateUserGroup(body))
 	case !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json"):
 		reply(w, map[string]any{"ok": false, "error": "invalid_form_data"})
 	case body == nil:
@@ -239,6 +266,28 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		reply(w, map[string]any{"ok": false, "error": "unknown_method"})
 	}
+}
+
+// updateUserGroup answers usergroups.users.update, which replaces the
+// members of a group. An empty list is refused, and so is anybody who is
+// not a member of the workspace.
+func (s *Server) updateUserGroup(body map[string]any) map[string]any {
+	id, _ := body["usergroup"].(string)
+	list, _ := body["users"].(string)
+	if _, ok := s.userGroups[id]; !ok {
+		return map[string]any{"ok": false, "error": "no_such_subteam"}
+	}
+	if list == "" {
+		return map[string]any{"ok": false, "error": "no_users_provided"}
+	}
+	users := strings.Split(list, ",")
+	for _, user := range users {
+		if !s.member(user) {
+			return map[string]any{"ok": false, "error": "invalid_users"}
+		}
+	}
+	s.userGroups[id] = users
+	return map[string]any{"ok": true, "usergroup": map[string]any{"id": id, "users": users, "user_count": len(users)}}
 }
 
 // lookupEmail reads the email argument of users.lookupByEmail from where

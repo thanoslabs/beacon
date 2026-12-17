@@ -118,6 +118,7 @@ A schedule is one rotation: its members take turns being on call, in the order o
 | `rotation.handoff.time` | yes | Local time of the handoff, quoted: `"09:00"` |
 | `rotation.handoff.day` | for weeks | Weekday of the handoff, such as `monday`. Required when the shift length is whole weeks, and not allowed otherwise. |
 | `effective_from` | no | When a changed definition takes over, in RFC 3339 form such as `2026-12-07T09:00:00Z`. Without it, the change takes over at the next handoff. A time that has passed means now. |
+| `slack_user_group` | no | `{integration, id}`: a Slack user group whose members are kept equal to who is on call. See [[slack-user-groups]]. |
 
 - The file has no start date and no "current person". A new schedule starts when it is first applied, with the first member, and Beacon keeps its position in the database from then on.
 - A member whose address belongs to no user yet is passed over, logged as an error and counted in `beacon_schedule_members_skipped{schedule="..."}`. They take their place once they have signed in.

@@ -89,6 +89,7 @@ Tooling:
 │   ├── slack/                # Slack channel: Web API client, message rendering and button presses
 │   │   └── slacktest/        # Fake Slack for tests
 │   ├── summary/              # Recurring summaries of alerts: when each is due, and sending it
+│   ├── usergroup/            # Slack user groups that follow who is on call
 │   ├── version/              # Build version reporting
 │   ├── web/                  # Serves the web interface: the embedded build, its headers, and the fallback to the page
 │   │   └── dist/             # Where `npm run build` writes; only .gitkeep is in git
@@ -344,7 +345,7 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 
 ### Slack
 
-- `internal/slack` is the Slack channel. It calls four Web API methods, `chat.postMessage`, `chat.update`, `users.lookupByEmail` and `users.info`, with the standard library; there is no Slack SDK. The two `users` methods take their argument in the query, not as JSON, and the fake refuses to read it from a JSON body.
+- `internal/slack` is the Slack channel. It calls five Web API methods, `chat.postMessage`, `chat.update`, `users.lookupByEmail`, `users.info` and `usergroups.users.update`, with the standard library; there is no Slack SDK. The two `users` methods take their argument in the query, not as JSON, and the fake refuses to read it from a JSON body; the user group method takes a form.
 - Beacon has no Slack credentials for testing. Test against `slacktest`, the fake Slack, which checks requests against the documented shapes and limits. When you change what is sent, read Slack's current documentation rather than trusting memory, teach the fake the same rule, and say in the PR that real delivery is unverified.
 - A notification with the reason `escalation_step` to a destination that already has the group's message posts a new message and turns the old one into a pointer (`superseded`): an edit notifies nobody. Every other notification edits in place.
 - A person is paged by `chat.postMessage` with their user ID as the channel, which opens the app's direct conversation with them and needs the app's Messages tab.
@@ -401,6 +402,13 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 - The moments come from `schedule.Recurrence`, which uses the arithmetic of handoffs; never add hours. The numbers come from `alert.Store.Overview`.
 - A channel delivers one by implementing `notify.Summarizer`, next to `Send`. What a summary says is worked out in `internal/notify/summary.go`, and the channel writes it out, escapes and clips it. The tests send the largest summary there is, with hostile text, to each fake.
 - Nobody is paged by a summary, so its loop does not report progress to the dead man's switch.
+
+### Slack user groups
+
+- `internal/usergroup` owns the `slack_user_groups` table, and `docs/slack-user-groups.md` is the guide; keep it true. `Syncer.Sync` compares each group with `schedule.Store.OnCall`, so handoffs and overrides need no hook of their own; do not add one.
+- A replica claims the row under `FOR UPDATE SKIP LOCKED`, asks who is on call once it holds the row, and calls Slack outside the transaction. `members` is null from the claim until Slack confirms: after a failure nobody knows who is in the group, so never compare with what was there before.
+- Never send an empty list, and never put somebody in who is not on call to avoid one: the group is left as it is.
+- Nobody is paged by a user group, so its loop does not report progress to the dead man's switch.
 
 ### First run
 

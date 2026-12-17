@@ -1,0 +1,17 @@
+teams: [{name: oncall}]
+schedules:
+  - name: handle
+    team: oncall
+    time_zone: UTC
+    rotation: {members: [ada@example.com], shift_length: 1d, handoff: {time: "09:00"}}
+    slack_user_group: {integration: hook, id: "@db-oncall"}
+  - name: nothing
+    team: oncall
+    time_zone: UTC
+    rotation: {members: [ada@example.com], shift_length: 1d, handoff: {time: "09:00"}}
+    slack_user_group: {}
+  - name: stranger
+    team: oncall
+    time_zone: UTC
+    rotation: {members: [ada@example.com], shift_length: 1d, handoff: {time: "09:00"}}
+    slack_user_group: {integration: nowhere, id: S0123456789}

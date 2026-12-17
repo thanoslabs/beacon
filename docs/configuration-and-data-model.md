@@ -100,6 +100,7 @@ A schedule is one rotation. Layered schedules are a later requirement.
 | `rotation.handoff.time` | yes | Local time of the handoff, `"HH:MM"` |
 | `rotation.handoff.day` | if weeks | Weekday of the handoff, for shift lengths in weeks |
 | `effective_from` | no | Date and time at which a changed definition takes over. Without it, the change applies at the next handoff. |
+| `slack_user_group` | no | `integration` and `id` of a Slack user group that follows who is on call. Several schedules may name the same one. |
 
 The file states the intent only. It has no start date and no "current person"; those are the schedule's position, kept in the database. See [Schedule position](#schedule-position).
 
@@ -496,6 +497,8 @@ A worker claims a due row by moving its `next_attempt_at` into the future in the
 **`notification_attempts`** (append only): `id` (`bigint`), `notification_id`, `attempted_at`, `outcome` (`success`, `retryable_error` or `permanent_error`), `error`.
 
 **`alert_summaries`**: one row per summary of the configuration. `escalation_policy_id` (null for the summary of the whole instance; a unique index allows one row for each), `integration_id`, `destination`, `recurrence` (`jsonb`: the zone, the number of days, the time and the weekday), `period_start`, `period_end`, `next_attempt_at` (a minute after `period_end`, or later while it waits to be tried again), `claimed_until`, `given_up_end`, `attempts`, `last_sent_at`, `last_error`, `created_at`, `updated_at`. A worker takes a due row with `SELECT ... FOR UPDATE SKIP LOCKED` and sets `claimed_until`, and only the replica that holds that claim records the result. A reload never moves a period that has ended and was not delivered. `period_start` moves only when a summary is delivered, so one that is given up is covered by the next. `given_up_end` is the end of a period that was given up, which is sent at once when the channel or the integration changes. A row is deleted when its summary leaves the files. Summaries are not rows of `notifications`, because such a row is about one alert group, and a replica of the previous release would fail on one without a group during a rollout. [[summaries]] describes the rules.
+
+**`slack_user_groups`**: one row per Slack user group that a schedule names. `integration_id` and `group_id` (together the primary key), `members` (`text[]`, the accounts Slack last confirmed; null while that is not known, such as after a failure), `skipped` (who was left out, so that it is logged once), `next_attempt_at`, `claimed_until`, `attempts`, `synced_at`, `last_error`. A worker takes a row with `SELECT ... FOR UPDATE SKIP LOCKED`, claims it for two minutes, and asks Slack outside the transaction. A row is deleted when the group leaves the files. [[slack-user-groups]] describes the rules.
 
 ### Schedules
 

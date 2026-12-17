@@ -285,6 +285,10 @@ curl -H "Authorization: Bearer $BEACON_TOKEN" https://beacon.example.com/api/v1/
 
 Each person can subscribe their calendar to their own shifts, or to everyone's on a schedule. [[calendar-feeds]] describes it.
 
+## In Slack
+
+A schedule can name a Slack user group, such as `@db-oncall`, whose members Beacon keeps equal to who is on call. See [[slack-user-groups]].
+
 ## When a schedule leaves the configuration
 
 Its shift in progress ends at that moment and its position is dropped. The shifts it recorded are kept. If a schedule with the same name returns, it is the same schedule with the same history, and its rotation starts afresh with the first member.

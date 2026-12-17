@@ -97,6 +97,10 @@ schedules:
         day: monday
         time: "09:00"
     effective_from: 2026-12-07T09:00:00Z
+    # @platform-oncall in Slack is whoever is on call.
+    slack_user_group:
+      integration: slack
+      id: S0123456789
 
 escalation_policies:
   - name: platform-default
