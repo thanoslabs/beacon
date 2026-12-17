@@ -176,6 +176,46 @@ func TestFeeds(t *testing.T) {
 	}
 }
 
+// TestAFeedNeverShowsAnAddress: some identity providers send no name, and
+// some send the address as the name.
+func TestAFeedNeverShowsAnAddress(t *testing.T) {
+	f := newFixture(t)
+	for name, want := range map[string]string{"": "ada", "ada@example.com": "ada"} {
+		if _, err := f.pool.Exec(context.Background(), `UPDATE users SET display_name = $1 WHERE id = $2`, name, f.ada); err != nil {
+			t.Fatal(err)
+		}
+		_, primary := f.read(f.issue(f.ada, `{"schedule": "primary"}`))
+		_, own := f.read(f.issue(f.ada, `{}`))
+		if !strings.Contains(primary, "SUMMARY:"+want+" on call: primary\r\n") || !strings.Contains(own, "X-WR-CALNAME:On call: "+want+"\r\n") {
+			t.Errorf("with the name %q the feeds are\n%s\n%s", name, primary, own)
+		}
+		if strings.Contains(primary+own, "@example.com") {
+			t.Errorf("with the name %q a feed has an address:\n%s\n%s", name, primary, own)
+		}
+	}
+}
+
+// TestFeedOfARemovedSchedule: the address of a schedule that has left the
+// configuration still answers, so its owner must be able to end it.
+func TestFeedOfARemovedSchedule(t *testing.T) {
+	f := newFixture(t)
+	old := f.issue(f.ada, `{"schedule": "primary"}`)
+	if _, err := f.pool.Exec(context.Background(), `UPDATE schedules SET removed_at = now() WHERE name = 'primary'`); err != nil {
+		t.Fatal(err)
+	}
+	renewed := f.issue(f.ada, `{"schedule": "primary"}`)
+	if code, _ := f.read(old); code != http.StatusNotFound {
+		t.Errorf("the old address = %d, want 404", code)
+	}
+	if code, _ := f.read(renewed); code != http.StatusOK {
+		t.Errorf("the new address = %d, want 200", code)
+	}
+	// Somebody who has no feed of it gets none.
+	if rec := f.call(access.Principal{UserID: f.grace}, http.MethodPost, calendar.Path, `{"schedule": "primary"}`); rec.Code != http.StatusBadRequest {
+		t.Errorf("a first feed of a removed schedule = %d %s, want 400", rec.Code, rec.Body)
+	}
+}
+
 func TestWhoCannotHaveAFeed(t *testing.T) {
 	f := newFixture(t)
 	for _, tt := range []struct {

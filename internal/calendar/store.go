@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/thanoslabs/beacon/internal/logging"
+	"github.com/thanoslabs/beacon/internal/schedule"
 )
 
 // Feed is a calendar feed of a person.
@@ -70,8 +71,13 @@ var tokenRE = regexp.MustCompile(`^` + logging.PathSecretPrefix + `[A-Za-z0-9_-]
 // Issue gives a person a feed with a new token: of the schedule with a name,
 // or with no name of their own shifts. The token that the feed had before
 // stops working.
-func (s *Store) Issue(ctx context.Context, userID, schedule string) (Feed, error) {
-	f := Feed{Token: newToken(), UserID: userID, Schedule: schedule, CreatedAt: s.now().UTC()}
+//
+// A schedule that has left the configuration gets no new feed, but a feed
+// that the person already has of it can still get a new token: it goes on
+// showing the record, and all of the schedule again if that returns, so its
+// owner must be able to stop an address that got out.
+func (s *Store) Issue(ctx context.Context, userID, scheduleName string) (Feed, error) {
+	f := Feed{Token: newToken(), UserID: userID, Schedule: scheduleName, CreatedAt: s.now().UTC()}
 	var person bool
 	err := s.db.QueryRow(ctx, `SELECT oidc_subject IS NOT NULL AND disabled_at IS NULL FROM users WHERE id = $1`, userID).Scan(&person)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -81,8 +87,9 @@ func (s *Store) Issue(ctx context.Context, userID, schedule string) (Feed, error
 		return Feed{}, ErrNotAPerson
 	}
 	var scheduleID *string
-	if schedule != "" {
-		err := s.db.QueryRow(ctx, `SELECT id::text FROM schedules WHERE name = $1 AND removed_at IS NULL`, schedule).Scan(&scheduleID)
+	if scheduleName != "" {
+		err := s.db.QueryRow(ctx, `SELECT id::text FROM schedules s WHERE name = $1
+			AND (removed_at IS NULL OR EXISTS (SELECT 1 FROM calendar_feeds f WHERE f.schedule_id = s.id AND f.user_id = $2))`, scheduleName, userID).Scan(&scheduleID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Feed{}, ErrNoSchedule
 		}
@@ -93,7 +100,7 @@ func (s *Store) Issue(ctx context.Context, userID, schedule string) (Feed, error
 	}
 	_, err = s.db.Exec(ctx, `
 		INSERT INTO calendar_feeds (token, user_id, schedule_id, created_at) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (user_id, schedule_id) DO UPDATE SET token = EXCLUDED.token, created_at = EXCLUDED.created_at`,
+		ON CONFLICT (user_id, (COALESCE(schedule_id::text, ''))) DO UPDATE SET token = EXCLUDED.token, created_at = EXCLUDED.created_at`,
 		f.Token, userID, scheduleID, f.CreatedAt)
 	if err != nil {
 		return Feed{}, fmt.Errorf("store calendar feed: %w", err)
@@ -101,13 +108,17 @@ func (s *Store) Issue(ctx context.Context, userID, schedule string) (Feed, error
 	return f, nil
 }
 
-const feedColumns = `f.token, f.user_id::text, COALESCE(NULLIF(u.display_name, ''), u.email), COALESCE(f.schedule_id::text, ''), COALESCE(s.name, ''), f.created_at`
+const feedColumns = `f.token, f.user_id::text, u.display_name, u.email, COALESCE(f.schedule_id::text, ''), COALESCE(s.name, ''), f.created_at`
 
 const feedTables = `calendar_feeds f JOIN users u ON u.id = f.user_id LEFT JOIN schedules s ON s.id = f.schedule_id`
 
 func scanFeed(row pgx.Row) (Feed, error) {
-	var f Feed
-	err := row.Scan(&f.Token, &f.UserID, &f.Person, &f.ScheduleID, &f.Schedule, &f.CreatedAt)
+	var (
+		f           Feed
+		name, email string
+	)
+	err := row.Scan(&f.Token, &f.UserID, &name, &email, &f.ScheduleID, &f.Schedule, &f.CreatedAt)
+	f.Person = schedule.PublicName(name, email)
 	f.CreatedAt = f.CreatedAt.UTC()
 	return f, err
 }

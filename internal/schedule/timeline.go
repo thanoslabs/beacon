@@ -199,20 +199,8 @@ func (s *Store) Timeline(ctx context.Context, name string, from, to time.Time) (
 
 func (s *Store) timeline(ctx context.Context, tx pgx.Tx, scheduleID string, from, to time.Time) ([]TimelineShift, error) {
 	now := s.now()
-	// Shifts are read from a little before the period, so that every shift
-	// of the day on which the first one began is known: identify counts
-	// them.
-	since := from.Add(-sameDay)
-	// The rotation on record: shifts that have ended.
-	rotation, err := recordedRotation(ctx, tx, scheduleID, since, to)
-	if err != nil {
-		return nil, err
-	}
-
-	// The rotation from the shift in progress on, run ahead from the
-	// position. Handoffs that are due and not carried out yet are part of
-	// it, with the times they will be recorded at. A schedule that has left
-	// the configuration has no position, and nothing ahead of it.
+	// A schedule that has left the configuration has no position, and
+	// nothing ahead of it.
 	pos, err := scanPosition(tx.QueryRow(ctx, `SELECT `+positionColumns+` FROM schedule_positions p WHERE schedule_id = $1`, scheduleID))
 	running := !errors.Is(err, pgx.ErrNoRows)
 	if err != nil && running {
@@ -223,6 +211,27 @@ func (s *Store) timeline(ctx context.Context, tx pgx.Tx, scheduleID string, from
 			return nil, err
 		}
 	}
+
+	// Shifts are read from a little before the first one that reaches into
+	// the period, however long ago it began, so that every shift of the day
+	// on which it began is known: identify counts them.
+	since, err := firstShiftStart(ctx, tx, scheduleID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	if running && pos.ShiftStartedAt.Before(since) {
+		since = pos.ShiftStartedAt
+	}
+	since = since.Add(-sameDay)
+	// The rotation on record: shifts that have ended.
+	rotation, err := recordedRotation(ctx, tx, scheduleID, since, to)
+	if err != nil {
+		return nil, err
+	}
+
+	// The rotation from the shift in progress on, run ahead from the
+	// position. Handoffs that are due and not carried out yet are part of
+	// it, with the times they will be recorded at.
 	if running && pos.ShiftStartedAt.Before(to) {
 		members := pos.Definition.Members
 		if pos.Pending != nil {
@@ -282,6 +291,19 @@ func (s *Store) timeline(ctx context.Context, tx pgx.Tx, scheduleID string, from
 	}
 	slices.SortStableFunc(out, func(a, b TimelineShift) int { return a.StartsAt.Compare(b.StartsAt) })
 	return out, nil
+}
+
+// firstShiftStart returns when the earliest rotation shift on record that
+// overlaps a period began, or the beginning of the period when that is
+// earlier or there is none.
+func firstShiftStart(ctx context.Context, tx pgx.Tx, scheduleID string, from, to time.Time) (time.Time, error) {
+	var at time.Time
+	err := tx.QueryRow(ctx, `SELECT LEAST($3, min(starts_at)) FROM shifts
+		WHERE schedule_id = $1 AND kind = $2 AND ends_at > starts_at AND starts_at < $4 AND ends_at > $3`, scheduleID, KindRotation, from, to).Scan(&at)
+	if err != nil {
+		return at, fmt.Errorf("read when the first shift of the period began: %w", err)
+	}
+	return at, nil
 }
 
 // recordedRotation returns the rotation shifts that have ended and overlap

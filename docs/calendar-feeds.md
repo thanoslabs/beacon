@@ -14,7 +14,7 @@ Beacon publishes on-call shifts as calendar feeds, so that people see them besid
 Open **Account** in the [[web#Calendar links|web interface]]. Under **Calendar links**, choose the shifts to show and press **Create a calendar link**. **Copy** copies the address, as often as you need it.
 
 > [!warning] The link is the key
-> A calendar cannot sign in to Beacon, so whoever has the link can read its shifts. Do not post it in a channel. If it got out, press **Regenerate**: the old link stops working at once, and every calendar that used it needs the new one.
+> A calendar cannot sign in to Beacon, so whoever has the link can read its shifts. Do not post it in a channel. If it got out, press **Regenerate**: the old link stops working at once, and every calendar that used it needs the new one. That works for a schedule that has left the configuration too.
 
 Each person has links of their own, also for a schedule, so regenerating yours does not disturb anyone else's.
 
@@ -50,9 +50,9 @@ So do not rely on a calendar for a swap or an override of today. **On call** in 
     ahead: 180d
   ```
 
-  `ahead` is between one day and 52 weeks. `calendar_feeds` is one group of settings for the whole install, in one file at most.
+  `ahead` is between one day and 52 weeks. `calendar_feeds` is one group of settings for the whole install, in one file at most. When you upgrade from a release without calendar feeds, add it once every replica runs the new release: an older one refuses a file with a setting it does not know.
 - [[schedules#Overrides|Overrides]] are applied: the feed shows who is on call, not who the rotation would have had. A shift with an override in its middle is shown as two pieces with the override between them.
-- The name of the person and of the schedule, the times, and the address of the schedule's page in Beacon. Nothing else: no email address and no reason of an override.
+- The name of the person and of the schedule, the times, and the address of the schedule's page in Beacon. Nothing else: no email address and no reason of an override. Someone whose identity provider sends no name, or an email address as the name, is shown as the part of their address before the `@`.
 - Times are in UTC. The calendar shows them in your own zone.
 - An entry does not mark you as busy.
 - A period with nobody on call has no entry.
@@ -61,7 +61,7 @@ Beyond the next handoff a feed is a plan. A change to the rotation changes it, a
 
 ### Changed shifts
 
-Every entry has an identifier (`UID`) that stays the same while the shift changes: when someone else takes it, when the handoff moves to another hour, and when the planned shift becomes a recorded one. The calendar then updates the entry it has and does not add a second. The identifier is made from the schedule and the day on which the shift begins, so moving the handoff to another weekday replaces the entries.
+Every entry has an identifier (`UID`) that stays the same while the shift changes: when someone else takes it, when the handoff moves to another hour, and when the planned shift becomes a recorded one. The calendar then updates the entry it has and does not add a second. The identifier is made from the schedule and the day on which the shift begins, so moving the handoff to another weekday replaces the entries. Changing the time zone of a schedule can move shifts, past ones too, to another day: an entry may then take the place of its neighbour, until the calendar has read the whole feed again.
 
 ## Who can have a link
 
@@ -73,7 +73,7 @@ Every entry has an identifier (`UID`) that stays the same while the shift change
   WHERE user_id = (SELECT id FROM users WHERE email = 'ada@example.com');
   ```
 
-- Beacon keeps the token of a link as it is, because the page shows the link again. It opens nothing but the shifts of that feed.
+- Beacon keeps the token of a link as it is, because the page shows the link again. It opens nothing but the shifts of that feed. Whoever gets hold of a backup of the database can read the feed, with the shifts to come, until the link is regenerated.
 - Beacon leaves the token out of its own logs. A reverse proxy in front of Beacon logs the addresses it is asked for unless told otherwise; leave `/api/v1/calendar-feeds/` out there.
 
 ## API

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,8 +21,23 @@ type CalendarShift struct {
 	ID string
 	// Schedule is the name of the schedule.
 	Schedule string
-	// Name is what the person is called.
+	// Name is what the person is called; see PublicName.
 	Name string
+}
+
+// address matches a name that holds an email address.
+var address = regexp.MustCompile(`\S@\S`)
+
+// PublicName is what a person is called where no sign-in is asked for. It
+// never holds an email address. Not every identity provider sends a name, and
+// some send the address as one; the part of the address before the @ then
+// still tells people apart.
+func PublicName(displayName, email string) string {
+	if name := strings.TrimSpace(displayName); name != "" && !address.MatchString(name) {
+		return name
+	}
+	local, _, _ := strings.Cut(email, "@")
+	return local
 }
 
 // sameDay is longer than any day on a clock. Two shifts that begin on one
@@ -142,7 +159,7 @@ func (s *Store) calendar(ctx context.Context, from, to time.Time, userID, where 
 				}
 			}
 		}
-		names, err := displayNames(ctx, tx, emails)
+		names, err := publicNames(ctx, tx, emails)
 		if err != nil {
 			return err
 		}
@@ -154,21 +171,20 @@ func (s *Store) calendar(ctx context.Context, from, to time.Time, userID, where 
 	return out, err
 }
 
-// displayNames maps addresses to what their users are called: the display
-// name, or the address of a user who has none.
-func displayNames(ctx context.Context, q querier, emails map[string]bool) (map[string]string, error) {
+// publicNames maps addresses to what their users are called.
+func publicNames(ctx context.Context, q querier, emails map[string]bool) (map[string]string, error) {
 	list := make([]string, 0, len(emails))
 	for email := range emails {
 		list = append(list, email)
 	}
-	rows, err := q.Query(ctx, `SELECT email, COALESCE(NULLIF(display_name, ''), email) FROM users WHERE email = ANY($1)`, list)
+	rows, err := q.Query(ctx, `SELECT email, display_name FROM users WHERE email = ANY($1)`, list)
 	if err != nil {
 		return nil, fmt.Errorf("read users: %w", err)
 	}
 	out := map[string]string{}
 	var email, name string
 	if _, err := pgx.ForEachRow(rows, []any{&email, &name}, func() error {
-		out[email] = name
+		out[email] = PublicName(name, email)
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("read users: %w", err)

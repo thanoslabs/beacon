@@ -73,11 +73,27 @@ type rota struct {
 	weekday time.Weekday
 }
 
+// zones keeps the time zones that one calculation has loaded.
+// time.LoadLocation reads the zone's file each time, which adds up when a
+// rotation is run ahead shift by shift. A nil zones keeps nothing.
+type zones map[string]*time.Location
+
+func (z zones) load(name string) (*time.Location, error) {
+	if loc := z[name]; loc != nil {
+		return loc, nil
+	}
+	loc, err := time.LoadLocation(name)
+	if err == nil && z != nil {
+		z[name] = loc
+	}
+	return loc, err
+}
+
 // compile checks a definition and prepares it. A definition that came from a
 // valid configuration always compiles; one read back from the database is
 // checked again, because arithmetic on a bad one would never end.
-func (d Definition) compile() (rota, error) {
-	loc, err := time.LoadLocation(d.TimeZone)
+func (d Definition) compile(z zones) (rota, error) {
+	loc, err := z.load(d.TimeZone)
 	if err != nil || d.TimeZone == "" {
 		return rota{}, fmt.Errorf("time zone %q is not known", d.TimeZone)
 	}
@@ -215,7 +231,7 @@ type State struct {
 // who is a user is on call, and the first handoff is at least one full shift
 // away. known reports whether an email address belongs to a user.
 func Start(d Definition, now time.Time, known func(email string) bool) (State, error) {
-	r, err := d.compile()
+	r, err := d.compile(nil)
 	if err != nil {
 		return State{}, err
 	}
@@ -282,9 +298,13 @@ func (s State) takeover() time.Time {
 //     after that time. Only when the new rotation no longer has them does a
 //     shift end then, and the person who follows takes the rest of it.
 func (s State) Next(known func(email string) bool) (next State, shiftEnded bool, err error) {
+	return s.next(known, nil)
+}
+
+func (s State) next(known func(email string) bool, z zones) (next State, shiftEnded bool, err error) {
 	at := s.Due()
 	if s.Pending == nil || (s.PendingAt != nil && s.PendingAt.After(at)) {
-		r, err := s.Definition.compile()
+		r, err := s.Definition.compile(z)
 		if err != nil {
 			return State{}, false, err
 		}
@@ -294,7 +314,7 @@ func (s State) Next(known func(email string) bool) (next State, shiftEnded bool,
 	}
 
 	old, d := s.Definition, *s.Pending
-	r, err := d.compile()
+	r, err := d.compile(z)
 	if err != nil {
 		return State{}, false, err
 	}
@@ -332,8 +352,9 @@ const maxProjected = 5000
 // after until.
 func (s State) Project(until time.Time, known func(email string) bool) ([]Span, error) {
 	var out []Span
+	z := zones{}
 	for range maxProjected {
-		next, ended, err := s.Next(known)
+		next, ended, err := s.next(known, z)
 		if err != nil {
 			return nil, err
 		}

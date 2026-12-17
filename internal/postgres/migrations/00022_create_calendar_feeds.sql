@@ -13,7 +13,7 @@ CREATE TABLE calendar_feeds (
     created_at  timestamptz NOT NULL
 );
 -- A person has one address for each feed, so making a new one ends the old.
-CREATE UNIQUE INDEX calendar_feeds_owner_key ON calendar_feeds (user_id, schedule_id) NULLS NOT DISTINCT;
+CREATE UNIQUE INDEX calendar_feeds_owner_key ON calendar_feeds (user_id, (COALESCE(schedule_id::text, '')));
 
 -- +goose Down
 DROP TABLE calendar_feeds;

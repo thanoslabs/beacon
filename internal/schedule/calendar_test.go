@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thanoslabs/beacon/internal/config"
 	"github.com/thanoslabs/beacon/internal/schedule"
 )
 
@@ -143,6 +144,63 @@ func TestCalendarOfAShortDay(t *testing.T) {
 		got := f.calendar(from, day(4, 0, 0))
 		if got[id+".2"] != "grace Jan 3 09:00..Jan 4 09:00" {
 			t.Errorf("from %s: %v", from, got)
+		}
+	}
+}
+
+// TestCalendarOfAShortDayBeforeALongShift has two shifts that begin on one
+// day, of which the second lasts a week. The window moves over them until
+// only the second is left, days after the first has gone.
+func TestCalendarOfAShortDayBeforeALongShift(t *testing.T) {
+	f := newFixture(t)
+	f.clock.Set(day(3, 12, 0))
+	f.apply(rota("primary", "UTC", ada, grace))
+	f.users(ada, grace)
+	// The 5th is a Monday. The rotation becomes weekly at the first handoff.
+	f.advance(day(5, 8, 0))
+	weekly := rota("primary", "UTC", ada, grace)
+	weekly.Rotation.ShiftLength = config.Duration(config.Week)
+	weekly.Rotation.Handoff.Day = "monday"
+	f.apply(weekly)
+	f.advance(day(5, 10, 0))
+	id := f.ids["primary"] + "-20260105"
+	check := func(what string) {
+		t.Helper()
+		for from := day(5, 8, 30); from.Before(day(12, 9, 0)); from = from.Add(7 * time.Hour) {
+			got := f.calendar(from, day(12, 9, 0))
+			if got[id+".2"] != "grace Jan 5 09:00..Jan 12 09:00" {
+				t.Errorf("%s, from %s: %v", what, from, got)
+			}
+		}
+	}
+	check("in progress")
+	f.advance(day(12, 10, 0))
+	check("on record")
+}
+
+func TestPublicName(t *testing.T) {
+	for _, tt := range []struct{ name, email, want string }{
+		{"Ada Lovelace", "ada@example.com", "Ada Lovelace"},
+		{"", "ada@example.com", "ada"},
+		{"  ", "ada@example.com", "ada"},
+		{"ada@example.com", "ada@example.com", "ada"},
+		{"ada@corp.example", "a.lovelace@example.com", "a.lovelace"},
+		{"Ada <ada@example.com>", "ada@example.com", "ada"},
+		{"Ada @ night", "ada@example.com", "Ada @ night"},
+	} {
+		if got := schedule.PublicName(tt.name, tt.email); got != tt.want {
+			t.Errorf("PublicName(%q, %q) = %q, want %q", tt.name, tt.email, got, tt.want)
+		}
+	}
+}
+
+// BenchmarkProject runs a daily rotation ahead for as long as a feed does.
+func BenchmarkProject(b *testing.B) {
+	s := schedule.State{Member: ada, ShiftStart: day(1, 9, 0), NextHandoff: day(2, 9, 0),
+		Definition: schedule.Definition{TimeZone: "Europe/London", Members: []string{ada, grace}, ShiftDays: 1, HandoffTime: "09:00"}}
+	for b.Loop() {
+		if _, err := s.Project(day(91, 9, 0), func(string) bool { return true }); err != nil {
+			b.Fatal(err)
 		}
 	}
 }
