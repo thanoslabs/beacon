@@ -1,7 +1,7 @@
 -- +goose Up
 -- The recurring summaries of alerts: one row per summary of the
 -- configuration, which is its timer and its progress. A replica takes a due
--- row under FOR UPDATE SKIP LOCKED and moves next_attempt_at, so a summary
+-- row under FOR UPDATE SKIP LOCKED and sets claimed_until, so a summary
 -- is sent once when several run. See docs/summaries.md.
 CREATE TABLE alert_summaries (
     id                   uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -16,9 +16,13 @@ CREATE TABLE alert_summaries (
     period_start         timestamptz NOT NULL,
     period_end           timestamptz NOT NULL,
     -- When it is due: a minute after period_end, so that what happened in
-    -- the period can be read, or later while it is being sent or waits to be
-    -- tried again.
+    -- the period can be read, or later while it waits to be tried again.
     next_attempt_at      timestamptz NOT NULL,
+    -- Set while a replica sends it; no other does until it has passed.
+    claimed_until        timestamptz,
+    -- The end of the period that was given up last, until something is sent
+    -- again: a corrected channel gets it at once.
+    given_up_end         timestamptz,
     attempts             integer     NOT NULL DEFAULT 0,
     last_sent_at         timestamptz,
     last_error           text,

@@ -37,13 +37,22 @@ func (r Recurrence) First(now time.Time) (previous, next time.Time, err error) {
 	}
 }
 
-// Following returns the moment after at, which is one of them.
+// Following returns the moment after at. When at is not one of them, as after
+// a change of the recurrence, that is the first one after it.
 func (r Recurrence) Following(at time.Time) (time.Time, error) {
 	ro, err := r.compile()
 	if err != nil {
 		return time.Time{}, err
 	}
-	return ro.shift(at, 1), nil
+	_, next, err := r.First(at.Add(-time.Microsecond))
+	if err != nil {
+		return time.Time{}, err
+	}
+	if next.Equal(at) {
+		return ro.shift(at, 1), nil
+	}
+	// Nothing lies between the two.
+	return next, nil
 }
 
 // shift moves a moment by n periods of calendar days, counted from the day

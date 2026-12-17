@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/thanoslabs/beacon/internal/alert"
@@ -92,6 +91,11 @@ func (s *Store) SetPublicURL(u string) { s.publicURL.Store(&u) }
 // moment of the new one, about everything since its last. One that is no
 // longer configured is dropped, and starts afresh if it returns.
 //
+// A period that has ended and was not delivered yet is never moved, whether
+// it settles, is being sent or waits to be tried again: it is sent as it is,
+// and the new recurrence says what comes after it. So a reload can neither
+// skip it nor have it sent twice.
+//
 // One that was given up is sent again at once when its channel or
 // integration changes: that is how such a failure is put right.
 func (s *Store) Apply(ctx context.Context, plans []Plan) error {
@@ -122,46 +126,56 @@ func (s *Store) applyOne(ctx context.Context, tx pgx.Tx, p Plan) (id string, err
 		policyID = &p.PolicyID
 	}
 	var (
-		current        schedule.Recurrence
-		start          time.Time
-		moved, givenUp bool
+		current     schedule.Recurrence
+		start, end  time.Time
+		givenUp     *time.Time
+		moved, busy bool
 	)
-	// A failure is on record and nobody is trying: it was given up.
-	err = tx.QueryRow(ctx, `SELECT id::text, recurrence, period_start, (integration_id, destination) IS DISTINCT FROM ($2::uuid, $3::text), attempts = 0 AND last_error IS NOT NULL
+	err = tx.QueryRow(ctx, `SELECT id::text, recurrence, period_start, period_end, given_up_end, (integration_id, destination) IS DISTINCT FROM ($2::uuid, $3::text), attempts > 0
 		FROM alert_summaries WHERE escalation_policy_id IS NOT DISTINCT FROM $1 FOR UPDATE`, policyID, p.IntegrationID, p.Destination).
-		Scan(&id, &current, &start, &moved, &givenUp)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return "", fmt.Errorf("read summary: %w", err)
-	}
-	exists := err == nil
-	again := exists && moved && givenUp
-	if exists && current == p.Recurrence && !again {
-		_, err = tx.Exec(ctx, `UPDATE alert_summaries SET integration_id = $2::uuid, destination = $3, updated_at = $4
-			WHERE id = $1 AND (integration_id, destination) IS DISTINCT FROM ($2::uuid, $3::text)`, id, p.IntegrationID, p.Destination, now)
+		Scan(&id, &current, &start, &end, &givenUp, &moved, &busy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		previous, next, err := p.Recurrence.First(now)
 		if err != nil {
-			return "", fmt.Errorf("update summary: %w", err)
+			return "", fmt.Errorf("find when the summary is due: %w", err)
+		}
+		err = tx.QueryRow(ctx, `
+			INSERT INTO alert_summaries (escalation_policy_id, integration_id, destination, recurrence, period_start, period_end, next_attempt_at, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8) RETURNING id::text`,
+			policyID, p.IntegrationID, p.Destination, p.Recurrence, previous, next, next.Add(settle), now).Scan(&id)
+		if err != nil {
+			return "", fmt.Errorf("store summary: %w", err)
 		}
 		return id, nil
 	}
-	previous, next, err := p.Recurrence.First(now)
 	if err != nil {
-		return "", fmt.Errorf("find when the summary is due: %w", err)
+		return "", fmt.Errorf("read summary: %w", err)
 	}
-	if !exists {
-		start = previous
+	if !moved && current == p.Recurrence {
+		return id, nil
 	}
-	if again && previous.After(start) {
-		next = previous
+	if _, err := tx.Exec(ctx, `UPDATE alert_summaries SET integration_id = $2, destination = $3, recurrence = $4, updated_at = $5 WHERE id = $1`,
+		id, p.IntegrationID, p.Destination, p.Recurrence, now); err != nil {
+		return "", fmt.Errorf("update summary: %w", err)
 	}
-	err = tx.QueryRow(ctx, `
-		INSERT INTO alert_summaries (escalation_policy_id, integration_id, destination, recurrence, period_start, period_end, next_attempt_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $8, $7, $7)
-		ON CONFLICT ((COALESCE(escalation_policy_id::text, ''))) DO UPDATE SET integration_id = EXCLUDED.integration_id, destination = EXCLUDED.destination,
-			recurrence = EXCLUDED.recurrence, period_end = EXCLUDED.period_end, next_attempt_at = EXCLUDED.next_attempt_at,
-			attempts = 0, updated_at = EXCLUDED.updated_at
-		RETURNING id::text`, policyID, p.IntegrationID, p.Destination, p.Recurrence, start, next, now, next.Add(settle)).Scan(&id)
-	if err != nil {
-		return "", fmt.Errorf("store summary: %w", err)
+	var dueAt time.Time
+	switch {
+	case busy || !end.After(now):
+		// The period has ended. What sends it goes by the row as it is now.
+		return id, nil
+	case moved && givenUp != nil:
+		// claim moves the end on when more periods have passed since.
+		end, dueAt = *givenUp, now
+	case current != p.Recurrence:
+		if _, end, err = p.Recurrence.First(now); err != nil {
+			return "", fmt.Errorf("find when the summary is due: %w", err)
+		}
+		dueAt = end.Add(settle)
+	default:
+		return id, nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE alert_summaries SET period_end = $2, next_attempt_at = $3 WHERE id = $1`, id, end, dueAt); err != nil {
+		return "", fmt.Errorf("set when the summary is due: %w", err)
 	}
 	return id, nil
 }
@@ -193,6 +207,9 @@ type due struct {
 	recurrence    schedule.Recurrence
 	start, end    time.Time
 	attempts      int
+	// until is when the claim runs out. No two claims of a summary have the
+	// same, so it also says whose claim it is.
+	until time.Time
 }
 
 // SendDue tries every summary that is due once, and reports how many it
@@ -224,7 +241,7 @@ func (s *Store) claim(ctx context.Context) (d due, found bool, err error) {
 	err = postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
 			SELECT id::text, COALESCE(escalation_policy_id::text, ''), integration_id::text, destination, recurrence, period_start, period_end, attempts
-			FROM alert_summaries WHERE next_attempt_at <= $1 ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED`, now).
+			FROM alert_summaries WHERE next_attempt_at <= $1 AND (claimed_until IS NULL OR claimed_until <= $1) ORDER BY next_attempt_at LIMIT 1 FOR UPDATE SKIP LOCKED`, now).
 			Scan(&d.id, &d.policyID, &d.integrationID, &d.destination, &d.recurrence, &d.start, &d.end, &d.attempts)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -248,9 +265,10 @@ func (s *Store) claim(ctx context.Context) (d due, found bool, err error) {
 			d.end = next
 		}
 		d.attempts++
+		d.until = now.Add(claimFor).Truncate(time.Microsecond)
 		found = true
-		_, err = tx.Exec(ctx, `UPDATE alert_summaries SET attempts = $2, period_end = $3, next_attempt_at = $4, updated_at = $5 WHERE id = $1`,
-			d.id, d.attempts, d.end, now.Add(claimFor), now)
+		_, err = tx.Exec(ctx, `UPDATE alert_summaries SET attempts = $2, period_end = $3, claimed_until = $4, given_up_end = NULL, updated_at = $5 WHERE id = $1`,
+			d.id, d.attempts, d.end, d.until, now)
 		if err != nil {
 			return fmt.Errorf("claim summary: %w", err)
 		}
@@ -266,47 +284,67 @@ func (s *Store) send(ctx context.Context, d due) error {
 	sendErr := s.attempt(sendCtx, d, last)
 	cancel()
 
-	now := s.now()
-	next, err := d.recurrence.Following(d.end)
-	if err != nil {
-		return fmt.Errorf("find when the summary is due: %w", err)
-	}
-	log := s.logger.With(slog.String("policy", d.policy), slog.Time("from", d.start), slog.Time("to", d.end), slog.Int("attempt", d.attempts))
 	// What came of it is written even at shutdown, but not for ever.
 	ctx, cancel = context.WithTimeout(ctx, recordTimeout)
 	defer cancel()
-	// Only the claim that this attempt holds is settled: the configuration
-	// may have changed the row meanwhile.
-	const mine = ` WHERE id = $1 AND attempts = $2 AND period_end = $3`
-	permanent, wait := notify.Classify(sendErr)
-	switch {
-	case sendErr == nil:
-		log.InfoContext(ctx, "alert summary sent")
-		var tag pgconn.CommandTag
-		tag, err = s.db.Exec(ctx, `UPDATE alert_summaries SET period_start = $3, period_end = $4, next_attempt_at = $6, attempts = 0,
-			last_sent_at = $5, last_error = NULL, updated_at = $5`+mine, d.id, d.attempts, d.end, next, now, next.Add(settle))
-		if err == nil && tag.RowsAffected() == 0 {
-			// The configuration gave the row another timer meanwhile. That
-			// stays, but the period was sent and is not sent again.
-			_, err = s.db.Exec(ctx, `UPDATE alert_summaries SET period_start = $3, last_sent_at = $4, last_error = NULL, updated_at = $4
-				WHERE id = $1 AND period_start = $2 AND period_end > $3`, d.id, d.start, d.end, now)
-		}
-	case permanent || last:
-		// The period is not closed: the next summary covers it too.
-		log.ErrorContext(ctx, "alert summary given up; the next one covers its period too", slog.Any("error", sendErr))
-		_, err = s.db.Exec(ctx, `UPDATE alert_summaries SET period_end = $4, next_attempt_at = $7, attempts = 0,
-			last_error = $5, updated_at = $6`+mine, d.id, d.attempts, d.end, next, sendErr.Error(), now, next.Add(settle))
-	default:
-		wait = max(wait, min(time.Minute<<(d.attempts-1), maxWait))
-		log.WarnContext(ctx, "alert summary not delivered; it is tried again", slog.Any("error", sendErr), slog.Duration("in", wait))
-		_, err = s.db.Exec(ctx, `UPDATE alert_summaries SET next_attempt_at = $4, last_error = $5, updated_at = $6`+mine,
-			d.id, d.attempts, d.end, now.Add(wait), sendErr.Error(), now)
-	}
-	if err != nil {
+	if err := postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error { return s.record(ctx, tx, d, sendErr, last) }); err != nil {
 		// The claim runs out and the summary is tried again.
 		return fmt.Errorf("record the attempt to send a summary: %w", err)
 	}
 	return nil
+}
+
+// record settles a claim. The configuration may have changed the row since
+// it was claimed, so what comes next is worked out from the row and not from
+// what was sent.
+func (s *Store) record(ctx context.Context, tx pgx.Tx, d due, sendErr error, last bool) error {
+	now := s.now()
+	log := s.logger.With(slog.String("policy", d.policy), slog.Time("from", d.start), slog.Time("to", d.end), slog.Int("attempt", d.attempts))
+	permanent, wait := notify.Classify(sendErr)
+	wait = max(wait, min(time.Minute<<(d.attempts-1), maxWait))
+	switch {
+	case sendErr == nil:
+		log.InfoContext(ctx, "alert summary sent")
+	case permanent || last:
+		// The period is not closed: the next summary covers it too.
+		log.ErrorContext(ctx, "alert summary given up; the next one covers its period too", slog.Any("error", sendErr))
+	default:
+		log.WarnContext(ctx, "alert summary not delivered; it is tried again", slog.Any("error", sendErr), slog.Duration("in", wait))
+	}
+	var (
+		recurrence schedule.Recurrence
+		moved      bool
+	)
+	err := tx.QueryRow(ctx, `SELECT recurrence, (integration_id, destination) IS DISTINCT FROM ($3::uuid, $4::text)
+		FROM alert_summaries WHERE id = $1 AND claimed_until = $2 FOR UPDATE`, d.id, d.until, d.integrationID, d.destination).Scan(&recurrence, &moved)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// It left the configuration, or the claim ran out and another
+		// replica has it now.
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the summary: %w", err)
+	}
+	next, err := recurrence.Following(d.end)
+	if err != nil {
+		return fmt.Errorf("find when the summary is due: %w", err)
+	}
+	switch {
+	case sendErr == nil:
+		_, err = tx.Exec(ctx, `UPDATE alert_summaries SET claimed_until = NULL, attempts = 0, period_start = $2, period_end = $3, next_attempt_at = $4,
+			last_sent_at = $5, last_error = NULL, updated_at = $5 WHERE id = $1`, d.id, d.end, next, next.Add(settle), now)
+	case (permanent || last) && moved:
+		// The failure was corrected while it happened.
+		_, err = tx.Exec(ctx, `UPDATE alert_summaries SET claimed_until = NULL, attempts = 0, next_attempt_at = $2, last_error = $3, updated_at = $2 WHERE id = $1`,
+			d.id, now, sendErr.Error())
+	case permanent || last:
+		_, err = tx.Exec(ctx, `UPDATE alert_summaries SET claimed_until = NULL, attempts = 0, period_end = $2, next_attempt_at = $3, given_up_end = $4,
+			last_error = $5, updated_at = $6 WHERE id = $1`, d.id, next, next.Add(settle), d.end, sendErr.Error(), now)
+	default:
+		_, err = tx.Exec(ctx, `UPDATE alert_summaries SET claimed_until = NULL, next_attempt_at = $2, last_error = $3, updated_at = $4 WHERE id = $1`,
+			d.id, now.Add(wait), sendErr.Error(), now)
+	}
+	return err
 }
 
 func (s *Store) attempt(ctx context.Context, d due, last bool) error {

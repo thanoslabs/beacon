@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -474,7 +475,7 @@ func TestDowntimeIsCoveredByOneSummary(t *testing.T) {
 func TestClaimOfALostReplicaRunsOut(t *testing.T) {
 	f := newFixture(t)
 	f.apply(f.plan("", "#ops", weekly))
-	if _, err := f.pool.Exec(context.Background(), `UPDATE alert_summaries SET attempts = 1, next_attempt_at = period_end + interval '2 minutes'`); err != nil {
+	if _, err := f.pool.Exec(context.Background(), `UPDATE alert_summaries SET attempts = 1, claimed_until = period_end + interval '2 minutes'`); err != nil {
 		t.Fatal(err)
 	}
 	f.at(due(9).Add(59 * time.Second))
@@ -537,3 +538,156 @@ func TestReloadWhileASummaryIsSent(t *testing.T) {
 type senderFunc func() error
 
 func (f senderFunc) SendSummary(context.Context, string, notify.Summary, bool) error { return f() }
+
+// TestReloadInTheSettlingMinute: the period has ended and its summary is not
+// sent yet. A change of the recurrence does not skip it.
+func TestReloadInTheSettlingMinute(t *testing.T) {
+	f := newFixture(t)
+	f.apply(f.plan("", "#ops", weekly))
+	f.at(monday(9).Add(30 * time.Second))
+	f.apply(f.plan("", "#ops", london))
+	f.none()
+	f.at(due(9))
+	wantPeriod(t, f.one(), monday(2), monday(9))
+	f.at(due(16))
+	wantPeriod(t, f.one(), monday(9), monday(16))
+}
+
+// TestChangedRecurrenceWhileARetryWaits: the period is tried again as it is,
+// and the next one ends at the first moment of the new recurrence.
+func TestChangedRecurrenceWhileARetryWaits(t *testing.T) {
+	f := newFixture(t)
+	f.apply(f.plan("", "#ops", weekly))
+	f.at(due(9))
+	f.failWith(errors.New("no route to host"))
+	f.one()
+	f.failWith(nil)
+	f.apply(f.plan("", "#ops", schedule.Recurrence{TimeZone: "UTC", Days: 7, Time: "18:00", Day: "tuesday"}))
+	f.at(due(9).Add(time.Minute))
+	wantPeriod(t, f.one(), monday(2), monday(9))
+	tuesday := time.Date(2026, 3, 10, 18, 0, 0, 0, time.UTC)
+	f.at(tuesday.Add(time.Minute))
+	wantPeriod(t, f.one(), monday(9), tuesday)
+}
+
+// london is weekly in another zone: in March the same moments, until the
+// clocks change on the 29th.
+var london = schedule.Recurrence{TimeZone: "Europe/London", Days: 7, Time: "09:00", Day: "monday"}
+
+// TestAnyMixOfReloadsAroundASend tries every combination of changes before,
+// during and after the attempts to send one summary. Another replica looks
+// for work in the middle of each attempt. No period may arrive twice or be
+// left out.
+func TestAnyMixOfReloadsAroundASend(t *testing.T) {
+	ctx := context.Background()
+	const typo = "#typo"
+	type change struct{ zone, channel bool }
+	changes := []change{{}, {zone: true}, {channel: true}, {zone: true, channel: true}}
+	// The moments of the changes: in the settling minute, during the first
+	// attempt, after it, and during the second.
+	const moments = 4
+	mixes := 1
+	for range moments {
+		mixes *= len(changes)
+	}
+	for _, outcome := range []string{"delivered", "fails once", "refused"} {
+		t.Run(outcome, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			for mix := range mixes {
+				var at [moments]change
+				for i, rest := 0, mix; i < moments; i, rest = i+1, rest/len(changes) {
+					at[i] = changes[rest%len(changes)]
+				}
+				if _, err := f.pool.Exec(ctx, `DELETE FROM alert_summaries`); err != nil {
+					t.Fatal(err)
+				}
+				plan := f.plan("", typo, weekly)
+				reload := func(c change) {
+					if c == (change{}) {
+						return
+					}
+					if c.zone {
+						if plan.Recurrence == weekly {
+							plan.Recurrence = london
+						} else {
+							plan.Recurrence = weekly
+						}
+					}
+					if c.channel {
+						plan.Destination += "-corrected"
+					}
+					f.apply(plan)
+				}
+				var (
+					attempts, inside int
+					delivered        [][2]time.Time
+					one, other       *summary.Store
+				)
+				sender := sendFunc(func(s notify.Summary) error {
+					attempts++
+					if inside++; inside > 1 {
+						t.Errorf("%s, %+v: two replicas send at once", outcome, at)
+					}
+					defer func() { inside-- }()
+					if attempts <= 2 {
+						reload(at[2*attempts-1])
+					}
+					if inside == 1 {
+						if _, err := other.SendDue(ctx); err != nil {
+							t.Errorf("SendDue: %v", err)
+						}
+					}
+					if outcome == "fails once" && attempts == 1 {
+						return errors.New("no route to host")
+					}
+					if outcome == "refused" && s.Destination == typo {
+						return notify.Permanent(errors.New("channel_not_found"))
+					}
+					delivered = append(delivered, [2]time.Time{s.From, s.To})
+					return nil
+				})
+				one = summary.NewStore(f.pool, slog.New(slog.DiscardHandler), f.alerts, nil, sender)
+				other = summary.NewStore(f.pool, slog.New(slog.DiscardHandler), f.alerts, nil, sender)
+				one.SetClock(f.clock)
+				other.SetClock(f.clock)
+				look := func(now time.Time) {
+					f.at(now)
+					if _, err := one.SendDue(ctx); err != nil {
+						t.Fatalf("SendDue: %v", err)
+					}
+				}
+
+				f.at(begin)
+				f.apply(plan)
+				f.at(monday(9).Add(30 * time.Second))
+				reload(at[0])
+				look(due(9))
+				f.at(due(9).Add(30 * time.Second))
+				reload(at[2])
+				look(due(9).Add(30 * time.Second))
+				look(due(9).Add(time.Minute))
+				look(due(16))
+
+				want := [][2]time.Time{{monday(2), monday(9)}, {monday(9), monday(16)}}
+				if corrected := at[0].channel || at[1].channel || at[2].channel; outcome == "refused" && !corrected {
+					// It was given up, and the next one covers it, if the
+					// channel is corrected by then.
+					want = nil
+					if at[3].channel {
+						want = [][2]time.Time{{monday(2), monday(16)}}
+					}
+				}
+				if !slices.EqualFunc(delivered, want, func(a, b [2]time.Time) bool { return a[0].Equal(b[0]) && a[1].Equal(b[1]) }) {
+					t.Errorf("%s, %+v: delivered %v, want %v", outcome, at, delivered, want)
+				}
+			}
+		})
+	}
+}
+
+type sendFunc func(notify.Summary) error
+
+func (f sendFunc) SendSummary(_ context.Context, _ string, s notify.Summary, _ bool) error {
+	return f(s)
+}

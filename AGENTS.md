@@ -395,7 +395,7 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 
 ### Summaries
 
-- `internal/summary` owns the `alert_summaries` table, and `docs/summaries.md` is the guide; keep it true. One row per summary of the configuration holds its timer. `Store.SendDue` claims a due row under `FOR UPDATE SKIP LOCKED`, sends outside the transaction, and records the result only when the row is still the one it claimed, so that a reload in between wins.
+- `internal/summary` owns the `alert_summaries` table, and `docs/summaries.md` is the guide; keep it true. One row per summary of the configuration holds its timer. `Store.SendDue` claims a due row under `FOR UPDATE SKIP LOCKED`, sends outside the transaction, and records the result under the claim it holds (`claimed_until`). **A reload never moves a period that has ended and was not delivered**: `applyOne` changes the recurrence and the channel of such a row and leaves its timer, and `record` works out what comes next from the row as it is then. Moving it would skip the period, or let another replica send it twice. `TestAnyMixOfReloadsAroundASend` is the guard.
 - A summary is due `settle` after its period ends, because what happened in the period is stamped before it commits. Compare with `period_end` plus that, never with `period_end` alone.
 - `period_start` moves only after a delivery. Do not move it anywhere else: that is what makes a summary cover downtime and the ones that were given up.
 - The moments come from `schedule.Recurrence`, which uses the arithmetic of handoffs; never add hours. The numbers come from `alert.Store.Overview`.
