@@ -48,11 +48,14 @@ type content struct {
 	// count and listed are set for a group of several alerts.
 	count  string
 	listed []string
-	labels []string
-	status string
-	paged  string
-	links  []link
-	reason string
+	// summary says that the email is a summary of many alerts, whose count
+	// is the heading of the list and not part of the subject.
+	summary bool
+	labels  []string
+	status  string
+	paged   string
+	links   []link
+	reason  string
 }
 
 // words is how each state is written.
@@ -224,7 +227,7 @@ func (c content) subject() string {
 		s += c.severity + ": "
 	}
 	s += c.title
-	if c.count != "" {
+	if c.count != "" && !c.summary {
 		count, _, _ := strings.Cut(c.count, ":")
 		s += " (" + count + ")"
 	}

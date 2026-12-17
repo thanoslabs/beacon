@@ -131,6 +131,7 @@ A schedule is one rotation: its members take turns being on call, in the order o
 | `name` | yes | Identity |
 | `repeat` | no | How many more times all steps run after the first pass (default `0`, at most `100`) |
 | `repage_after` | no | Page a group again when it is still not resolved this long after someone took it, or after the policy ran out without a response: `4h`, `1d`. At least `1m`. Without it a group is paged once. See [[escalation#Paging again]]. |
+| `summary` | no | Post a recurring summary of the policy's alerts to a channel. See [[summaries]]. |
 | `steps` | yes | Ordered list, at least one |
 | `steps[].notify` | yes | Targets, at least one |
 | `steps[].timeout` | yes | How long to wait for a response before the next step |
@@ -253,6 +254,10 @@ auth:
 ## Calendar feeds
 
 `calendar_feeds` has one setting, `ahead`: how far ahead the calendars that people subscribe to show shifts, between `1d` and `52w`, `90d` when it is left out. It is in one file at most. [[calendar-feeds]] describes the feeds.
+
+## Summary
+
+`summary` posts a recurring message about every alert: how many fired and were resolved, and which are still open. Like `auth` it is one group of settings, in one file at most. An escalation policy can have a `summary` of its own with the same fields. [[summaries]] describes them.
 
 ## How changes are applied
 

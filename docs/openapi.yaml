@@ -1000,11 +1000,24 @@ components:
     EscalationPolicy:
       type: object
       additionalProperties: false
-      required: [name, repeat, repage_after, steps, provisioned]
+      required: [name, repeat, repage_after, summary, steps, provisioned]
       properties:
         name: {type: string}
         repeat: {type: integer}
         repage_after: {type: string, nullable: true, description: "How long after someone took it, or after the policy ran out, a group that is still not resolved is paged again, such as 4h; null when a group is paged once"}
+        summary:
+          type: object
+          nullable: true
+          description: "The recurring overview of the alerts of this policy; null when none is configured"
+          additionalProperties: false
+          required: [integration, channel, period, day, time, time_zone]
+          properties:
+            integration: {type: string}
+            channel: {type: string}
+            period: {type: string, description: "How often it is sent, such as 1w"}
+            day: {type: string, nullable: true, description: "The weekday; null when the period is not whole weeks"}
+            time: {type: string, description: "The time of day in time_zone, such as 09:00"}
+            time_zone: {type: string}
         steps:
           type: array
           items:

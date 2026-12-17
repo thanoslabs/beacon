@@ -109,6 +109,7 @@ The file states the intent only. It has no start date and no "current person"; t
 |---|---|---|
 | `name` | yes | Identity |
 | `repeat` | no | How many more times to run all steps after the first pass (default `0`) |
+| `summary` | no | A recurring summary of the policy's alerts |
 | `steps` | yes | Ordered list, at least one |
 | `steps[].notify` | yes | List of targets, at least one |
 | `steps[].timeout` | yes | How long to wait for an acknowledgement before the next step |
@@ -175,6 +176,10 @@ The first version of this design listed the identity provider client under proce
 ### Calendar feeds
 
 `calendar_feeds` (`ahead`, 90 days by default) is one group of settings like `auth`, and is not copied into the database. [[calendar-feeds]] describes it.
+
+### Summary
+
+`summary` (`integration`, `channel`, `period`, `day`, `time`, `time_zone`) at the top level is one group of settings like `auth`, about every alert. An escalation policy may have one of its own. [[summaries]] describes them.
 
 ### Worked example
 
@@ -321,6 +326,7 @@ Provisioned objects are read-only in the UI and the API. Runtime state is never 
 | Schedule override | Runtime | Yes | |
 | Calendar feed | Runtime | Yes | Created by each person |
 | Escalation policy | Provisioned | Copy, for references | |
+| Summary | Provisioned | Its timer alone | When each is due and which period it covers |
 | Escalation progress | Runtime | Yes | Current step and timer per alert group |
 | Routing rule | Provisioned | Copy, for references | |
 | User | Runtime | Yes | Created on first sign-in |
@@ -488,6 +494,8 @@ The author is exactly one of `created_by`, which references `users`, and `create
 A worker claims a due row by moving its `next_attempt_at` into the future in the same statement that selects it with `SKIP LOCKED`. The row stays `pending` and hidden from other workers until the attempt is recorded. If the worker dies, the row becomes due again when that time passes. [[notifications]] describes the delivery rules.
 
 **`notification_attempts`** (append only): `id` (`bigint`), `notification_id`, `attempted_at`, `outcome` (`success`, `retryable_error` or `permanent_error`), `error`.
+
+**`alert_summaries`**: one row per summary of the configuration. `escalation_policy_id` (null for the summary of the whole instance; a unique index allows one row for each), `integration_id`, `destination`, `recurrence` (`jsonb`: the zone, the number of days, the time and the weekday), `period_start`, `period_end`, `next_attempt_at`, `attempts`, `last_sent_at`, `last_error`, `created_at`, `updated_at`. A worker takes a due row with `SELECT ... FOR UPDATE SKIP LOCKED` and moves `next_attempt_at`, as for a notification. `period_start` moves only when a summary is delivered, so one that is given up is covered by the next. A row is deleted when its summary leaves the files. Summaries are not rows of `notifications`, because such a row is about one alert group, and a replica of the previous release would fail on one without a group during a rollout. [[summaries]] describes the rules.
 
 ### Schedules
 

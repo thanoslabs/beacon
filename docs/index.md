@@ -30,6 +30,7 @@ Link between pages with Obsidian-style `[[wikilinks]]`.
 - [[schedules]]: on-call rotations, handoffs, time zones and recorded shifts
 - [[calendar-feeds]]: see on-call shifts in Google Calendar, Outlook or Apple Calendar
 - [[escalation]]: how a policy pages people step by step until someone responds
+- [[summaries]]: a recurring message with what fired and what is still open
 - [[silences]]: keep Beacon quiet about matching alerts for a period
 - [[notifications]]: how notifications are queued, retried and recorded
 - [[web]]: the web interface: what it shows, what the browser is given, and how to work on it

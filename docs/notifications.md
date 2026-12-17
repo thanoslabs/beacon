@@ -18,6 +18,8 @@ A notification is one message about one alert group to one destination, through 
 
 The message is built when it is delivered, from the state of the group at that moment. A notification that is delivered late therefore never shows an old state, and a change made while a notification is still waiting in the queue is shown by that notification and gets none of its own.
 
+A recurring [[summaries|summary]] is not one of these: it is about many groups, and has a timer of its own.
+
 ## Who is notified
 
 Routing gives every alert group an escalation policy ([[configuration#How an alert is routed]]). The first notification of the group is the **first step** of that policy, and the later steps follow while nobody responds; [[escalation]] describes that. Each step queues one notification per destination: a shared channel, or a person, who is reached by a direct message.

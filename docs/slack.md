@@ -145,6 +145,8 @@ Alerts that a silence keeps quiet are left out of the message for as long as the
 
 Text from an alert is escaped, so an alert cannot add links or mentions such as `@channel` to the message.
 
+A recurring [[summaries|summary]] of alerts, when the configuration asks for one, is a message of its own with no buttons.
+
 ## Buttons
 
 A message carries a button for each thing that can be done to the alert in its current state:

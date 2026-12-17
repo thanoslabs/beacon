@@ -100,6 +100,23 @@ func (c *Channel) Send(ctx context.Context, m notify.Message) (string, error) {
 	return env.id, nil
 }
 
+// SendSummary sends a summary. Its identifier is that of the summary, so a
+// repeated attempt repeats it.
+func (c *Channel) SendSummary(ctx context.Context, s notify.Summary) error {
+	to, err := recipient(s.Destination)
+	if err != nil {
+		return notify.Permanent(err)
+	}
+	if !tokenRE.MatchString(s.ID) {
+		return notify.Permanent(errors.New("email: the summary has no identifier"))
+	}
+	message, err := compose(envelope{from: c.server.cfg.From, to: to, date: c.now(), id: "<beacon-" + s.ID + "@" + c.domain + ">"}, describeSummary(s))
+	if err != nil {
+		return notify.Permanent(fmt.Errorf("email: build the message: %w", err))
+	}
+	return c.server.send(ctx, to, message)
+}
+
 // recipient checks that a destination is one plain email address, and
 // returns it. An address with a display name, a list of addresses, or
 // anything with a line break in it is refused: the destination goes into

@@ -52,6 +52,12 @@ function Policy({ policy }: { policy: EscalationPolicy }) {
             : `After the last step it starts again, ${policy.repeat === 1 ? "once" : `${policy.repeat} times`}, and then ends.`}
         </p>
         {policy.repage_after !== null && <p>A group that is still not resolved {policy.repage_after} after that, or after someone acknowledged it, is paged again.</p>}
+        {policy.summary !== null && (
+          <p>
+            A summary of its alerts is sent to {policy.summary.channel}, through {policy.summary.integration}, every {policy.summary.period}
+            {policy.summary.day !== null && <> on {policy.summary.day.charAt(0).toUpperCase() + policy.summary.day.slice(1)}</>} at {policy.summary.time} ({policy.summary.time_zone}).
+          </p>
+        )}
       </div>
     </section>
   );

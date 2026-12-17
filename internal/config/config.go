@@ -26,6 +26,9 @@ type Config struct {
 	Routing *Routing
 	// Auth is nil when no file has an auth block. Nobody can sign in then.
 	Auth *Auth
+	// Summary is nil when no file has a summary block: the recurring
+	// overview of every alert.
+	Summary *Summary
 	// DeadMansSwitch is nil when no file has a dead_mans_switch block.
 	// Nothing is pinged then.
 	DeadMansSwitch *DeadMansSwitch
@@ -246,6 +249,9 @@ type EscalationPolicy struct {
 	// it is still not resolved this long after someone took it, or after
 	// every step ran and nobody responded. Zero means a group is paged once.
 	RepageAfter Duration `yaml:"repage_after" json:"repage_after,omitempty"`
+	// Summary, when set, is a recurring overview of the alerts of this
+	// policy.
+	Summary *Summary `yaml:"summary" json:"summary,omitempty"`
 
 	Origin Origin `yaml:"-" json:"-"`
 }
@@ -368,6 +374,52 @@ type RoutingRule struct {
 	GroupInterval    *Duration         `yaml:"group_interval" json:"group_interval,omitempty"`
 
 	Origin Origin `yaml:"-" json:"-"`
+}
+
+// Summary is a recurring overview of alerts, sent to one channel: of one
+// escalation policy, or of the whole instance.
+type Summary struct {
+	Channel     string `yaml:"channel" json:"channel"`
+	Integration string `yaml:"integration" json:"integration"`
+	// Period is how often it is sent and how much it covers: a whole number
+	// of days or weeks. Zero means DefaultSummaryPeriod.
+	Period Duration `yaml:"period" json:"period,omitempty"`
+	// Day is the weekday it is sent on, when Period is whole weeks. Empty
+	// means DefaultSummaryDay.
+	Day string `yaml:"day" json:"day,omitempty"`
+	// Time is the time of day. Empty means DefaultSummaryTime.
+	Time string `yaml:"time" json:"time,omitempty"`
+	// TimeZone is an IANA name. Empty means DefaultSummaryTimeZone.
+	TimeZone string `yaml:"time_zone" json:"time_zone,omitempty"`
+
+	// Origin is set for the summary of the whole instance alone.
+	Origin Origin `yaml:"-" json:"-"`
+}
+
+// When a summary is sent unless the configuration says otherwise.
+const (
+	DefaultSummaryPeriod   = Duration(Week)
+	DefaultSummaryDay      = "monday"
+	DefaultSummaryTime     = "09:00"
+	DefaultSummaryTimeZone = "UTC"
+)
+
+// WithDefaults returns the summary with everything filled in that was left
+// out. Day stays empty when the period is not whole weeks.
+func (s Summary) WithDefaults() Summary {
+	if s.Period == 0 {
+		s.Period = DefaultSummaryPeriod
+	}
+	if s.Day == "" && time.Duration(s.Period)%Week == 0 {
+		s.Day = DefaultSummaryDay
+	}
+	if s.Time == "" {
+		s.Time = DefaultSummaryTime
+	}
+	if s.TimeZone == "" {
+		s.TimeZone = DefaultSummaryTimeZone
+	}
+	return s
 }
 
 // DeadMansSwitch is an outside service that expects to hear from Beacon, and

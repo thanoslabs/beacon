@@ -88,6 +88,7 @@ Tooling:
 │   ├── silence/              # Silences: matchers, the store and the API
 │   ├── slack/                # Slack channel: Web API client, message rendering and button presses
 │   │   └── slacktest/        # Fake Slack for tests
+│   ├── summary/              # Recurring summaries of alerts: when each is due, and sending it
 │   ├── version/              # Build version reporting
 │   ├── web/                  # Serves the web interface: the embedded build, its headers, and the fallback to the page
 │   │   └── dist/             # Where `npm run build` writes; only .gitkeep is in git
@@ -391,6 +392,14 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 - `internal/deadman` pings the address of `dead_mans_switch` while this replica is healthy: Postgres answers and `progress.Tracker` names no stalled worker. `docs/dead-mans-switch.md` is the guide; keep it true. Every replica pings for itself, so there is no state in Postgres and no claim; do not add one.
 - **A worker that an alert depends on to reach someone reports every look for work** to a `progress.Worker`, which `serve.go` hands to its loop: whether it found an item, and the error. A worker that puts failed items back must report each failure (`Report(true, err)`), because the next look finds nothing and succeeds. A new loop of that kind is added to `serve.go` and `TestWorkersReportProgress`, and gets a test with `progresstest.StallsWhileWorkFails`. A loop that Beacon can page without, such as the cleanup of sessions, is not.
 - The address is a secret. No log or error names it, nor the answer: errors of requests go through `outbound.Cause`, which has words of its own and passes on none of `net/http`'s.
+
+### Summaries
+
+- `internal/summary` owns the `alert_summaries` table, and `docs/summaries.md` is the guide; keep it true. One row per summary of the configuration holds its timer. `Store.SendDue` claims a due row under `FOR UPDATE SKIP LOCKED`, sends outside the transaction, and records the result only when the row is still the one it claimed, so that a reload in between wins.
+- `period_start` moves only after a delivery. Do not move it anywhere else: that is what makes a summary cover downtime and the ones that were given up.
+- The moments come from `schedule.Recurrence`, which uses the arithmetic of handoffs; never add hours. The numbers come from `alert.Store.Overview`.
+- A channel delivers one by implementing `notify.Summarizer`, next to `Send`. What a summary says is worked out in `internal/notify/summary.go`, and the channel writes it out, escapes and clips it. The tests send the largest summary there is, with hostile text, to each fake.
+- Nobody is paged by a summary, so its loop does not report progress to the dead man's switch.
 
 ### First run
 

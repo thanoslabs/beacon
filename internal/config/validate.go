@@ -329,6 +329,9 @@ func (c Config) validate(v *validator) {
 		if p.RepageAfter != 0 && p.RepageAfter < minRepageAfter {
 			o.errorf("repage_after", "must be at least %s, or left out to page a group once", minRepageAfter)
 		}
+		if p.Summary != nil {
+			p.Summary.validate(o, "summary.", integrations, types)
+		}
 		if len(p.Steps) == 0 {
 			o.errorf("steps", "at least one step is required")
 		}
@@ -348,6 +351,9 @@ func (c Config) validate(v *validator) {
 
 	if a := c.Auth; a != nil {
 		a.validate(object{v: v, origin: a.Origin, label: kindAuth})
+	}
+	if s := c.Summary; s != nil {
+		s.validate(object{v: v, origin: s.Origin, label: kindSummary}, "", integrations, types)
 	}
 	if d := c.DeadMansSwitch; d != nil {
 		d.validate(object{v: v, origin: d.Origin, label: kindSwitch})
@@ -623,6 +629,55 @@ func (r Rotation) validate(o object) {
 	}
 }
 
+// maxSummaryPeriod is the longest period of a summary.
+const maxSummaryPeriod = 52 * Week
+
+// validate checks a summary. at is what comes before its fields in the
+// object o: nothing for the summary of the instance, "summary." in a policy.
+func (s Summary) validate(o object, at string, integrations map[string]Origin, types map[string]string) {
+	switch typ := types[s.Integration]; {
+	case s.Integration == "":
+		o.errorf(at+"integration", "is required: the integration that the summary is sent through")
+	case typ == IntegrationTypeWebhook:
+		o.errorf(at+"integration", "%q is an outbound webhook, which carries notifications about alert groups and no summaries; use a Slack, Discord or email integration", s.Integration)
+	default:
+		o.ref(at+"integration", kindIntegration, s.Integration, integrations)
+	}
+	if s.Channel == "" {
+		o.errorf(at+"channel", "is required: where the summary is sent")
+	} else {
+		channel(o, at+"channel", s.Channel, types[s.Integration])
+	}
+	period := time.Duration(s.WithDefaults().Period)
+	if period < Day || period%Day != 0 || period > maxSummaryPeriod {
+		o.errorf(at+"period", "must be a whole number of days or weeks, at most 52w; 1w when it is left out")
+	} else if s.Day != "" && period%Week != 0 {
+		o.errorf(at+"day", "applies only when the period is whole weeks")
+	}
+	if s.Day != "" && !weekdays[s.Day] {
+		o.errorf(at+"day", "%q is not a weekday such as monday", s.Day)
+	}
+	if s.Time != "" && !handoffRE.MatchString(s.Time) {
+		o.errorf(at+"time", `must be a time of day such as "09:00"`)
+	}
+	if s.TimeZone != "" {
+		if _, err := time.LoadLocation(s.TimeZone); err != nil || s.TimeZone == "Local" {
+			o.errorf(at+"time_zone", "%q is not an IANA time zone such as Europe/London", s.TimeZone)
+		}
+	}
+}
+
+// channel checks a channel of an integration of a type: what a channel is
+// depends on the service.
+func channel(o object, at, name, typ string) {
+	switch {
+	case typ == IntegrationTypeDiscord && !discordChannelRE.MatchString(name):
+		o.errorf(at, "must be the numeric ID of the Discord channel, in quotes; Discord does not take a channel by name")
+	case typ == IntegrationTypeEmail && !validEmail(name):
+		o.errorf(at, "must be an email address: for an email integration the channel is where the message is sent")
+	}
+}
+
 func (t Target) validate(o object, at string, schedules, teams, integrations map[string]Origin, types map[string]string) {
 	// An outbound webhook cannot reach a person: it has one address.
 	personal := func(at, name string) {
@@ -666,13 +721,8 @@ func (t Target) validate(o object, at string, schedules, teams, integrations map
 		if len(t.Via) > 0 {
 			o.errorf(at+".via", "applies to schedule, team and user targets, not to a channel")
 		}
-		// What a channel is depends on the service.
-		switch {
-		case t.Channel == "":
-		case types[t.Integration] == IntegrationTypeDiscord && !discordChannelRE.MatchString(t.Channel):
-			o.errorf(at+".channel", "must be the numeric ID of the Discord channel, in quotes; Discord does not take a channel by name")
-		case types[t.Integration] == IntegrationTypeEmail && !validEmail(t.Channel):
-			o.errorf(at+".channel", "must be an email address: for an email integration the channel is where the message is sent")
+		if t.Channel != "" {
+			channel(o, at+".channel", t.Channel, types[t.Integration])
 		}
 		return
 	}

@@ -2572,6 +2572,18 @@ export interface components {
             repeat: number;
             /** @description How long after someone took it, or after the policy ran out, a group that is still not resolved is paged again, such as 4h; null when a group is paged once */
             repage_after: string | null;
+            /** @description The recurring overview of the alerts of this policy; null when none is configured */
+            summary: {
+                integration: string;
+                channel: string;
+                /** @description How often it is sent, such as 1w */
+                period: string;
+                /** @description The weekday; null when the period is not whole weeks */
+                day: string | null;
+                /** @description The time of day in time_zone, such as 09:00 */
+                time: string;
+                time_zone: string;
+            } | null;
             steps: {
                 timeout: string;
                 notify: {

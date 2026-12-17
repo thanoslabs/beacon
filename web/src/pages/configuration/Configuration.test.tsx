@@ -15,6 +15,7 @@ const policies = {
       name: "platform",
       repeat: 1,
       repage_after: "4h",
+      summary: { integration: "slack", channel: "C0SUMMARY", period: "1w", day: "monday", time: "09:00", time_zone: "Europe/London" },
       provisioned: true,
       steps: [
         { timeout: "5m", notify: [{ ...target, kind: "schedule", schedule: "platform-primary" }] },
@@ -83,6 +84,18 @@ describe("escalation policies", () => {
     expect(policy).toHaveTextContent("After the last step it starts again, once, and then ends.");
     expect(policy).toHaveTextContent("A group that is still not resolved 4h after that, or after someone acknowledged it, is paged again.");
     expectReadOnly();
+  });
+
+  it("say when a summary is sent, and nothing without one", async () => {
+    const [policy] = policies.escalation_policies;
+    const daily = { ...policy, name: "daily", summary: { ...policy?.summary, period: "1d", day: null } };
+    fakeApi({ "GET /api/v1/escalation-policies": { escalation_policies: [policy, daily, { ...policy, name: "none", summary: null }] } });
+    renderApp(<Policies />, { as: grace });
+    expect(await screen.findByRole("region", { name: "platform" })).toHaveTextContent(
+      "A summary of its alerts is sent to C0SUMMARY, through slack, every 1w on Monday at 09:00 (Europe/London).",
+    );
+    expect(screen.getByRole("region", { name: "daily" })).toHaveTextContent("every 1d at 09:00");
+    expect(screen.getByRole("region", { name: "none" })).not.toHaveTextContent("summary");
   });
 
   it("say nothing of paging again when a policy does not", async () => {
