@@ -667,6 +667,80 @@ paths:
       responses:
         "204": {description: The override is removed}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/schedules/{name}/swaps:
+    get:
+      tags: [schedules]
+      summary: List the shift swaps of a schedule
+      x-beacon-access: member
+      parameters:
+        - {$ref: "#/components/parameters/name"}
+        - {name: past, in: query, description: "Also list the swaps that are over, were cancelled or ran out", schema: {type: boolean}}
+        - {$ref: "#/components/parameters/limit"}
+        - {$ref: "#/components/parameters/cursor"}
+      responses:
+        "200":
+          description: The swaps
+          content: {application/json: {schema: {type: object, additionalProperties: false, required: [swaps], properties: {swaps: {type: array, items: {$ref: "#/components/schemas/Swap"}}, next_cursor: {type: string}}}}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [schedules]
+      summary: "Offer a shift of one's own, or part of one, to another member of the rotation"
+      x-beacon-access: member
+      parameters: [{$ref: "#/components/parameters/name"}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [starts_at, ends_at]
+              properties:
+                starts_at: {type: string, format: date-time}
+                ends_at: {type: string, format: date-time}
+                offered_to: {type: string, description: "The email address of the one member who may accept; without it, any member"}
+                return_within:
+                  type: object
+                  description: "The dates between which a shift in return is welcome. A return that lies inside them takes effect without asking again; without this, none can be given."
+                  required: [starts_at, ends_at]
+                  properties:
+                    starts_at: {type: string, format: date-time}
+                    ends_at: {type: string, format: date-time}
+                reason: {type: string}
+      responses:
+        "201": {description: The offer, content: {application/json: {schema: {$ref: "#/components/schemas/Swap"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/schedules/{name}/swaps/{id}/accept:
+    post:
+      tags: [schedules]
+      summary: "Accept an offered shift, perhaps for a shift in return"
+      x-beacon-access: member
+      parameters: [{$ref: "#/components/parameters/name"}, {$ref: "#/components/parameters/id"}]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                return:
+                  type: object
+                  description: "Time of one's own that the other takes over, inside return_within and at least 24 hours from now"
+                  required: [starts_at, ends_at]
+                  properties:
+                    starts_at: {type: string, format: date-time}
+                    ends_at: {type: string, format: date-time}
+      responses:
+        "200": {description: The accepted swap, content: {application/json: {schema: {$ref: "#/components/schemas/Swap"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/schedules/{name}/swaps/{id}:
+    delete:
+      tags: [schedules]
+      summary: "Withdraw an offer, turn one down, or cancel an accepted swap that has not begun"
+      x-beacon-access: member
+      parameters: [{$ref: "#/components/parameters/name"}, {$ref: "#/components/parameters/id"}]
+      responses:
+        "204": {description: The swap is cancelled}
+        default: {$ref: "#/components/responses/Error"}
 
 components:
   securitySchemes:
@@ -909,6 +983,44 @@ components:
         created_at: {type: string, format: date-time}
         cancelled_at: {type: string, format: date-time}
         state: {type: string}
+        swap_id: {type: string, description: "The swap of which this is one side. Such an override is cancelled with its swap and not by itself."}
+    Swap:
+      type: object
+      additionalProperties: false
+      required: [id, schedule, offered_by, offered_to, starts_at, ends_at, return_within, reason, created_at, accepted_by, accepted_at, return, cancelled_by, cancelled_at, state, actions]
+      properties:
+        id: {type: string}
+        schedule: {type: string}
+        offered_by: {type: string, description: The email address of the person who gives the time away}
+        offered_to: {type: string, nullable: true, description: "The one person who may accept; null for any member of the rotation"}
+        starts_at: {type: string, format: date-time}
+        ends_at: {type: string, format: date-time}
+        return_within:
+          type: object
+          nullable: true
+          description: "The dates between which whoever offers takes a shift in return; null when they take none"
+          additionalProperties: false
+          required: [starts_at, ends_at]
+          properties:
+            starts_at: {type: string, format: date-time}
+            ends_at: {type: string, format: date-time}
+        reason: {type: string}
+        created_at: {type: string, format: date-time}
+        accepted_by: {type: string, nullable: true}
+        accepted_at: {type: string, format: date-time, nullable: true}
+        return:
+          type: object
+          nullable: true
+          description: "The time that the person who offered takes over in return; null when there is none"
+          additionalProperties: false
+          required: [starts_at, ends_at]
+          properties:
+            starts_at: {type: string, format: date-time}
+            ends_at: {type: string, format: date-time}
+        cancelled_by: {type: string, nullable: true, description: "Who cancelled it. Null with a cancelled_at when the configuration ended it, because the schedule was removed."}
+        cancelled_at: {type: string, format: date-time, nullable: true}
+        state: {type: string, enum: [offered, accepted, expired, cancelled]}
+        actions: {type: array, items: {type: string, enum: [accept, cancel]}, description: What whoever asks may do to the swap now}
     OnCall:
       type: object
       additionalProperties: false
@@ -959,6 +1071,7 @@ components:
         ends_at: {type: string, format: date-time}
         kind: {type: string}
         override_id: {type: string}
+        swap_id: {type: string, description: The swap that the override belongs to}
         planned: {type: boolean, description: "True for a shift that has not been recorded yet"}
     Source:
       type: object
@@ -1000,11 +1113,24 @@ components:
     EscalationPolicy:
       type: object
       additionalProperties: false
-      required: [name, repeat, repage_after, steps, provisioned]
+      required: [name, repeat, repage_after, summary, steps, provisioned]
       properties:
         name: {type: string}
         repeat: {type: integer}
         repage_after: {type: string, nullable: true, description: "How long after someone took it, or after the policy ran out, a group that is still not resolved is paged again, such as 4h; null when a group is paged once"}
+        summary:
+          type: object
+          nullable: true
+          description: "The recurring overview of the alerts of this policy; null when none is configured"
+          additionalProperties: false
+          required: [integration, channel, period, day, time, time_zone]
+          properties:
+            integration: {type: string}
+            channel: {type: string}
+            period: {type: string, description: "How often it is sent, such as 1w"}
+            day: {type: string, nullable: true, description: "The weekday; null when the period is not whole weeks"}
+            time: {type: string, description: "The time of day in time_zone, such as 09:00"}
+            time_zone: {type: string}
         steps:
           type: array
           items:

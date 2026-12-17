@@ -32,6 +32,8 @@ import (
 	"github.com/thanoslabs/beacon/internal/server"
 	"github.com/thanoslabs/beacon/internal/silence"
 	"github.com/thanoslabs/beacon/internal/slack"
+	"github.com/thanoslabs/beacon/internal/summary"
+	"github.com/thanoslabs/beacon/internal/usergroup"
 	"github.com/thanoslabs/beacon/internal/version"
 	"github.com/thanoslabs/beacon/internal/web"
 )
@@ -185,6 +187,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 	alertMetrics := metrics.NewAlerts()
 	alerts.Observe(observeAlerts(alertMetrics))
 	state := &installState{pool: pool, pipeline: pipeline, alerts: alerts, schedules: schedules, metrics: alertMetrics}
+	summaries := summary.NewStore(pool, logger, alerts, silences, pipeline)
 	workers := progress.NewTracker()
 	prov := &provisioner{
 		logger: logger, pool: pool, path: cfgPath, getenv: e.getenv, slackAPIURL: slackAPIURL, discordAPIURL: discordAPIURL,
@@ -209,6 +212,8 @@ func runServe(ctx context.Context, e env, args []string) error {
 		web:                 app,
 		alertMetrics:        alertMetrics,
 		state:               state,
+		summaries:           summaries,
+		userGroups:          usergroup.New(pool, logger, schedules, identities),
 	}
 	prov.silences.SetAlerts(alerts)
 	prov.ingest.SetHeartbeats(prov.heartbeats, alerts)
@@ -216,6 +221,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 	prov.ingest.RegisterMetrics(registry)
 	pipeline.RegisterMetrics(registry)
 	prov.deadMan.RegisterMetrics(registry)
+	prov.userGroups.RegisterMetrics(registry)
 	// What is true of the whole install is read from Postgres when the
 	// metrics are scraped, within a bound, so that a slow database costs a
 	// scrape two seconds and never hangs it.
@@ -266,6 +272,9 @@ func runServe(ctx context.Context, e env, args []string) error {
 		func(ctx context.Context) { prov.ingest.RunHeartbeats(ctx, heartbeat.DefaultPollInterval, heartbeats) },
 		func(ctx context.Context) { alerts.RunSnoozeExpiry(ctx, logger, snoozeExpiryInterval, snoozes) },
 		func(ctx context.Context) { schedules.Run(ctx, logger, scheduleInterval, handoffs) },
+		// Nobody is paged by a summary, so its loop does not report progress.
+		func(ctx context.Context) { summaries.Run(ctx, summary.DefaultPollInterval) },
+		func(ctx context.Context) { prov.userGroups.Run(ctx, usergroup.DefaultPollInterval) },
 		func(ctx context.Context) { prov.deadMan.Run(ctx) },
 		func(ctx context.Context) { linker.Run(ctx, identity.DefaultInterval) },
 		func(ctx context.Context) { prov.discordCommands.Run(ctx, discord.DefaultCommandInterval) },

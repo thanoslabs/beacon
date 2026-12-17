@@ -100,6 +100,7 @@ A schedule is one rotation. Layered schedules are a later requirement.
 | `rotation.handoff.time` | yes | Local time of the handoff, `"HH:MM"` |
 | `rotation.handoff.day` | if weeks | Weekday of the handoff, for shift lengths in weeks |
 | `effective_from` | no | Date and time at which a changed definition takes over. Without it, the change applies at the next handoff. |
+| `slack_user_group` | no | `integration` and `id` of a Slack user group that follows who is on call. Several schedules may name the same one. |
 
 The file states the intent only. It has no start date and no "current person"; those are the schedule's position, kept in the database. See [Schedule position](#schedule-position).
 
@@ -109,6 +110,7 @@ The file states the intent only. It has no start date and no "current person"; t
 |---|---|---|
 | `name` | yes | Identity |
 | `repeat` | no | How many more times to run all steps after the first pass (default `0`) |
+| `summary` | no | A recurring summary of the policy's alerts |
 | `steps` | yes | Ordered list, at least one |
 | `steps[].notify` | yes | List of targets, at least one |
 | `steps[].timeout` | yes | How long to wait for an acknowledgement before the next step |
@@ -175,6 +177,10 @@ The first version of this design listed the identity provider client under proce
 ### Calendar feeds
 
 `calendar_feeds` (`ahead`, 90 days by default) is one group of settings like `auth`, and is not copied into the database. [[calendar-feeds]] describes it.
+
+### Summary
+
+`summary` (`integration`, `channel`, `period`, `day`, `time`, `time_zone`) at the top level is one group of settings like `auth`, about every alert. An escalation policy may have one of its own. [[summaries]] describes them.
 
 ### Worked example
 
@@ -319,8 +325,10 @@ Provisioned objects are read-only in the UI and the API. Runtime state is never 
 | Schedule position | Runtime | Yes | Who is on call and since when |
 | Shift | Runtime | Yes | Written as it happens, never recomputed |
 | Schedule override | Runtime | Yes | |
+| Shift swap | Runtime | Yes | Carried out by overrides |
 | Calendar feed | Runtime | Yes | Created by each person |
 | Escalation policy | Provisioned | Copy, for references | |
+| Summary | Provisioned | Its timer alone | When each is due and which period it covers |
 | Escalation progress | Runtime | Yes | Current step and timer per alert group |
 | Routing rule | Provisioned | Copy, for references | |
 | User | Runtime | Yes | Created on first sign-in |
@@ -489,6 +497,10 @@ A worker claims a due row by moving its `next_attempt_at` into the future in the
 
 **`notification_attempts`** (append only): `id` (`bigint`), `notification_id`, `attempted_at`, `outcome` (`success`, `retryable_error` or `permanent_error`), `error`.
 
+**`alert_summaries`**: one row per summary of the configuration. `escalation_policy_id` (null for the summary of the whole instance; a unique index allows one row for each), `integration_id`, `destination`, `recurrence` (`jsonb`: the zone, the number of days, the time and the weekday), `period_start`, `period_end`, `next_attempt_at` (a minute after `period_end`, or later while it waits to be tried again), `claimed_until`, `given_up_end`, `attempts`, `last_sent_at`, `last_error`, `created_at`, `updated_at`. A worker takes a due row with `SELECT ... FOR UPDATE SKIP LOCKED` and sets `claimed_until`, and only the replica that holds that claim records the result. A reload never moves a period that has ended and was not delivered. `period_start` moves only when a summary is delivered, so one that is given up is covered by the next. `given_up_end` is the end of a period that was given up, which is sent at once when the channel or the integration changes. A row is deleted when its summary leaves the files. Summaries are not rows of `notifications`, because such a row is about one alert group, and a replica of the previous release would fail on one without a group during a rollout. [[summaries]] describes the rules.
+
+**`slack_user_groups`**: one row per Slack user group that a schedule names. `integration_id` and `group_id` (together the primary key), `members` (`text[]`, the accounts Slack last confirmed; null while that is not known, such as after a failure), `skipped` (who was left out, and whether that left nobody, so that it is logged once), `refused` (the members Slack refused because of who they are, so that others are tried at once), `unsure` and `confirm_at` (a request may still be carried out late, and when the members are sent once more because of it), `next_attempt_at`, `claimed_until`, `attempts`, `synced_at`, `last_error`. A worker takes a row with `SELECT ... FOR UPDATE SKIP LOCKED`, claims it for two minutes, and asks Slack outside the transaction. A row is deleted when the group leaves the files. [[slack-user-groups]] describes the rules.
+
 ### Schedules
 
 **`schedule_positions`**: one row per schedule.
@@ -507,7 +519,9 @@ A schedule has a row from the moment a configuration that has it is first applie
 
 **`shifts`**: `id`, `schedule_id`, `user_id`, `starts_at`, `ends_at`, `kind` (`rotation` or `override`), `override_id`. A row is inserted when a shift begins, with `ends_at` null, and closed at the handoff. Rows are never updated after they are closed: a trigger on the table refuses any update of a closed row, and any change to an open row but setting its end, so the rule does not depend on the code that writes shifts. A unique index allows one open rotation shift per schedule. An override's shift is written beside the rotation's shift, which is not touched: the rotation goes on underneath an override. [[schedules]] describes how shifts are recorded.
 
-**`schedule_overrides`**: `id`, `schedule_id`, `user_id`, `starts_at`, `ends_at`, `created_by`, `created_by_token`, `reason`, `created_at`, `cancelled_at`. The author is exactly one of `created_by` and `created_by_token`, as for a silence; the first version of this design had only `created_by`, which cannot name an API token. The overrides of one schedule may overlap. `layer`, an identity column, keeps the order in which they were created, which a timestamp cannot when two are created within the resolution of the clock: where overrides overlap, the one with the highest `layer` is in force. An override counts from `starts_at` to `cancelled_at`, or to `ends_at` when it was not cancelled. The first version of this change refused overlapping overrides; the owner decided on layers instead. A shift of kind `override` references its override, and a unique index allows one such shift per override; an override beneath another is recorded for its whole period.
+**`schedule_overrides`**: `id`, `schedule_id`, `user_id`, `starts_at`, `ends_at`, `created_by`, `created_by_token`, `reason`, `created_at`, `cancelled_at`. The author is exactly one of `created_by` and `created_by_token`, as for a silence; the first version of this design had only `created_by`, which cannot name an API token. The overrides of one schedule may overlap. `layer`, an identity column, keeps the order in which they were created, which a timestamp cannot when two are created within the resolution of the clock: where overrides overlap, the one with the highest `layer` is in force. An override counts from `starts_at` to `cancelled_at`, or to `ends_at` when it was not cancelled. The first version of this change refused overlapping overrides; the owner decided on layers instead. A shift of kind `override` references its override, and a unique index allows one such shift per override; an override beneath another is recorded for its whole period. `swap_id` names the swap that the override is one side of, and is null for every other.
+
+**`shift_swaps`**: `id`, `schedule_id`, `offered_by`, `offered_to` (null for any member of the rotation), `starts_at`, `ends_at`, `return_from` and `return_until` (the dates between which whoever offers takes time in return; null when they take none), `reason`, `created_at`, `accepted_by`, `accepted_at`, `return_starts_at`, `return_ends_at`, `cancelled_by`, `cancelled_at`. The state follows from the row and the time and is not stored. `cancelled_at` without `cancelled_by` means that the configuration ended the swap, because the schedule was removed before it began. A check refuses time in return outside those dates, so nobody gets a shift they did not agree to. An acceptance writes one override for each side in the same transaction, and a cancellation cancels them in the same way. Whatever changes the overrides or the swaps of a schedule takes turns under an advisory lock, and so does the removal of the schedule. Rows are never deleted: they are the record. [[shift-swaps]] describes the rules.
 
 **`calendar_feeds`**: `token` (primary key), `user_id`, `schedule_id` (null for the person's own shifts), `created_at`. A unique index allows one row per person and schedule, so a new token replaces the old one. The token is stored as it is, unlike that of a session: its owner copies the address again later, and it opens the names and times of one feed and nothing else. [[calendar-feeds]] describes the feeds.
 

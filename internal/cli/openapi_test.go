@@ -15,6 +15,8 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/thanoslabs/beacon/internal/api/apitest"
 	"github.com/thanoslabs/beacon/internal/postgres/postgrestest"
 	"github.com/thanoslabs/beacon/internal/slack/slacktest"
@@ -48,6 +50,7 @@ schedules:
     team: platform
     time_zone: Europe/London
     rotation: {members: [ada@example.com, bootstrap-admin@beacon.invalid], shift_length: 1w, handoff: {day: monday, time: "09:00"}}
+    slack_user_group: {integration: slack, id: S0PRIMARY}
 escalation_policies:
   - name: default
     repeat: 1
@@ -104,8 +107,9 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 	}
 	fake := slacktest.New(t, "xoxb-bot-token-marker-55d1")
 	path := writeConfig(t, openAPIConfig)
+	dbURL := postgrestest.NewURL(t)
 	srv := startServe(t, map[string]string{
-		"BEACON_DATABASE_URL": postgrestest.NewURL(t), "BEACON_CONFIG": path, "BEACON_SOURCE_TOKEN": sourceToken,
+		"BEACON_DATABASE_URL": dbURL, "BEACON_CONFIG": path, "BEACON_SOURCE_TOKEN": sourceToken,
 		"BEACON_SLACK_BOT_TOKEN": "xoxb-bot-token-marker-55d1", "BEACON_SLACK_SIGNING_SECRET": signingSecret, "BEACON_SLACK_API_URL": fake.URL,
 		"BEACON_HOOK_SIGNING_SECRET": "hook-signing-secret-marker-4d1a", "BEACON_BOOTSTRAP_ADMIN_PASSWORD_HASH": string(hash),
 	})
@@ -285,6 +289,53 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 	}
 	code, body = call("DELETE", "/api/v1/schedules/primary/overrides/"+override, member, "")
 	want("remove an override", code, body, http.StatusNoContent)
+
+	// Swaps. The person of the session offers a shift, and then takes one
+	// from the other member of the rotation for it. That member never signs
+	// in here, so their offer is written for them.
+	const swaps = "/api/v1/schedules/primary/swaps"
+	pool, err := pgxpool.New(t.Context(), dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(t.Context(), `INSERT INTO users (email) VALUES ('ada@example.com')`); err != nil {
+		t.Fatal(err)
+	}
+	ahead := url.Values{"from": {time.Now().UTC().Format(time.RFC3339)}, "to": {time.Now().UTC().AddDate(0, 0, 60).Format(time.RFC3339)}}
+	code, body = call("GET", "/api/v1/schedules/primary/shifts?"+ahead.Encode(), "", "")
+	next := map[string]map[string]any{}
+	for i, s := range want("the shifts ahead", code, body, http.StatusOK)["shifts"].([]any) {
+		shift := s.(map[string]any)
+		if user := shift["user"].(string); i > 0 && next[user] == nil {
+			next[user] = shift
+		}
+	}
+	own, adas := next["bootstrap-admin@beacon.invalid"], next["ada@example.com"]
+	if own == nil || adas == nil {
+		t.Fatalf("the rotation has no shift ahead for both: %v", next)
+	}
+	const between = `{"starts_at": %q, "ends_at": %q`
+	period := fmt.Sprintf(between, own["starts_at"], own["ends_at"])
+	code, body = call("POST", swaps, "", period+`, "offered_to": "ada@example.com", "return_within": `+period+`}, "reason": "a concert"}`)
+	offer := want("offer a shift", code, body, http.StatusCreated)["id"].(string)
+	call("POST", swaps, "", period+`}`)
+	call("POST", swaps, member, period+`}`)
+	code, body = call("DELETE", swaps+"/"+offer, "", "")
+	want("withdraw an offer", code, body, http.StatusNoContent)
+	var id string
+	if err := pool.QueryRow(t.Context(), `INSERT INTO shift_swaps (schedule_id, offered_by, starts_at, ends_at, return_from, return_until, created_at)
+		SELECT s.id, u.id, $1, $2, now(), now() + interval '1 year', now() FROM schedules s, users u WHERE s.name = 'primary' AND u.email = 'ada@example.com' RETURNING id::text`,
+		adas["starts_at"], adas["ends_at"]).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	code, body = call("POST", swaps+"/"+id+"/accept", "", `{"return": `+period+`}}`)
+	want("accept a shift", code, body, http.StatusOK)
+	call("POST", swaps+"/"+id+"/accept", "", "")
+	for _, target := range []string{swaps, swaps + "?past=true", "/api/v1/schedules/primary/overrides", "/api/v1/schedules/primary/shifts?" + ahead.Encode()} {
+		code, body := call("GET", target, member, "")
+		want("GET "+target+" with a swap", code, body, http.StatusOK)
+	}
 
 	// Admin routes: refused to a member, a reload that fails and one that
 	// works, and the end of a token and of the session.

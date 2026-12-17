@@ -58,12 +58,26 @@ func (e *APIError) Error() string {
 	return msg
 }
 
+// RefusesUsers reports whether Slack refused a change of a user group because
+// of the people in it, and not because of the app or the group. Slack does
+// not say which of them it means.
+func (e *APIError) RefusesUsers() bool {
+	switch e.Code {
+	case "invalid_users", "invalid_user", "failed_for_some_users", "single_channel_guests_cannot_be_added":
+		return true
+	}
+	return false
+}
+
 // hints explain the error codes an operator is most likely to meet.
 var hints = map[string]string{
 	"not_in_channel":        "invite the app to the channel, or add the chat:write.public scope for public channels",
 	"channel_not_found":     "check the channel; a private channel must be given by its ID and the app must be invited to it",
 	"invalid_auth":          "the bot token is not valid",
-	"missing_scope":         "the app needs the chat:write scope, users:read.email to find people by email address, and users:read to name people who are not linked",
+	"missing_scope":         "the app needs the chat:write scope, users:read.email to find people by email address, users:read to name people who are not linked, and usergroups:write to keep user groups up to date",
+	"permission_denied":     "the workspace lets only some people change user groups: allow everyone to, under the workspace's permissions, or the app cannot",
+	"no_such_subteam":       "the workspace has no user group with this ID",
+	"plan_upgrade_required": "user groups need a paid plan of Slack",
 	"messages_tab_disabled": "the app cannot send direct messages: turn on the Messages tab under App Home in the app's settings",
 }
 
@@ -84,6 +98,8 @@ var permanent = map[string]bool{
 	"restricted_action_read_only_channel": true, "restricted_action_thread_locked": true,
 	"restricted_action_thread_only_channel": true, "team_access_not_granted": true, "team_not_found": true,
 	"messages_tab_disabled": true, "user_not_found": true,
+	"permission_denied": true, "no_such_subteam": true, "plan_upgrade_required": true, "invalid_users": true, "invalid_user": true,
+	"subteam_max_users_exceeded": true, "no_users_provided": true, "failed_for_some_users": true, "single_channel_guests_cannot_be_added": true, "cannot_modify_role_admin": true,
 	"token_expired": true, "token_revoked": true, "too_many_attachments": true, "two_factor_setup_required": true,
 }
 
@@ -247,4 +263,22 @@ func (c *Client) DisplayName(ctx context.Context, userID string) (string, error)
 		}
 	}
 	return "", nil
+}
+
+// SetUserGroup makes the users the only members of a user group, through
+// usergroups.users.update, which needs the usergroups:write scope. Slack
+// refuses an empty list.
+//
+// The arguments go into a form, where the list is documented as one string
+// with commas; as JSON it would be an array.
+func (c *Client) SetUserGroup(ctx context.Context, groupID string, userIDs []string) error {
+	const method = "usergroups.users.update"
+	form := url.Values{"usergroup": {groupID}, "users": {strings.Join(userIDs, ",")}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/"+method, strings.NewReader(form.Encode()))
+	if err != nil {
+		return fmt.Errorf("slack %s: the request could not be built", method)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	_, err = c.do(req, method)
+	return err
 }

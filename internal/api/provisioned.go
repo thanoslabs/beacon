@@ -204,9 +204,22 @@ type policyBody struct {
 	// RepageAfter is how long after its escalation stopped a group that is
 	// still not resolved is paged again, as a duration, or null when it is
 	// paged once.
-	RepageAfter *string    `json:"repage_after"`
-	Steps       []stepBody `json:"steps"`
-	Provisioned bool       `json:"provisioned"`
+	RepageAfter *string `json:"repage_after"`
+	// Summary is the recurring overview of the policy's alerts, or null.
+	Summary     *summaryBody `json:"summary"`
+	Steps       []stepBody   `json:"steps"`
+	Provisioned bool         `json:"provisioned"`
+}
+
+// summaryBody is where and when a summary is sent, with the defaults filled
+// in. Day is null when the period is not whole weeks.
+type summaryBody struct {
+	Integration string  `json:"integration"`
+	Channel     string  `json:"channel"`
+	Period      string  `json:"period"`
+	Day         *string `json:"day"`
+	Time        string  `json:"time"`
+	TimeZone    string  `json:"time_zone"`
 }
 
 type stepBody struct {
@@ -233,6 +246,10 @@ func (h *Provisioned) policies(w http.ResponseWriter, r *http.Request) {
 		body := policyBody{Name: p.Name, Repeat: p.Repeat, Steps: []stepBody{}, Provisioned: true}
 		if p.RepageAfter > 0 {
 			body.RepageAfter = optional(p.RepageAfter.String())
+		}
+		if p.Summary != nil {
+			s := p.Summary.WithDefaults()
+			body.Summary = &summaryBody{Integration: s.Integration, Channel: s.Channel, Period: s.Period.String(), Day: optional(s.Day), Time: s.Time, TimeZone: s.TimeZone}
 		}
 		for _, s := range p.Steps {
 			step := stepBody{Timeout: s.Timeout.String(), Notify: []targetBody{}}

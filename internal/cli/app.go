@@ -34,6 +34,8 @@ import (
 	"github.com/thanoslabs/beacon/internal/schedule"
 	"github.com/thanoslabs/beacon/internal/silence"
 	"github.com/thanoslabs/beacon/internal/slack"
+	"github.com/thanoslabs/beacon/internal/summary"
+	"github.com/thanoslabs/beacon/internal/usergroup"
 	"github.com/thanoslabs/beacon/internal/web"
 	"github.com/thanoslabs/beacon/internal/webhook"
 )
@@ -86,6 +88,8 @@ type provisioner struct {
 	// alertMetrics and state are told the names of the configuration, which
 	// bound the labels of the metrics. Both may be nil in tests.
 	alertMetrics *metrics.Alerts
+	summaries    *summary.Store
+	userGroups   *usergroup.Syncer
 	state        *installState
 
 	// mu makes applications take turns, so that the configuration that was
@@ -265,6 +269,13 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 	if err := p.heartbeats.Apply(ctx, ingest.Heartbeats(sources)); err != nil {
 		return err
 	}
+	// The timers of the recurring summaries follow the files too.
+	if err := p.summaries.Apply(ctx, summaryPlans(cfg, rows.IDs)); err != nil {
+		return err
+	}
+	if err := p.userGroups.Apply(ctx, p.slackUserGroups(cfg, rows.IDs)); err != nil {
+		return err
+	}
 	for _, c := range rows.Changes {
 		p.logger.InfoContext(ctx, "provisioned object "+string(c.Action), slog.String("kind", string(c.Kind)), slog.String("name", c.Name))
 	}
@@ -292,13 +303,14 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 	p.applySources(ctx, sources)
 	p.applyRouting(ctx, cfg, router)
 	p.applyNotifications(ctx, cfg, rows.IDs)
-	p.auth.Configure(ctx, cfg.Auth, cfg.Teams)
-	if p.deadMan != nil {
-		p.deadMan.Configure(cfg.DeadMansSwitch)
-	}
 	publicURL := ""
 	if cfg.Auth != nil {
 		publicURL = cfg.Auth.PublicURL
+	}
+	p.summaries.SetPublicURL(publicURL)
+	p.auth.Configure(ctx, cfg.Auth, cfg.Teams)
+	if p.deadMan != nil {
+		p.deadMan.Configure(cfg.DeadMansSwitch)
 	}
 	p.calendars.Configure(publicURL, cfg.CalendarFeeds)
 	p.warnLocalCredentials(ctx, cfg)
@@ -467,6 +479,54 @@ func (p *provisioner) applySources(ctx context.Context, sources []ingest.Source)
 		p.logger.WarnContext(ctx, "no source is configured, so every request to the ingest endpoint is refused; add a source to the configuration")
 	}
 	p.ingest.SetSources(sources)
+}
+
+// summaryPlans resolves the summaries of the configuration to rows: that of
+// the whole instance and those of escalation policies.
+func summaryPlans(cfg config.Config, rows map[provision.Kind]map[string]string) []summary.Plan {
+	var plans []summary.Plan
+	add := func(policyID string, s *config.Summary) {
+		if s == nil {
+			return
+		}
+		full := s.WithDefaults()
+		plans = append(plans, summary.Plan{
+			PolicyID: policyID, IntegrationID: rows[provision.Integrations][full.Integration], Destination: full.Channel,
+			Recurrence: schedule.Recurrence{TimeZone: full.TimeZone, Days: int(time.Duration(full.Period) / config.Day), Time: full.Time, Day: full.Day},
+		})
+	}
+	add("", cfg.Summary)
+	for _, p := range cfg.EscalationPolicies {
+		add(rows[provision.EscalationPolicies][p.Name], p.Summary)
+	}
+	return plans
+}
+
+// slackUserGroups lists the user groups that schedules name, each once, with
+// every schedule that names it.
+func (p *provisioner) slackUserGroups(cfg config.Config, rows map[provision.Kind]map[string]string) []usergroup.Group {
+	clients := map[string]*slack.Client{}
+	for _, i := range cfg.Integrations {
+		if i.Type == config.IntegrationTypeSlack {
+			clients[i.Name] = slack.NewClient(p.slackAPIURL, i.Slack.BotToken)
+		}
+	}
+	var out []usergroup.Group
+	at := map[config.SlackUserGroup]int{}
+	for _, s := range cfg.Schedules {
+		if s.SlackUserGroup == nil {
+			continue
+		}
+		g := *s.SlackUserGroup
+		i, known := at[g]
+		if !known {
+			i = len(out)
+			at[g] = i
+			out = append(out, usergroup.Group{IntegrationID: rows[provision.Integrations][g.Integration], Integration: g.Integration, ID: g.ID, Client: clients[g.Integration]})
+		}
+		out[i].ScheduleIDs = append(out[i].ScheduleIDs, rows[provision.Schedules][s.Name])
+	}
+	return out
 }
 
 // applyRouting makes new alerts follow the routing block.

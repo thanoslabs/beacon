@@ -79,17 +79,31 @@ test.describe("screenshots", () => {
       data: { user: "grace@example.com", duration: "1d", reason: "Ada is at the dentist" },
     });
     expect(made.status()).toBe(201);
+    // Ada offers the first shift of theirs that has not begun, for one in return.
+    const day = (days: number) => new Date(Date.now() + days * 24 * 3600 * 1000);
+    const plan = (await (await page.request.get("/api/v1/schedules/platform-primary/shifts", { params: { to: day(60).toISOString() } })).json()) as { shifts: { user: string; starts_at: string; ends_at: string }[] };
+    const shift = plan.shifts.find((one) => one.user === "ada@example.com" && new Date(one.starts_at) > day(2));
+    const offered = await page.request.post("/api/v1/schedules/platform-primary/swaps", {
+      data: { starts_at: shift?.starts_at, ends_at: shift?.ends_at, return_within: { starts_at: day(1).toISOString(), ends_at: day(45).toISOString() }, reason: "Away for a wedding" },
+    });
+    expect(offered.status()).toBe(201);
     await page.goto("/on-call");
     await expect(page.getByRole("region", { name: "Platform" })).toContainText("covering for");
     await capture(page, "on-call");
     await page.goto("/schedules/platform-primary");
     await expect(page.locator(".calendar-week")).toHaveCount(4);
     await expect(page.getByRole("list", { name: "Overrides" })).toBeVisible();
+    await expect(page.getByRole("list", { name: "Swaps" })).toBeVisible();
     await capture(page, "schedule");
     await page.getByRole("button", { name: "Add an override" }).click();
     await expect(page.getByRole("dialog")).toBeVisible();
     await capture(page, "override");
     await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Offer a shift" }).click();
+    await page.getByRole("dialog").getByLabel("Your shift").selectOption({ index: 1 });
+    await page.getByRole("dialog").getByLabel("I will take a shift in return").check();
+    await capture(page, "swap");
+    await page.getByRole("dialog").getByRole("button", { name: "Close" }).click();
     await signOut(page);
   });
 

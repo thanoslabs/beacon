@@ -122,6 +122,7 @@ The thing that pages you needs watching by something else. [`dev/prometheus/beac
 | `BeaconEscalationUnanswered` | Every step of a policy ran and nobody responded |
 | `BeaconEscalationStepReachedNobody` | A step ran and every target was skipped |
 | `BeaconScheduleNotCovered` | A schedule has had nobody on call for 15 minutes |
+| `BeaconSlackUserGroupFailing` | Every change of a Slack user group through an integration has failed for 15 minutes. A group that always fails is hidden by another of the same integration that succeeds. |
 | `BeaconAPIErrors` | More than 5% of requests end in a `5xx` answer |
 
 Three of them are the dead man's switches of the pipeline. **Notifications failing** and **the queue growing** say that alerts come in and do not go out. **A source gone silent** says that they do not come in: `BeaconSourceSilent` fires when a source that Beacon knows has delivered nothing for an hour. That only means something for a source that always has something to say. The usual way to get one is an always-firing alert in Prometheus, which Alertmanager repeats to Beacon at its `repeat_interval`; kube-prometheus calls it `Watchdog`:
@@ -221,6 +222,7 @@ Every metric Beacon exposes under the prefix `beacon_`. This part of the page is
 | Metric | Type | Labels | Scope | Meaning |
 |---|---|---|---|---|
 | `beacon_schedule_covered` | gauge | `schedule` | global | Whether somebody is on call for the schedule now, by the rotation or by an override: 1, or 0 during a gap in coverage. It says that someone is on call, never who. |
+| `beacon_slack_user_group_updates_total` | counter | `integration`, `result` | replica | Updates of the Slack user groups that follow who is on call, by integration and result: success, failure (Slack refused or did not answer; it is tried again) or nobody (nobody who is on call can be put into the group, so it was left as it is; counted when that begins, and when who was left out changes). |
 | `beacon_team_members_skipped` | gauge | `team` | replica | Email addresses in a team's members list that belong to no user, by team, as of the last time this process applied the configuration or completed a sign-in. Such a person joins the team when they first sign in. |
 | `beacon_schedule_members_skipped` | gauge | `schedule` | replica | Email addresses in a schedule's rotation that belong to no user, by schedule, as of the last time this process applied the configuration. Such a member is passed over until the person has signed in. |
 | `beacon_users_without_identity` | gauge | `integration` | replica | Users who have no linked account in the chat service of an integration, by integration, as of the last time this process looked. Such a person cannot be reached directly through that integration. |

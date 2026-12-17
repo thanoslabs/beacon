@@ -101,6 +101,10 @@ var wantRoutes = []string{
 	"member GET /api/v1/schedules/{name}/overrides",
 	"member POST /api/v1/schedules/{name}/overrides",
 	"member DELETE /api/v1/schedules/{name}/overrides/{id}",
+	"member GET /api/v1/schedules/{name}/swaps",
+	"member POST /api/v1/schedules/{name}/swaps",
+	"member POST /api/v1/schedules/{name}/swaps/{id}/accept",
+	"member DELETE /api/v1/schedules/{name}/swaps/{id}",
 	"member GET /api/v1/me/identities",
 	"member POST /api/v1/me/identities/{integration}/link-code",
 	"member DELETE /api/v1/me/identities/{integration}",
@@ -199,8 +203,8 @@ func TestRoutes(t *testing.T) {
 			closed++
 		}
 	}
-	if closed != 43 {
-		t.Errorf("%d routes refused a stranger, want 43", closed)
+	if closed != 47 {
+		t.Errorf("%d routes refused a stranger, want 47", closed)
 	}
 	for _, probe := range []string{"PUT /api/v1/alerts", "DELETE /api/v1/alerts/x", "GET /api/v1/alert-groups", "POST /api/v1/alerts/x/delete", "POST /api/v1/teams", "DELETE /api/v1/teams/x", "PUT /api/v1/sources/x", "POST /api/v1/integrations", "DELETE /api/v1/escalation-policies/x", "PUT /api/v1/routing", "POST /api/v1/users", "POST /api/v1/schedules", "DELETE /api/v1/schedules/x", "GET /api/v1/schedules/x/overrides/y", "PUT /api/v1/schedules/x/overrides", "PUT /api/v1/tokens", "DELETE /api/v1/me", "GET /auth/logout", "PUT /healthz", "GET /api/v1/config/reload",
 		// The web interface takes every other GET, and must leave these to

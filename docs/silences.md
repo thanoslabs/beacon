@@ -44,6 +44,7 @@ Beacon looks at silences when it is about to notify about an alert group ([[noti
 | A silenced alert resolves | Nothing is sent. Nobody was told that it fired, so nobody is told that it stopped. |
 | The silence ends, or is expired, and the alert still fires | The alert is news now: its group is told about it, as a first notification or as an update. An expired silence takes effect at once, not at the end it used to have. |
 | An alert that people were already told about is silenced | Its message stays as it is and nothing more is sent because of it. If it resolves, the message is updated to say so, so that it does not show a problem that is over. |
+| A recurring [[summaries|summary]] is sent | The alert is listed and marked as silenced. |
 | Someone presses a button on a message | The message is updated, silence or not: that is an answer to a person, not a notification. |
 
 A silence does not change the state of an alert, and it does not stop anyone from acknowledging or resolving it. Only a silence in force counts: a `pending` or `expired` one does nothing.
