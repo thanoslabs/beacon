@@ -217,6 +217,43 @@ paths:
       responses:
         "201": {description: "The code, shown this once", content: {application/json: {schema: {$ref: "#/components/schemas/LinkCode"}}}}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/me/calendar-feeds:
+    get:
+      tags: [access]
+      summary: The calendar feeds of whoever is signed in, with their addresses
+      x-beacon-access: member
+      responses:
+        "200":
+          description: The feeds
+          content: {application/json: {schema: {type: object, additionalProperties: false, required: [calendar_feeds], properties: {calendar_feeds: {type: array, items: {$ref: "#/components/schemas/CalendarFeed"}}}}}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [access]
+      summary: Give the person a feed, or a feed they have a new address; the old address stops working
+      x-beacon-access: member
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                schedule: {type: string, nullable: true, description: "The name of a schedule. Without it the feed has the person's own shifts, on every schedule."}
+      responses:
+        "201": {description: The feed with its new address, content: {application/json: {schema: {$ref: "#/components/schemas/CalendarFeed"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/calendar-feeds/{token}:
+    get:
+      tags: [machines]
+      summary: A calendar feed, for a calendar to subscribe to
+      description: "The token is the credential. It may have .ics behind it, as the addresses that Beacon gives out do."
+      x-beacon-access: public
+      security: []
+      parameters: [{name: token, in: path, required: true, schema: {type: string}}]
+      responses:
+        "200": {description: An iCalendar file (RFC 5545), content: {text/calendar: {schema: {type: string}}}}
+        default: {$ref: "#/components/responses/Error"}
   /api/v1/tokens:
     get:
       tags: [access]
@@ -739,6 +776,14 @@ components:
         code: {type: string}
         expires_at: {type: string, format: date-time}
         command: {type: string, description: What to type in the chat service}
+    CalendarFeed:
+      type: object
+      additionalProperties: false
+      required: [schedule, url, created_at]
+      properties:
+        schedule: {type: string, nullable: true, description: "The schedule the feed shows, or null for the person's own shifts"}
+        url: {type: string, description: "What to subscribe to. Whoever has it can read the feed."}
+        created_at: {type: string, format: date-time, description: When the address was made}
     Token:
       type: object
       additionalProperties: false

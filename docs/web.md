@@ -34,7 +34,7 @@ The page offers the ways to sign in that the configuration has ([[access]]): the
 | Routing | The rules in the order they are tried, with their conditions, team, service, policy and grouping, and the default route |
 | Teams | Who belongs to each team and why, its identity provider groups and its schedules; for admins, the listed people who are not users yet |
 | Sources and integrations | Where alerts come from and where notifications go, without any credential |
-| Account | Who you are signed in as, your role, until when the session lasts, and your chat accounts, with the code to link a Discord account |
+| Account | Who you are signed in as, your role, until when the session lasts, your chat accounts, with the code to link a Discord account, and the links with which your calendar shows on-call shifts |
 | API tokens | For admins: the tokens, a form for a new one, whose secret is shown once, and the way to revoke one |
 
 What the configuration files define is read-only in the app, as in the API: it is changed in the files ([[configuration]]). Every such page says so at its top, and has nothing that can be pressed or typed into.
@@ -114,6 +114,10 @@ A team lists the people who belong to it now and why: listed in the files, in a 
 - **Discord** accounts you link yourself. **Get a link code** shows the command to type in Discord ([[discord#People]]). The code works once, for ten minutes, and is shown only then. The page notices when the account is linked. **Remove the link** undoes it, after asking.
 
 The bootstrap admin is not a person and gets no code; the page says what Beacon answers.
+
+## Calendar links
+
+**Calendar links**, on the **Account** page, has the addresses at which your calendar reads on-call shifts: your own, or everyone's on a schedule ([[calendar-feeds]]). **Create a calendar link** makes one and **Copy** copies it, now and later. **Regenerate** replaces one that got into the wrong hands, after asking: the old one stops working at once.
 
 ## API tokens
 

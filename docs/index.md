@@ -28,6 +28,7 @@ Link between pages with Obsidian-style `[[wikilinks]]`.
 
 - [[alert-lifecycle]]: the states an alert moves through, and its timeline
 - [[schedules]]: on-call rotations, handoffs, time zones and recorded shifts
+- [[calendar-feeds]]: see on-call shifts in Google Calendar, Outlook or Apple Calendar
 - [[escalation]]: how a policy pages people step by step until someone responds
 - [[silences]]: keep Beacon quiet about matching alerts for a period
 - [[notifications]]: how notifications are queued, retried and recorded

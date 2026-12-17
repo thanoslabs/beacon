@@ -1,5 +1,6 @@
 import { useSession } from "../../app/session";
 import { PageHead, Time, useTitle } from "../../app/ui";
+import { CalendarFeeds } from "./CalendarFeeds";
 import { ChatAccounts } from "./ChatAccounts";
 
 /** Who is signed in. */
@@ -43,6 +44,15 @@ export function Account() {
           <h2 id="account-chat">Chat accounts</h2>
           <p className="muted">Beacon needs to know which account in Slack or Discord is yours, to page you there and to know that it is you who acknowledges.</p>
           <ChatAccounts />
+        </div>
+      </section>
+      <section className="card" aria-labelledby="account-calendar">
+        <div className="card-body stack-small">
+          <h2 id="account-calendar">Calendar links</h2>
+          <p className="muted">
+            Subscribe to a link in Google Calendar, Outlook or Apple Calendar to see on-call shifts there. Whoever has a link can read its shifts without signing in, so keep it to yourself.
+          </p>
+          <CalendarFeeds />
         </div>
       </section>
     </div>

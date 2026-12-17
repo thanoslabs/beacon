@@ -1,3 +1,4 @@
+testdata/invalid/calendar-feeds.yaml:2: calendar_feeds: ahead: is required, and must be between 1d and 52w
 testdata/invalid/dead-mans-switch.yaml:2: dead_mans_switch: url: must be an http or https URL
 testdata/invalid/dead-mans-switch.yaml:3: dead_mans_switch: interval: is required, and must be at least 10s
 testdata/invalid/integrations.yaml:2: integration "slack": slack: the settings are missing: an integration of type slack needs a slack block

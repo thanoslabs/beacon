@@ -353,6 +353,10 @@ func (c Config) validate(v *validator) {
 		d.validate(object{v: v, origin: d.Origin, label: kindSwitch})
 	}
 
+	if f := c.CalendarFeeds; f != nil && (f.Ahead < Duration(Day) || f.Ahead > maxCalendarAhead) {
+		object{v: v, origin: f.Origin, label: kindCalendar}.errorf("ahead", "is required, and must be between 1d and %s", maxCalendarAhead)
+	}
+
 	if r := c.Routing; r != nil {
 		o := object{v: v, origin: r.Origin, label: kindRouting}
 		o.labelNames("group_by", r.GroupBy)
@@ -423,6 +427,10 @@ const (
 // minSwitchInterval is the shortest interval between pings, out of regard
 // for the service that takes them.
 const minSwitchInterval = Duration(10 * time.Second)
+
+// maxCalendarAhead is how far ahead a calendar feed may show shifts. Who is
+// on call later than that is a guess.
+const maxCalendarAhead = Duration(52 * Week)
 
 func (d DeadMansSwitch) validate(o object) {
 	o.required("url", d.URL)

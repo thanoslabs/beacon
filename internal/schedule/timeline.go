@@ -161,6 +161,10 @@ type TimelineShift struct {
 	// for a shift that has not ended: it is what will happen if nothing but
 	// time changes.
 	Planned bool
+
+	// id names the shift for as long as it exists; see identify. Only
+	// timeline sets it.
+	id string
 }
 
 // Timeline returns who is on call for a schedule between from and to, in
@@ -195,23 +199,31 @@ func (s *Store) Timeline(ctx context.Context, name string, from, to time.Time) (
 
 func (s *Store) timeline(ctx context.Context, tx pgx.Tx, scheduleID string, from, to time.Time) ([]TimelineShift, error) {
 	now := s.now()
+	// Shifts are read from a little before the period, so that every shift
+	// of the day on which the first one began is known: identify counts
+	// them.
+	since := from.Add(-sameDay)
 	// The rotation on record: shifts that have ended.
-	rotation, err := recordedRotation(ctx, tx, scheduleID, from, to)
+	rotation, err := recordedRotation(ctx, tx, scheduleID, since, to)
 	if err != nil {
 		return nil, err
 	}
 
 	// The rotation from the shift in progress on, run ahead from the
 	// position. Handoffs that are due and not carried out yet are part of
-	// it, with the times they will be recorded at.
+	// it, with the times they will be recorded at. A schedule that has left
+	// the configuration has no position, and nothing ahead of it.
 	pos, err := scanPosition(tx.QueryRow(ctx, `SELECT `+positionColumns+` FROM schedule_positions p WHERE schedule_id = $1`, scheduleID))
-	if err != nil {
+	running := !errors.Is(err, pgx.ErrNoRows)
+	if err != nil && running {
 		return nil, fmt.Errorf("read position: %w", err)
 	}
-	if _, err := describe(ctx, tx, &pos); err != nil {
-		return nil, err
+	if running {
+		if _, err := describe(ctx, tx, &pos); err != nil {
+			return nil, err
+		}
 	}
-	if pos.ShiftStartedAt.Before(to) {
+	if running && pos.ShiftStartedAt.Before(to) {
 		members := pos.Definition.Members
 		if pos.Pending != nil {
 			members = slices.Concat(members, pos.Pending.Members)
@@ -225,17 +237,27 @@ func (s *Store) timeline(ctx context.Context, tx pgx.Tx, scheduleID string, from
 			return nil, err
 		}
 		for _, sp := range spans {
-			if sp.Member != "" && sp.End.After(from) && sp.Start.Before(to) {
+			if sp.Member != "" && sp.End.After(since) && sp.Start.Before(to) {
 				rotation = append(rotation, TimelineShift{User: sp.Member, StartsAt: sp.Start, EndsAt: sp.End, Kind: KindRotation, Planned: sp.End.After(now)})
 			}
 		}
 	}
 
+	loc, err := scheduleZone(ctx, tx, scheduleID)
+	if err != nil {
+		return nil, err
+	}
+	identify(scheduleID, loc, rotation)
+
 	// Overrides are looked for over all the time that those rotation shifts
 	// span, which may reach beyond the period asked for: an override that
 	// ended just before the period still covered the start of a shift that
-	// reaches into it.
-	lo, hi := from, to
+	// reaches into it. The same holds for the overrides that reach into the
+	// period and whatever lies on top of them outside it.
+	lo, hi, err := overrideSpan(ctx, tx, scheduleID, from, to)
+	if err != nil {
+		return nil, err
+	}
 	for _, r := range rotation {
 		if r.StartsAt.Before(lo) {
 			lo = r.StartsAt
@@ -250,7 +272,9 @@ func (s *Store) timeline(ctx context.Context, tx pgx.Tx, scheduleID string, from
 	}
 
 	var out []TimelineShift
-	for _, shift := range append(cover(rotation, overrides), overrides...) {
+	pieces := append(cover(rotation, overrides), overrides...)
+	numberPieces(pieces)
+	for _, shift := range pieces {
 		if shift.StartsAt.Before(to) && shift.EndsAt.After(from) {
 			shift.StartsAt, shift.EndsAt = shift.StartsAt.UTC(), shift.EndsAt.UTC()
 			out = append(out, shift)
@@ -266,7 +290,7 @@ func recordedRotation(ctx context.Context, tx pgx.Tx, scheduleID string, from, t
 	rows, err := tx.Query(ctx, `
 		SELECT u.email, f.starts_at, f.ends_at, f.kind, COALESCE(f.override_id::text, '')
 		FROM shifts f JOIN users u ON u.id = f.user_id
-		WHERE f.schedule_id = $1 AND f.kind = $2 AND f.ends_at IS NOT NULL AND f.starts_at < $4 AND f.ends_at > $3
+		WHERE f.schedule_id = $1 AND f.kind = $2 AND f.ends_at > f.starts_at AND f.starts_at < $4 AND f.ends_at > $3
 		ORDER BY f.starts_at, f.id`, scheduleID, KindRotation, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("read shifts: %w", err)

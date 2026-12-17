@@ -14,9 +14,12 @@ const integrations = {
   ],
 };
 
+const noFeeds = { "GET /api/v1/me/calendar-feeds": { calendar_feeds: [] }, "GET /api/v1/schedules": { schedules: [] } };
+
 describe("chat accounts", () => {
   it("says which accounts are linked and how, and what to do about the others", async () => {
     fakeApi({
+      ...noFeeds,
       "GET /api/v1/integrations": integrations,
       "GET /api/v1/me/identities": { identities: [{ integration: "slack", provider: "slack", external_id: "U0123ABCDEF", origin: "email", linked_at: "2026-12-01T10:12:00Z" }] },
     });
@@ -37,6 +40,7 @@ describe("chat accounts", () => {
 
   it("issues a link code and shows the command to type, once", async () => {
     const beacon = fakeApi({
+      ...noFeeds,
       "GET /api/v1/integrations": integrations,
       "GET /api/v1/me/identities": { identities: [] },
       "POST /api/v1/me/identities/discord/link-code": () => status(201, { integration: "discord", provider: "discord", code: "K7Q2-M9XD", expires_at: "2026-12-01T10:22:00Z", command: "/beacon-link code: K7Q2-M9XD" }),
@@ -57,6 +61,7 @@ describe("chat accounts", () => {
 
   it("says why when Beacon issues no code, as for the bootstrap admin", async () => {
     fakeApi({
+      ...noFeeds,
       "GET /api/v1/integrations": integrations,
       "GET /api/v1/me/identities": { identities: [] },
       "POST /api/v1/me/identities/discord/link-code": () => status(403, { error: "this account is not a person who signed in through the identity provider, and cannot link a chat account" }),
@@ -69,6 +74,7 @@ describe("chat accounts", () => {
 
   it("removes a link the person made, after asking", async () => {
     const beacon = fakeApi({
+      ...noFeeds,
       "GET /api/v1/integrations": integrations,
       "GET /api/v1/me/identities": { identities: [{ integration: "discord", provider: "discord", external_id: "80351110224678912", origin: "self", linked_at: "2026-12-01T10:12:00Z" }] },
       "DELETE /api/v1/me/identities/discord": () => status(204),
@@ -89,6 +95,61 @@ describe("chat accounts", () => {
     fakeApi({ "GET /api/v1/integrations": { integrations: [integrations.integrations[2]] }, "GET /api/v1/me/identities": { identities: [] } });
     renderApp(<Account />, { as: grace });
     expect(await screen.findByText(/no Slack or Discord integration/)).toBeInTheDocument();
+  });
+});
+
+describe("calendar links", () => {
+  const own = { schedule: null, url: "https://beacon.example.com/api/v1/calendar-feeds/bcal_first.ics", created_at: "2026-12-01T10:12:00Z" };
+  const base = {
+    "GET /api/v1/integrations": { integrations: [] },
+    "GET /api/v1/me/identities": { identities: [] },
+    "GET /api/v1/schedules": { schedules: [{ name: "platform-primary" }] },
+  };
+
+  it("are created for the person's own shifts and for a schedule", async () => {
+    const beacon = fakeApi({ ...base, "GET /api/v1/me/calendar-feeds": { calendar_feeds: [own] }, "POST /api/v1/me/calendar-feeds": () => status(201, { ...own, schedule: "platform-primary" }) });
+    const user = userEvent.setup();
+    renderApp(<Account />, { as: grace });
+
+    const region = screen.getByRole("region", { name: "Calendar links" });
+    expect(await within(region).findByText(own.url)).toBeInTheDocument();
+    // The person's own shifts have a link already, so it is not offered again.
+    const select = await within(region).findByLabelText("Shifts to show in your calendar");
+    expect(within(select).getAllByRole("option").map((option) => option.textContent)).toEqual(["Everyone on platform-primary"]);
+    await user.click(within(region).getByRole("button", { name: "Create a calendar link" }));
+    await waitFor(() => expect(beacon.callsTo("POST /api/v1/me/calendar-feeds")).toHaveLength(1));
+    expect(beacon.callsTo("POST /api/v1/me/calendar-feeds")[0]?.body).toEqual({ schedule: "platform-primary" });
+  });
+
+  it("are copied, and replaced only after asking", async () => {
+    const renewed = { ...own, url: own.url.replace("first", "second") };
+    const beacon = fakeApi({ ...base, "GET /api/v1/me/calendar-feeds": { calendar_feeds: [own] }, "POST /api/v1/me/calendar-feeds": () => status(201, renewed) });
+    const user = userEvent.setup();
+    renderApp(<Account />, { as: grace });
+
+    await user.click(await screen.findByRole("button", { name: "Copy the link: Your shifts" }));
+    expect(await navigator.clipboard.readText()).toBe(own.url);
+    expect(await screen.findByRole("button", { name: "Copied the link: Your shifts" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Regenerate the link: Your shifts" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("stops working at once");
+    expect(beacon.callsTo("POST /api/v1/me/calendar-feeds")).toHaveLength(0);
+    beacon.on({ "GET /api/v1/me/calendar-feeds": { calendar_feeds: [renewed] } });
+    await user.click(within(dialog).getByRole("button", { name: "Regenerate the link" }));
+    expect(await screen.findByText(renewed.url)).toBeInTheDocument();
+    expect(screen.queryByText(own.url)).not.toBeInTheDocument();
+    expect(beacon.callsTo("POST /api/v1/me/calendar-feeds")[0]?.body).toEqual({});
+    // The new link was not copied yet.
+    expect(screen.getByRole("button", { name: "Copy the link: Your shifts" })).toBeInTheDocument();
+  });
+
+  it("say why an account cannot have one", async () => {
+    fakeApi({ ...base, "GET /api/v1/me/calendar-feeds": { calendar_feeds: [] }, "POST /api/v1/me/calendar-feeds": () => status(403, { error: "this account is not a person" }) });
+    const user = userEvent.setup();
+    renderApp(<Account />, { as: grace });
+    await user.click(await screen.findByRole("button", { name: "Create a calendar link" }));
+    expect(await screen.findByText(/this account is not a person/)).toBeInTheDocument();
   });
 });
 

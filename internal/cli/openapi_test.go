@@ -82,6 +82,8 @@ var notChecked = map[string]string{
 	"GET /auth/login":    "a success is a redirect to an identity provider, which this test does not have; internal/e2e signs in through Dex",
 	"GET /auth/callback": "as for /auth/login",
 	"POST /api/v1/me/identities/{integration}/link-code": "needs a person who signed in through an identity provider; TestLinkCodeAPI in internal/identity checks its answer against the description",
+	"POST /api/v1/me/calendar-feeds":                     "as for the link code; internal/calendar checks its answer, and that of a feed",
+	"GET /api/v1/calendar-feeds/{token}":                 "as for the route that issues one",
 	"DELETE /api/v1/me/identities/{integration}":         "as for the link code",
 }
 
@@ -206,6 +208,10 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 	want("identities", code, body, http.StatusOK)
 	call("POST", "/api/v1/me/identities/slack/link-code", "", "")
 	call("DELETE", "/api/v1/me/identities/nope", "", "")
+	code, body = call("GET", "/api/v1/me/calendar-feeds", "", "")
+	want("calendar feeds", code, body, http.StatusOK)
+	call("POST", "/api/v1/me/calendar-feeds", "", `{}`)
+	call("GET", "/api/v1/calendar-feeds/nope", "", "")
 
 	// Alerts.
 	for _, target := range []string{"/api/v1/alerts", "/api/v1/alerts?status=open&severity=critical&limit=1", "/api/v1/alerts/" + one, "/api/v1/alerts/" + one + "/timeline", "/api/v1/alerts/" + three + "/timeline?limit=1"} {

@@ -29,6 +29,9 @@ type Config struct {
 	// DeadMansSwitch is nil when no file has a dead_mans_switch block.
 	// Nothing is pinged then.
 	DeadMansSwitch *DeadMansSwitch
+	// CalendarFeeds is nil when no file has a calendar_feeds block. The
+	// defaults apply then.
+	CalendarFeeds *CalendarFeeds
 }
 
 // Origin says where an object was defined. It is empty for objects that did
@@ -377,6 +380,27 @@ type DeadMansSwitch struct {
 	Interval Duration `yaml:"interval" json:"interval"`
 
 	Origin Origin `yaml:"-" json:"-"`
+}
+
+// CalendarFeeds are the settings of the calendar feeds. Like Auth it is
+// settings, not an object.
+type CalendarFeeds struct {
+	// Ahead is how far ahead a feed shows shifts.
+	Ahead Duration `yaml:"ahead" json:"ahead"`
+
+	Origin Origin `yaml:"-" json:"-"`
+}
+
+// DefaultCalendarAhead is how far ahead a calendar feed shows shifts unless
+// the configuration says otherwise.
+const DefaultCalendarAhead = Duration(90 * Day)
+
+// Window returns how far ahead a feed shows shifts. Nil gives the default.
+func (c *CalendarFeeds) Window() time.Duration {
+	if c == nil {
+		return time.Duration(DefaultCalendarAhead)
+	}
+	return time.Duration(c.Ahead)
 }
 
 // Auth says how people sign in. It is settings, not an object: it has no

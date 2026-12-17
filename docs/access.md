@@ -59,6 +59,7 @@ Beacon is closed by default. Every route needs a session unless it is on the sho
 | `POST /auth/logout` | Member | Ends the session. Answers `204`. |
 | `GET /api/v1/me` | Member | Who is signed in: `id`, `email`, `display_name`, `role` and `session_expires_at` |
 | `GET /api/v1/me/identities` | Member | The chat accounts linked to whoever is signed in; see [Chat accounts](#chat-accounts) |
+| `GET /api/v1/me/calendar-feeds`, `POST /api/v1/me/calendar-feeds` | Member | The calendar links of whoever is signed in, and a new one; see [[calendar-feeds]] |
 | `POST /api/v1/config/reload` | Admin | Reloads the configuration; see [[configuration#Reload without a restart]] |
 | `GET /api/v1/tokens`, `POST /api/v1/tokens`, `DELETE /api/v1/tokens/<id>` | Admin | Lists, creates and revokes [API tokens](#api-tokens) |
 | The routes of alerts and alert groups | Member | Lists, reads and acts on alerts; see [[api#Alerts]] |
@@ -69,6 +70,7 @@ Beacon is closed by default. Every route needs a session unless it is on the sho
 | `POST /auth/bootstrap` | Public | Signs the [bootstrap admin](#bootstrap-admin) in. The password is checked and the attempts are bounded; `404` unless the account is enabled. |
 | `POST /api/v1/ingest/<source>` | Public | Receives alerts. The source's own token is checked; see [[webhook]]. |
 | `POST /api/v1/integrations/<name>/interactions` | Public | Receives button presses from Slack and from Discord. The service's signature is checked; see [[slack]] and [[discord]]. |
+| `GET /api/v1/calendar-feeds/<token>.ics` | Public | A calendar of on-call shifts, for calendars, which cannot sign in. The address holds 256 random bits and opens that calendar only; see [[calendar-feeds]]. |
 | `GET /api/v1/openapi.json`, `GET /api/v1/openapi.yaml` | Public | The OpenAPI description of the API; see [[api#OpenAPI description]] |
 | `GET /healthz`, `GET /readyz` | Public | Probes, for machines that have no session |
 | `GET /metrics` | Public | [[metrics|Metrics]] for Prometheus. Open unless Beacon was started with a metrics token, which a scrape must then carry; see [[metrics#Who can read the metrics]]. |

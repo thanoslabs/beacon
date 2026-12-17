@@ -68,6 +68,8 @@ Do not edit this page. Change `internal/api/openapi.yaml`, then run `go test ./i
 | Route | Who | What it does |
 |---|---|---|
 | `GET /api/v1/me` | Member | Who is signed in |
+| `GET /api/v1/me/calendar-feeds` | Member | The calendar feeds of whoever is signed in, with their addresses |
+| `POST /api/v1/me/calendar-feeds` | Member | Give the person a feed, or a feed they have a new address; the old address stops working |
 | `GET /api/v1/me/identities` | Member | The chat accounts linked to whoever is signed in |
 | `DELETE /api/v1/me/identities/<integration>` | Member | Remove the chat account the person linked themselves |
 | `POST /api/v1/me/identities/<integration>/link-code` | Member | Issue a one-time code with which the person links their chat account |
@@ -84,6 +86,7 @@ Do not edit this page. Change `internal/api/openapi.yaml`, then run `go test ./i
 
 | Route | Who | What it does |
 |---|---|---|
+| `GET /api/v1/calendar-feeds/<token>` | Public | A calendar feed, for a calendar to subscribe to |
 | `POST /api/v1/ingest/<source>` | Public | Receive alerts from a source |
 | `POST /api/v1/integrations/<name>/interactions` | Public | Receive button presses and commands from Slack or Discord |
 | `GET /api/v1/openapi.json` | Public | This description, as JSON |

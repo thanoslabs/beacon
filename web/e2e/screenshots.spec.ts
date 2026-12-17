@@ -129,6 +129,8 @@ test.describe("screenshots", () => {
     await signIn(page, "ada", "/account");
     await page.getByRole("button", { name: "Get a link code for discord" }).click();
     await expect(page.locator(".secret")).toBeVisible();
+    await page.getByRole("button", { name: "Create a calendar link" }).click();
+    await expect(page.getByRole("button", { name: "Copy the link: Your shifts" })).toBeVisible();
     await capture(page, "account");
 
     for (const token of [

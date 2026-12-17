@@ -59,6 +59,7 @@ Tooling:
 │   │   └── apitest/          # Test helper: checks answers against the OpenAPI description
 │   ├── auth/                 # Sign-in through OpenID Connect, users and sessions
 │   │   └── oidctest/         # Test helper: sign in through the Dex of compose.yaml
+│   ├── calendar/             # Calendar feeds of on-call shifts: their tokens, the API and the iCalendar writer
 │   ├── cli/                  # Subcommand dispatch and the subcommands themselves
 │   ├── config/               # Typed provisioned objects, the YAML loader and the Secret type
 │   ├── deadman/              # Pings an external dead man's switch while this replica is healthy
@@ -246,6 +247,13 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 - Read a row that is locked with `FOR UPDATE` from its own table alone, and load what belongs to it in further statements. A locking read that waited sees the locked row as the other transaction left it and the joined rows as they were before, which once made the wrong person hand over; `TestReplicasHandOverOnce` is the guard. For the same reason, a claim under `SKIP LOCKED` is only safe when its condition is on the claimed row and the claimer changes that row: a replica that takes the row just after another let go of it then sees the change. When the condition is on another table, as for an override that has no shift yet, ask again once the row is held (`recordBegun`).
 - A schedule with nobody on call has a gap in coverage, which is a legitimate state and not a fault: log it as a warning (`schedule.GapInCoverage`), never as an error, and let an escalation step that meets it skip the target with that reason and go on.
 - The store takes the time from its clock (`SetClock`), never from Postgres. The provisioner calls `Store.Apply` after reconciliation, which starts new schedules and ends removed ones; the worker (`Store.Run`) carries out handoffs. A completed sign-in makes one pass of the worker itself (`Store.AdvanceAndReport`), so that the first member of a rotation to become a user is on call at once; it is the same `Advance`, and nothing else may be added to a sign-in to move a position.
+
+### Calendar feeds
+
+- `internal/calendar` owns the `calendar_feeds` table, the routes and the iCalendar writer; `docs/calendar-feeds.md` is the guide, keep it true. The shifts come from `internal/schedule/calendar.go`, which goes through `Store.Timeline`'s own code: a feed must never work out a shift in another way.
+- **The identifier of a shift must survive every change to the shift** (`identify`, `numberPieces`): a different person, another hour, the plan becoming the record. It is the `UID` of the entry, and a calendar that sees a new one shows the shift twice. A new way of changing shifts gets a case in `internal/schedule/calendar_test.go`.
+- The feed is public, and its token is the credential. It says names, schedules and times only: never an email address, a reason or anything else that someone typed.
+- A credential in a path starts with `logging.PathSecretPrefix`, and whatever logs a path passes it through `logging.Path`. `TestCredentialsInAPathAreNotLogged` is the guard.
 
 ### Configuration and secrets
 

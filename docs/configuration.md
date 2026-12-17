@@ -250,6 +250,10 @@ auth:
 
 `dead_mans_switch` names an outside service that Beacon pings while it is healthy, with its `url`, a secret, and an `interval`. Like `auth` it is one group of settings, in one file at most. [[dead-mans-switch]] describes it.
 
+## Calendar feeds
+
+`calendar_feeds` has one setting, `ahead`: how far ahead the calendars that people subscribe to show shifts, between `1d` and `52w`, `90d` when it is left out. It is in one file at most. [[calendar-feeds]] describes the feeds.
+
 ## How changes are applied
 
 When Beacon starts, it makes its database match the files. Each provisioned object has a row there, so that alerts and other history have something to refer to.

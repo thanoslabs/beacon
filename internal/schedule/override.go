@@ -325,6 +325,7 @@ func overrideLayers(ctx context.Context, q querier, scheduleID string, from, to,
 	}
 	for i := range flat {
 		flat[i].Planned = flat[i].EndsAt.After(now)
+		flat[i].id = flat[i].OverrideID
 	}
 	slices.SortStableFunc(flat, func(a, b TimelineShift) int { return a.StartsAt.Compare(b.StartsAt) })
 	return flat, nil

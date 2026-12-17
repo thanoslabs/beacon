@@ -264,6 +264,7 @@ Users are created by signing in and cannot be changed through the API.
 | `/api/v1/silences` | [[silences#API]] |
 | `/api/v1/schedules`, `/api/v1/teams/<name>/on-call` | [[schedules#Who is on call]], [[schedules#Overrides]] |
 | `/api/v1/me`, `/api/v1/me/identities` | [[access]], [[access#Chat accounts]] |
+| `/api/v1/me/calendar-feeds`, `/api/v1/calendar-feeds/<token>.ics` | [[calendar-feeds]]: the second answers `text/calendar`, not JSON |
 | `/api/v1/tokens` | [[access#API tokens]] |
 | `/api/v1/config/reload` | [[configuration#Reload without a restart]] |
 | Every route, in one table | [[api-reference]] |

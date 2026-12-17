@@ -140,6 +140,11 @@ dead_mans_switch:
   url: {env: BEACON_DEAD_MANS_SWITCH_URL}
   interval: 1m
 
+# How far ahead the calendars that people subscribe to show on-call shifts.
+# docs/calendar-feeds.md describes them.
+calendar_feeds:
+  ahead: 90d
+
 # How people sign in: through an OpenID Connect identity provider.
 # docs/access.md explains each setting and what to register with the provider.
 auth:

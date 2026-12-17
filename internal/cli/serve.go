@@ -17,6 +17,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/alert"
 	"github.com/thanoslabs/beacon/internal/api"
 	"github.com/thanoslabs/beacon/internal/auth"
+	"github.com/thanoslabs/beacon/internal/calendar"
 	"github.com/thanoslabs/beacon/internal/deadman"
 	"github.com/thanoslabs/beacon/internal/discord"
 	"github.com/thanoslabs/beacon/internal/heartbeat"
@@ -204,6 +205,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 		identities:          identities,
 		identityAPI:         identity.NewHandler(logger, identities, linker.Integrations),
 		linker:              linker,
+		calendars:           calendar.NewHandler(logger, calendar.NewStore(pool), schedules),
 		web:                 app,
 		alertMetrics:        alertMetrics,
 		state:               state,

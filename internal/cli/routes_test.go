@@ -11,6 +11,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/api"
 	"github.com/thanoslabs/beacon/internal/api/apitest"
 	"github.com/thanoslabs/beacon/internal/auth"
+	"github.com/thanoslabs/beacon/internal/calendar"
 	"github.com/thanoslabs/beacon/internal/identity"
 	"github.com/thanoslabs/beacon/internal/postgres/postgrestest"
 	"github.com/thanoslabs/beacon/internal/schedule"
@@ -39,6 +40,9 @@ import (
 //   - /auth/bootstrap is how the bootstrap admin gets one: it checks the
 //     password and bounds the attempts, and answers 404 unless the account
 //     is enabled;
+//   - a calendar feed is read by a calendar, which has no session: the 256
+//     random bits in its address are the credential, they open one list of
+//     shifts and nothing else, and they stay out of the log;
 //   - "GET /" is the web interface, at every address that no route above
 //     takes: one page and its scripts and styles, the same for everyone and
 //     published with the project, which hold nothing of an install. A
@@ -100,6 +104,9 @@ var wantRoutes = []string{
 	"member GET /api/v1/me/identities",
 	"member POST /api/v1/me/identities/{integration}/link-code",
 	"member DELETE /api/v1/me/identities/{integration}",
+	"member GET /api/v1/me/calendar-feeds",
+	"member POST /api/v1/me/calendar-feeds",
+	"public GET /api/v1/calendar-feeds/{token}",
 	"public GET /",
 }
 
@@ -114,7 +121,7 @@ func TestRoutes(t *testing.T) {
 	logger := slog.New(slog.DiscardHandler)
 	srv := server.New(server.Config{}, logger, nil, server.NewRegistry())
 	for _, route := range (&provisioner{auth: auth.NewHandler(logger, nil), alertsAPI: api.NewAlerts(logger, nil), provisionedAPI: api.NewProvisioned(logger, nil), silences: silence.NewHandler(logger, nil), scheduleAPI: schedule.NewHandler(logger, nil),
-		identityAPI: identity.NewHandler(logger, nil, nil), web: http.NotFoundHandler()}).routes() {
+		identityAPI: identity.NewHandler(logger, nil, nil), calendars: calendar.NewHandler(logger, nil, nil), web: http.NotFoundHandler()}).routes() {
 		srv.Handle(route)
 	}
 	var got []string
@@ -192,8 +199,8 @@ func TestRoutes(t *testing.T) {
 			closed++
 		}
 	}
-	if closed != 41 {
-		t.Errorf("%d routes refused a stranger, want 41", closed)
+	if closed != 43 {
+		t.Errorf("%d routes refused a stranger, want 43", closed)
 	}
 	for _, probe := range []string{"PUT /api/v1/alerts", "DELETE /api/v1/alerts/x", "GET /api/v1/alert-groups", "POST /api/v1/alerts/x/delete", "POST /api/v1/teams", "DELETE /api/v1/teams/x", "PUT /api/v1/sources/x", "POST /api/v1/integrations", "DELETE /api/v1/escalation-policies/x", "PUT /api/v1/routing", "POST /api/v1/users", "POST /api/v1/schedules", "DELETE /api/v1/schedules/x", "GET /api/v1/schedules/x/overrides/y", "PUT /api/v1/schedules/x/overrides", "PUT /api/v1/tokens", "DELETE /api/v1/me", "GET /auth/logout", "PUT /healthz", "GET /api/v1/config/reload",
 		// The web interface takes every other GET, and must leave these to

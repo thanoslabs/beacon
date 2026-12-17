@@ -172,6 +172,10 @@ The first version of this design listed the identity provider client under proce
 
 `dead_mans_switch` (`url`, a secret reference, and `interval`) is one group of settings like `auth`, and is not copied into the database. Nothing about it is stored: whether a replica is healthy is a fact about that process. [[dead-mans-switch]] describes it.
 
+### Calendar feeds
+
+`calendar_feeds` (`ahead`, 90 days by default) is one group of settings like `auth`, and is not copied into the database. [[calendar-feeds]] describes it.
+
 ### Worked example
 
 ```yaml
@@ -315,6 +319,7 @@ Provisioned objects are read-only in the UI and the API. Runtime state is never 
 | Schedule position | Runtime | Yes | Who is on call and since when |
 | Shift | Runtime | Yes | Written as it happens, never recomputed |
 | Schedule override | Runtime | Yes | |
+| Calendar feed | Runtime | Yes | Created by each person |
 | Escalation policy | Provisioned | Copy, for references | |
 | Escalation progress | Runtime | Yes | Current step and timer per alert group |
 | Routing rule | Provisioned | Copy, for references | |
@@ -503,6 +508,8 @@ A schedule has a row from the moment a configuration that has it is first applie
 **`shifts`**: `id`, `schedule_id`, `user_id`, `starts_at`, `ends_at`, `kind` (`rotation` or `override`), `override_id`. A row is inserted when a shift begins, with `ends_at` null, and closed at the handoff. Rows are never updated after they are closed: a trigger on the table refuses any update of a closed row, and any change to an open row but setting its end, so the rule does not depend on the code that writes shifts. A unique index allows one open rotation shift per schedule. An override's shift is written beside the rotation's shift, which is not touched: the rotation goes on underneath an override. [[schedules]] describes how shifts are recorded.
 
 **`schedule_overrides`**: `id`, `schedule_id`, `user_id`, `starts_at`, `ends_at`, `created_by`, `created_by_token`, `reason`, `created_at`, `cancelled_at`. The author is exactly one of `created_by` and `created_by_token`, as for a silence; the first version of this design had only `created_by`, which cannot name an API token. The overrides of one schedule may overlap. `layer`, an identity column, keeps the order in which they were created, which a timestamp cannot when two are created within the resolution of the clock: where overrides overlap, the one with the highest `layer` is in force. An override counts from `starts_at` to `cancelled_at`, or to `ends_at` when it was not cancelled. The first version of this change refused overlapping overrides; the owner decided on layers instead. A shift of kind `override` references its override, and a unique index allows one such shift per override; an override beneath another is recorded for its whole period.
+
+**`calendar_feeds`**: `token` (primary key), `user_id`, `schedule_id` (null for the person's own shifts), `created_at`. A unique index allows one row per person and schedule, so a new token replaces the old one. The token is stored as it is, unlike that of a session: its owner copies the address again later, and it opens nothing that is not in the same database. [[calendar-feeds]] describes the feeds.
 
 ## Team membership
 

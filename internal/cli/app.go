@@ -19,6 +19,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/access"
 	"github.com/thanoslabs/beacon/internal/api"
 	"github.com/thanoslabs/beacon/internal/auth"
+	"github.com/thanoslabs/beacon/internal/calendar"
 	"github.com/thanoslabs/beacon/internal/config"
 	"github.com/thanoslabs/beacon/internal/deadman"
 	"github.com/thanoslabs/beacon/internal/discord"
@@ -79,6 +80,7 @@ type provisioner struct {
 	identities     *identity.Store
 	identityAPI    *identity.Handler
 	linker         *identity.Linker
+	calendars      *calendar.Handler
 	// web serves the web interface, to every address that is not the API's.
 	web http.Handler
 	// alertMetrics and state are told the names of the configuration, which
@@ -134,6 +136,9 @@ func (p *provisioner) routes() []access.Route {
 	routes = append(routes, p.scheduleAPI.Routes()...)
 	// A person sees their own chat accounts.
 	routes = append(routes, p.identityAPI.Routes()...)
+	// And their own calendar feeds. The feeds themselves are public, and
+	// check their token.
+	routes = append(routes, p.calendars.Routes()...)
 	// The web interface: every GET that no route above takes. It is the same
 	// files for everyone, and shows nothing until the API has answered a
 	// session. The handler gives the addresses of the API back to the
@@ -291,6 +296,11 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 	if p.deadMan != nil {
 		p.deadMan.Configure(cfg.DeadMansSwitch)
 	}
+	publicURL := ""
+	if cfg.Auth != nil {
+		publicURL = cfg.Auth.PublicURL
+	}
+	p.calendars.Configure(publicURL, cfg.CalendarFeeds)
 	p.warnLocalCredentials(ctx, cfg)
 	p.successful.Set(1)
 	p.lastOK.SetToCurrentTime()

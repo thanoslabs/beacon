@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 	"strings"
 )
 
@@ -45,6 +46,18 @@ func New(w io.Writer, level, format string) (*slog.Logger, error) {
 		return nil, fmt.Errorf("unknown log format %q: use json or text", format)
 	}
 	return slog.New(contextHandler{h}), nil
+}
+
+// PathSecretPrefix starts every credential that Beacon puts into the path of
+// an address, so that one is recognised wherever the path turns up.
+const PathSecretPrefix = "bcal_"
+
+var pathSecretRE = regexp.MustCompile(PathSecretPrefix + `[^/]*`)
+
+// Path returns the path of a request as it may be logged: without the
+// credentials in it.
+func Path(path string) string {
+	return pathSecretRE.ReplaceAllString(path, PathSecretPrefix+"redacted")
 }
 
 type requestIDKey struct{}

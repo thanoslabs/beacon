@@ -36,6 +36,7 @@ type document struct {
 	Routing            *Routing           `yaml:"routing"`
 	Auth               *Auth              `yaml:"auth"`
 	DeadMansSwitch     *DeadMansSwitch    `yaml:"dead_mans_switch"`
+	CalendarFeeds      *CalendarFeeds     `yaml:"calendar_feeds"`
 }
 
 // The names of the kinds, as error messages give them.
@@ -49,6 +50,7 @@ const (
 	kindRule        = "routing rule"
 	kindAuth        = "auth"
 	kindSwitch      = "dead_mans_switch"
+	kindCalendar    = "calendar_feeds"
 )
 
 // listKinds maps the top-level keys that hold lists to their kinds.
@@ -79,6 +81,7 @@ func Load(path string, opts LoadOptions) (Config, error) {
 		routingFile string
 		authFile    string
 		switchFile  string
+		feedsFile   string
 	)
 	secrets := secretReader{getenv: opts.Getenv, readFile: os.ReadFile}
 	for _, file := range files {
@@ -121,6 +124,14 @@ func Load(path string, opts LoadOptions) (Config, error) {
 				Msg: fmt.Sprintf("dead_mans_switch is already defined in %s; there is one", switchFile)})
 		default:
 			cfg.DeadMansSwitch, switchFile = doc.DeadMansSwitch, file
+		}
+		switch {
+		case doc.CalendarFeeds == nil:
+		case cfg.CalendarFeeds != nil:
+			errs = append(errs, Error{File: file, Line: doc.CalendarFeeds.Origin.Line, Object: kindCalendar,
+				Msg: fmt.Sprintf("calendar_feeds is already defined in %s; it is one group of settings, so it must be in one file", feedsFile)})
+		default:
+			cfg.CalendarFeeds, feedsFile = doc.CalendarFeeds, file
 		}
 	}
 	return cfg, errs.err()
@@ -262,6 +273,9 @@ func parseFile(file string, raw []byte) (document, Errors) {
 	if doc.DeadMansSwitch != nil {
 		doc.DeadMansSwitch.Origin = origin(kindSwitch, 1)(0)
 	}
+	if doc.CalendarFeeds != nil {
+		doc.CalendarFeeds.Origin = origin(kindCalendar, 1)(0)
+	}
 	if doc.Routing != nil {
 		doc.Routing.Origin = origin(kindRouting, 1)(0)
 		at = origin(kindRule, len(doc.Routing.Rules))
@@ -300,6 +314,9 @@ func indexObjects(top *yaml.Node) []objectRef {
 		}
 		if key.Value == "dead_mans_switch" && value.Kind == yaml.MappingNode {
 			refs = append(refs, objectRef{kind: kindSwitch, label: kindSwitch, node: value})
+		}
+		if key.Value == "calendar_feeds" && value.Kind == yaml.MappingNode {
+			refs = append(refs, objectRef{kind: kindCalendar, label: kindCalendar, node: value})
 		}
 		if key.Value == "routing" && value.Kind == yaml.MappingNode {
 			// The rules come first: they lie inside the routing block, and
