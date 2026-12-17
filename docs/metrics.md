@@ -91,7 +91,7 @@ Escalations are counted by step: `beacon_escalation_steps_total{policy, step, re
 Two metrics say who carries the on-call work.
 
 - `beacon_schedule_on_call{schedule, user}` is `1` for whoever is on call now, with overrides applied. A schedule with nobody on call has no series; alert on `beacon_schedule_covered == 0` for that.
-- `beacon_pages_total{user, team, severity}` counts pages to a person. **A page is one escalation step that reached someone**: through Slack and email at once it is one page, and the next step that names them is another. `team` is the team of the alert group, not that of the person, and `severity` the highest among the alerts the page is about. A message to a channel is nobody's page, and neither is an update of a message. The page is counted when it is queued; a message that could not be delivered is in `beacon_notifications_failed_total`.
+- `beacon_pages_total{user, team, severity}` counts pages to a person. **A page is one escalation step that reached someone**: through Slack and email at once it is one page, and the next step that names them is another. `team` is the team of the alert group, not that of the person, and `severity` the highest among the alerts that the message shows; one that a silence keeps out of the message does not count. A message to a channel is nobody's page, and neither is an update of a message. The page is counted when it is queued; a message that could not be delivered is in `beacon_notifications_failed_total`.
 
 `user` is the identifier of the user in Beacon. It stays the same when someone's name or address changes. `GET /api/v1/users` says who it is:
 
@@ -109,9 +109,11 @@ sum by (user) (increase(beacon_pages_total[4w]))
 max by (schedule, user) (beacon_schedule_on_call)
 ```
 
-**Cardinality** is bounded by the number of users. `beacon_schedule_on_call` has one series per schedule at any moment, and over time at most one per schedule and user. `beacon_pages_total` has at most one per user, team and severity: for 50 users and 5 teams, with `none` and `other`, at most 1,050 in each replica, and far fewer in practice, because a series exists only for someone who was on call for the team or was paged.
+**Cardinality** is bounded by the number of users. `beacon_schedule_on_call` has one series per schedule at any moment, and over time at most one per schedule and user. `beacon_pages_total` has at most one per user, team and severity: for 50 users and 5 teams, with `none` and `other`, at most 1,050 in each replica. Expect most of that from the start for the people who can be paged, because each of them has a zero for every team and for `none`: 900 series for those 50 users, and 18,600 for 200 people and 30 teams.
 
-A series of `beacon_pages_total` starts with `0` when someone goes on call, so that their first page shows in `increase()`. Two pages can still be missed by `increase()`: one that comes before Prometheus has scraped that `0`, within a scrape or two of the person first going on call, and the first page after a restart to someone who was not on call, such as a member of a team.
+`increase()` does not see a series that first appears with a `1`. So each scrape gives a `0` to everyone who can be paged, for every team of the configuration and for `none`, and every severity: whoever is on call, the members of teams that an escalation policy notifies, and the users it names.
+
+`increase()` can still miss a page that comes before Prometheus has scraped the `0` from the replica that sends it. That is possible for about one scrape interval after a replica starts, and after someone can be paged for the first time: they sign in, join such a team, go on call at a handoff or through an override, or a reload names them. It can also miss the first page for a group whose team has left the configuration, which counts as `other`.
 
 ## Several replicas
 

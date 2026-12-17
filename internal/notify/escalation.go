@@ -206,7 +206,8 @@ type Page struct {
 	UserID string
 	// TeamID is the team of the alert group, or empty.
 	TeamID string
-	// Severity is the highest among the alerts the page is about.
+	// Severity is the highest among the alerts that the message shows: one
+	// that a silence keeps out of it does not count.
 	Severity alert.Severity
 }
 
@@ -437,7 +438,7 @@ func (p *Pipeline) escalate(ctx context.Context, tx pgx.Tx, esc escalation) erro
 	if esc.pass > policy.Repeat {
 		return p.exhaust(ctx, tx, esc, "", policy)
 	}
-	if err := p.runStep(ctx, tx, g, firing, policy, esc); err != nil {
+	if err := p.runStep(ctx, tx, g, alerts, policy, esc); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE escalations SET step_index = $2, pass = $3, next_step_at = $4, silence_id = NULL, updated_at = $5 WHERE alert_group_id = $1`,
@@ -512,7 +513,7 @@ func (p *Pipeline) repage(ctx context.Context, tx pgx.Tx, esc escalation, g aler
 		return err
 	}
 	esc.stepIndex, esc.pass = 0, 0
-	if err := p.runStep(ctx, tx, g, open, policy, esc); err != nil {
+	if err := p.runStep(ctx, tx, g, alerts, policy, esc); err != nil {
 		return err
 	}
 	status, next := escalationActive, now.Add(policy.Steps[0].Timeout)
@@ -598,9 +599,10 @@ type skipped struct {
 	ShownAs      string `json:"shown_as,omitempty"`
 }
 
-// runStep notifies the targets of one step about alerts of the group, and
-// records the step on the timeline. A target that cannot be notified is skipped, logged and named in
-// the event; it never stops the others.
+// runStep notifies the targets of one step and records the step on the
+// timeline. alerts are all those of the group. A target that cannot be
+// notified is skipped, logged and named in the event; it never stops the
+// others.
 func (p *Pipeline) runStep(ctx context.Context, tx pgx.Tx, g alert.Group, alerts []alert.Alert, policy Policy, esc escalation) error {
 	step := policy.Steps[esc.stepIndex]
 	channels := *p.channels.Load()
@@ -695,7 +697,11 @@ func (p *Pipeline) runStep(ctx context.Context, tx pgx.Tx, g alert.Group, alerts
 	number := strconv.Itoa(esc.stepIndex + 1)
 	postgres.AfterCommit(ctx, func() { p.steps.WithLabelValues(policy.Name, number, result).Inc() })
 	if onPage := p.onPage.Load(); onPage != nil && len(paged) > 0 {
-		severity := WorstSeverity(alerts)
+		quiet, err := p.quiet(ctx, tx, alerts, p.now())
+		if err != nil {
+			return err
+		}
+		severity := WorstSeverity(shownAlerts(g, alerts, quiet))
 		postgres.AfterCommit(ctx, func() {
 			for userID := range paged {
 				(*onPage)(Page{UserID: userID, TeamID: g.TeamID, Severity: severity})

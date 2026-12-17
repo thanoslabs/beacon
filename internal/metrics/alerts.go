@@ -124,11 +124,18 @@ func (a *Alerts) Paged(userID, teamID, severity string) {
 	a.pages.WithLabelValues(userID, a.Team(teamID), Severity(severity)).Inc()
 }
 
-// ExpectPages gives the pages of a person for a team their zero. A counter
-// that first appears with a 1 hides that page from increase(), and a person
-// is paged so rarely that the first page matters.
-func (a *Alerts) ExpectPages(userID, teamID string) {
+// ExpectPages gives the pages of a person their zeros. A counter that first
+// appears with a 1 hides that page from increase(), and a person is paged so
+// rarely that the first page matters.
+//
+// There is a zero for every team and for None, because the team of a page is
+// that of the alert group: it need not be the team that owns the schedule
+// the person is on call for, nor one they are a member of.
+func (a *Alerts) ExpectPages(userID string) {
 	for _, severity := range Severities {
-		a.pages.WithLabelValues(userID, a.Team(teamID), severity)
+		a.pages.WithLabelValues(userID, None, severity)
+		for _, team := range a.names.Load().Teams {
+			a.pages.WithLabelValues(userID, team, severity)
+		}
 	}
 }

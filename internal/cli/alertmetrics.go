@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"maps"
 	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
@@ -13,6 +14,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/metrics"
 	"github.com/thanoslabs/beacon/internal/notify"
 	"github.com/thanoslabs/beacon/internal/postgres"
+	"github.com/thanoslabs/beacon/internal/provision"
 	"github.com/thanoslabs/beacon/internal/schedule"
 )
 
@@ -67,14 +69,38 @@ type installState struct {
 	pipeline  *notify.Pipeline
 	alerts    *alert.Store
 	schedules *schedule.Store
+	people    *people
 	metrics   *metrics.Alerts
-	// live are the schedules of the active configuration, by name.
-	live atomic.Pointer[map[string]liveSchedule]
+	// live is what the active configuration has.
+	live atomic.Pointer[liveNames]
 }
 
-// liveSchedule is a schedule by the identifier of its row, and that of the
-// team that owns it.
-type liveSchedule struct{ id, teamID string }
+// liveNames is the part of the active configuration that installState
+// follows.
+type liveNames struct {
+	// schedules maps names to the identifiers of rows.
+	schedules map[string]string
+	// teams and users are the targets of escalation steps that name people:
+	// the identifiers of the teams, and the addresses of the users.
+	teams, users []string
+}
+
+func newLiveNames(cfg config.Config, rows map[provision.Kind]map[string]string) *liveNames {
+	live := &liveNames{schedules: maps.Clone(rows[provision.Schedules]), teams: []string{}, users: []string{}}
+	for _, policy := range cfg.EscalationPolicies {
+		for _, step := range policy.Steps {
+			for _, target := range step.Notify {
+				if target.Team != "" {
+					live.teams = append(live.teams, rows[provision.Teams][target.Team])
+				}
+				if target.User != "" {
+					live.users = append(live.users, target.User)
+				}
+			}
+		}
+	}
+	return live
+}
 
 func (s *installState) read(ctx context.Context) (metrics.State, error) {
 	var (
@@ -92,8 +118,14 @@ func (s *installState) read(ctx context.Context) (metrics.State, error) {
 
 	state.Covered, state.OnCall = map[string]bool{}, map[string]string{}
 	if live := s.live.Load(); live != nil {
-		for name, sched := range *live {
-			onCall, err := s.schedules.OnCall(ctx, s.pool, sched.id)
+		// Who can be paged: whoever is on call, and the people that a step
+		// reaches through a team or by name.
+		pageable, err := s.people.named(ctx, s.pool, live.teams, live.users)
+		if err != nil {
+			return metrics.State{}, err
+		}
+		for name, id := range live.schedules {
+			onCall, err := s.schedules.OnCall(ctx, s.pool, id)
 			if errors.Is(err, schedule.ErrNotFound) {
 				// Not started yet, or just removed: no claim either way.
 				continue
@@ -104,9 +136,11 @@ func (s *installState) read(ctx context.Context) (metrics.State, error) {
 			state.Covered[name] = onCall.UserID != ""
 			if onCall.UserID != "" {
 				state.OnCall[name] = onCall.UserID
-				// Whoever is on call is who will be paged next.
-				s.metrics.ExpectPages(onCall.UserID, sched.teamID)
+				pageable[onCall.UserID] = true
 			}
+		}
+		for userID := range pageable {
+			s.metrics.ExpectPages(userID)
 		}
 	}
 	return state, nil

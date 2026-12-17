@@ -278,11 +278,7 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 		p.alertMetrics.SetNames(metricNames(cfg, rows.IDs[provision.Teams]))
 	}
 	if p.state != nil {
-		live := make(map[string]liveSchedule, len(cfg.Schedules))
-		for _, s := range cfg.Schedules {
-			live[s.Name] = liveSchedule{id: rows.IDs[provision.Schedules][s.Name], teamID: rows.IDs[provision.Teams][s.Team]}
-		}
-		p.state.live.Store(&live)
+		p.state.live.Store(newLiveNames(cfg, rows.IDs))
 	}
 
 	p.reportSchedules(ctx, cfg, rotations)

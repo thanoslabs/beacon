@@ -587,6 +587,45 @@ func (d *directory) Address(_ context.Context, _ pgx.Tx, integrationID, userID s
 	return address, ok, nil
 }
 
+// TestPageHasTheSeverityOfItsMessage: a critical alert that a silence keeps
+// out of the message does not make the page about the warning beside it a
+// critical one, on the first step or on a later one.
+func TestPageHasTheSeverityOfItsMessage(t *testing.T) {
+	f := newEscalationFixture(t)
+	ctx := context.Background()
+	var pages []alert.Severity
+	f.p.OnPage(func(page notify.Page) { pages = append(pages, page.Severity) })
+	grace := notify.Person{Email: "grace@example.com"}
+	if err := f.pool.QueryRow(ctx, `INSERT INTO users (email) VALUES ($1) RETURNING id::text`, grace.Email).Scan(&grace.UserID); err != nil {
+		t.Fatal(err)
+	}
+	f.p.SetPeople(&directory{users: map[string]notify.Person{grace.Email: grace}, addresses: map[string]string{f.integrationID + "/" + grace.UserID: "U0GRACE"}})
+	step := notify.Step{Timeout: 5 * time.Minute, Targets: []notify.StepTarget{
+		{Kind: notify.TargetUser, Name: grace.Email, Via: []notify.Via{{IntegrationID: f.integrationID, Name: "chat", Provider: "slack"}}},
+	}}
+	f.p.SetPolicies(map[string]notify.Policy{f.policyID: {Name: "default", Steps: []notify.Step{step, step, step}}})
+
+	s := f.silence("db1", 7*time.Minute)
+	f.join("db1")
+	labels := map[string]string{"alertname": "DiskFull", "host": "db2"}
+	key, shared := alert.GroupKey("", []string{"alertname"}, labels)
+	if _, _, err := f.alerts.Fire(ctx, alert.Firing{SourceID: f.sourceID, Fingerprint: "db2", Severity: alert.SeverityWarning, Labels: labels,
+		Group: alert.Grouping{Key: key, Labels: shared, Wait: 30 * time.Second, Interval: 5 * time.Minute, EscalationPolicyID: f.policyID}}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(30 * time.Second)
+	f.tick()
+	f.after(5 * time.Minute)
+	// The silence ends, and the third page is about both.
+	if !f.clock.Now().Add(5 * time.Minute).After(s.EndsAt) {
+		t.Fatal("the silence outlasts the third step")
+	}
+	f.after(5 * time.Minute)
+	if want := []alert.Severity{alert.SeverityWarning, alert.SeverityWarning, alert.SeverityCritical}; !slices.Equal(pages, want) {
+		t.Errorf("the severities of the pages are %v, want %v", pages, want)
+	}
+}
+
 // TestPeopleTargets runs a step whose targets are people: whoever is on
 // call for a schedule, the members of a team, and a user. Each is notified
 // where the integration reaches them. Someone who cannot be reached is
