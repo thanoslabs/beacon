@@ -485,15 +485,18 @@ func (s *Store) AcceptSwap(ctx context.Context, scheduleName, id string, in *Per
 func (s *Store) CancelSwap(ctx context.Context, scheduleName, id string, by access.Principal) (w Swap, changed bool, err error) {
 	w, err = s.changeSwap(ctx, scheduleName, by, func(ctx context.Context, tx pgx.Tx, c swapContext) (string, error) {
 		now := c.now
-		// A replica whose clock is ahead may be recording a side of the swap
-		// at this moment. It holds the row of the override while it does, so
-		// that once these are held what is read next is true until the end.
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM schedule_overrides WHERE swap_id::text = $1 AND schedule_id = $2 ORDER BY id FOR UPDATE`, id, c.scheduleID); err != nil {
-			return "", fmt.Errorf("lock the overrides of the swap: %w", err)
-		}
 		w, _, err := lockSwap(ctx, tx, c.scheduleID, id, now)
 		if err != nil {
 			return "", err
+		}
+		// A replica whose clock is ahead may be recording a side of the swap
+		// at this moment. It holds the row of the override while it does, so
+		// that once these are held what is read next is true until the end.
+		if _, err := tx.Exec(ctx, `SELECT 1 FROM schedule_overrides WHERE swap_id = $1 ORDER BY id FOR UPDATE`, w.ID); err != nil {
+			return "", fmt.Errorf("lock the overrides of the swap: %w", err)
+		}
+		if w, err = scanSwap(tx.QueryRow(ctx, swapQuery+`WHERE w.id = $1`, w.ID), now); err != nil {
+			return "", fmt.Errorf("read swap: %w", err)
 		}
 		if err := w.mayCancel(c.email, now); err != nil {
 			return "", err

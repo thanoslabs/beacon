@@ -32,7 +32,7 @@ It is off unless you tick it. Whoever accepts can also give nothing in return. T
 - **Both sides go together.** Cancelling an accepted swap undoes both, and the schedule is as if the swap had never been made. An ordinary override that lies on top of it stays in force. Once the first of the two shifts has begun, neither can be cancelled.
 - **Who can cancel**: the two people of the swap, and nobody else, admins included. A person to whom a shift is offered by name can also turn it down.
 - **Tell the other person.** Either of you can cancel until the last minute, and then the other one is on call again without having heard of it.
-- **When time of a swap was passed on** in a later swap, the first one cannot be cancelled, because one side of it would stay with the third person. Cancel the later one first; its two people can do that.
+- **When time of a swap was passed on** in a later swap, the first one cannot be cancelled, because one side of it would stay with the third person. Cancel the later one first; its two people can do that. This also holds when the later swap was about time that somebody had through an ordinary override on top of the first.
 - **When it is too late**, or when somebody else has to step in, add an override. It lies on top of the swap ([[schedules#Overrides]]).
 
 ### What a swap never does

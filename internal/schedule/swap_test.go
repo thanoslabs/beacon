@@ -619,9 +619,15 @@ func (f *fixture) apart() *schedule.Store {
 // waits returns once so many wait for an advisory lock.
 func (f *fixture) waits(want int) {
 	f.t.Helper()
+	f.waitsFor("advisory", want)
+}
+
+// waitsFor is waits for another kind of lock.
+func (f *fixture) waitsFor(kind string, want int) {
+	f.t.Helper()
 	for range 1000 {
 		var n int
-		if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'`).Scan(&n); err != nil {
+		if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = $1`, kind).Scan(&n); err != nil {
 			f.t.Fatal(err)
 		}
 		if n >= want {
@@ -698,6 +704,58 @@ func TestCancelWithAClockThatIsBehind(t *testing.T) {
 	f.refused("cancel", err, true)
 	if got := f.onCall("primary"); got != "grace" {
 		t.Errorf("%s is on call, want grace", got)
+	}
+}
+
+// TestCancelWaitsForAShiftThatIsBeingRecorded, however the identifier of the
+// swap is written: another replica holds the row of the override while it
+// records the shift, and the swap has begun when it is done.
+func TestCancelWaitsForAShiftThatIsBeingRecorded(t *testing.T) {
+	for name, write := range map[string]func(string) string{"as answered": strings.Clone, "in capitals": strings.ToUpper} {
+		t.Run(name, func(t *testing.T) {
+			f := started(t)
+			ctx := context.Background()
+			w := f.offer(ada, schedule.NewSwap{Period: period(day(5, 9, 0), day(6, 9, 0))})
+			f.accept(grace, w.ID, nil)
+			f.advance(day(5, 8, 59))
+			as := f.as(ada)
+			tx, err := f.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			if _, err := tx.Exec(ctx, `SELECT 1 FROM schedule_overrides WHERE swap_id = $1 FOR UPDATE`, w.ID); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := f.store.CancelSwap(ctx, "primary", write(w.ID), as)
+				done <- err
+			}()
+			f.waitsFor("transactionid", 1)
+			if _, err := tx.Exec(ctx, `INSERT INTO shifts (schedule_id, user_id, starts_at, kind, override_id)
+				SELECT schedule_id, user_id, starts_at, 'override', id FROM schedule_overrides WHERE swap_id = $1`, w.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			f.refused("cancel", <-done, true)
+		})
+	}
+}
+
+// TestCancelWithCapitals: an identifier is the same in capitals.
+func TestCancelWithCapitals(t *testing.T) {
+	f := started(t)
+	w := f.offer(ada, schedule.NewSwap{Period: period(day(5, 9, 0), day(6, 9, 0))})
+	f.accept(grace, w.ID, nil)
+	if got := f.cancelSwap(ada, strings.ToUpper(w.ID)); got.ID != w.ID || got.State != schedule.SwapCancelled {
+		t.Errorf("cancelled = %+v", got)
+	}
+	overrides, err := f.store.Overrides(context.Background(), "primary", false)
+	if err != nil || len(overrides) != 0 {
+		t.Errorf("overrides = %+v, %v; want none", overrides, err)
 	}
 }
 

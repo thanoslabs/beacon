@@ -21,6 +21,8 @@ const offerDays = 26 * 7;
 const mostDays = 365;
 // A shift in return begins this long after the acceptance at the earliest.
 const returnNotice = 24 * 60 * 60 * 1000;
+// What the page suggests is a little later, so that there is time to accept.
+const timeToAccept = 10 * 60 * 1000;
 
 function useSwaps(schedule: string) {
   return useQuery({
@@ -104,9 +106,13 @@ export function Swaps({ schedule }: { schedule: Schedule }) {
 function SwapRow({ swap, onAccept, onCancel }: { swap: Swap; onAccept: () => void; onCancel: () => void }) {
   const nameOf = usePersonName();
   const me = useSession();
+  const now = useNow();
   const offeredBy = nameOf(swap.offered_by);
   const acceptedBy = swap.accepted_by === null ? "" : nameOf(swap.accepted_by);
   const words = cancelWords(swap, me.email);
+  // Either side can cancel a swap that has not begun, unless this is why not.
+  const begins = Math.min(...[swap.starts_at, swap.return?.starts_at ?? swap.starts_at].map((at) => new Date(at).getTime()));
+  const passedOn = swap.state === "accepted" && [swap.offered_by, swap.accepted_by].includes(me.email ?? "") && !swap.actions.includes("cancel") && begins > now.getTime();
   return (
     <li className="override-row">
       <div className="stack-small">
@@ -135,6 +141,7 @@ function SwapRow({ swap, onAccept, onCancel }: { swap: Swap; onAccept: () => voi
           </p>
         )}
         {swap.reason !== "" && <p className="muted">{swap.reason}</p>}
+        {passedOn && <p className="muted">It cannot be cancelled now: time of it was passed on in a later swap, which has to be cancelled first.</p>}
       </div>
       <div className="row">
         {swap.actions.includes("accept") && (
@@ -361,7 +368,11 @@ function AcceptSwap({ swap, onClose }: { swap: Swap; onClose: () => void }) {
   const nameOf = usePersonName();
   const queryClient = useQueryClient();
   const [part, setPart] = useState<Part | null>(null);
-  const [earliest] = useState(() => new Date(Date.now() + returnNotice));
+  const [earliest] = useState(() => {
+    const at = new Date(Date.now() + returnNotice + timeToAccept);
+    at.setSeconds(0, 0);
+    return at;
+  });
   const accept = useMutation({
     mutationFn: () =>
       unwrap(
@@ -416,11 +427,12 @@ function ReturnFields({ schedule, within, earliest, part, onChange, fault }: { s
     const end = new Date(within.ends_at);
     return end < most ? end : most;
   });
-  // The part of each shift that lies inside the dates, if it begins late enough.
+  // The part of each shift that lies inside the dates and begins late enough.
+  const from = new Date(within.starts_at) < earliest ? earliest.toISOString() : within.starts_at;
   const room = own.flatMap((shift) => {
-    const starts_at = new Date(shift.starts_at) < new Date(within.starts_at) ? within.starts_at : shift.starts_at;
+    const starts_at = new Date(shift.starts_at) < new Date(from) ? from : shift.starts_at;
     const ends_at = new Date(shift.ends_at) > new Date(within.ends_at) ? within.ends_at : shift.ends_at;
-    return new Date(starts_at) < new Date(ends_at) && new Date(starts_at) > earliest ? [{ ...shift, starts_at, ends_at }] : [];
+    return new Date(starts_at) < new Date(ends_at) ? [{ ...shift, starts_at, ends_at }] : [];
   });
   return (
     <>

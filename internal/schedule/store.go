@@ -155,6 +155,8 @@ func (s *Store) Apply(ctx context.Context, schedules []Provisioned) (Applied, er
 			if err := lockOverrides(ctx, tx, g.id); err != nil {
 				return err
 			}
+			// A swap can have begun while this waited.
+			now := s.now()
 			if _, err := tx.Exec(ctx, `UPDATE shifts SET ends_at = GREATEST($2, starts_at) WHERE schedule_id = $1 AND ends_at IS NULL`, g.id, now); err != nil {
 				return fmt.Errorf("close the shift of schedule %q: %w", g.name, err)
 			}

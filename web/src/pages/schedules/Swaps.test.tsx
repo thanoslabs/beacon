@@ -172,7 +172,22 @@ describe("the swaps of a schedule", () => {
     expect(beacon.callsTo(`DELETE ${path}/${offer.id}`)).toHaveLength(0);
   });
 
-  it("shows only shifts in return that begin late enough, and none once the dates are over", async () => {
+  it("says why a swap that was passed on cannot be cancelled, to its two people", async () => {
+    const why = /passed on in a later swap, which has to be cancelled first/;
+    const begun = { ...accepted, id: "begun", starts_at: "2026-12-17T09:00:00Z", actions: [] };
+    fakeApi({ "GET /api/v1/users": users, [`GET ${path}`]: { swaps: [{ ...accepted, actions: [] }, begun, { ...accepted, id: "free" }] } });
+    const mine = renderApp(<Swaps schedule={scheduleOf()} />, { as: ada });
+    const rows = await within(await screen.findByRole("list", { name: "Swaps" })).findAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent(why);
+    expect(rows[1]).not.toHaveTextContent(why);
+    expect(rows[2]).not.toHaveTextContent(why);
+    mine.unmount();
+    fakeApi({ "GET /api/v1/users": users, [`GET ${path}`]: { swaps: [{ ...accepted, offered_by: "linus@example.com", actions: [] }] } });
+    renderApp(<Swaps schedule={scheduleOf()} />, { as: ada });
+    expect(await screen.findByRole("list", { name: "Swaps" })).not.toHaveTextContent(why);
+  });
+
+  it("moves a shift in return to the earliest time allowed, and shows none once the dates are over", async () => {
     const soon = { ...offer, return_within: { starts_at: "2026-12-17T05:00:00Z", ends_at: "2027-01-05T05:00:00Z" } };
     const late = { ...offer, id: "late", offered_by: "linus@example.com", return_within: { starts_at: "2026-12-10T05:00:00Z", ends_at: "2026-12-18T12:00:00Z" } };
     const mine = [shift("grace@example.com", "2026-12-18T11:59:00Z", "2026-12-19T09:00:00Z"), ...shifts.shifts];
@@ -181,8 +196,8 @@ describe("the swaps of a schedule", () => {
     renderApp(<Swaps schedule={scheduleOf()} />, { as: grace });
     await user.click(await screen.findByRole("button", { name: "Accept the shift of Ada Example" }));
     const choice = within(screen.getByRole("dialog")).getByLabelText("Give a shift in return");
-    await waitFor(() => expect(within(choice).getAllByRole("option")).toHaveLength(3));
-    expect(within(choice).getAllByRole("option").map((option) => (option as HTMLOptionElement).value)).toEqual(["", "2026-12-28T09:00:30Z", "2027-01-04T09:00:00Z"]);
+    await waitFor(() => expect(within(choice).getAllByRole("option")).toHaveLength(4));
+    expect(within(choice).getAllByRole("option").map((option) => (option as HTMLOptionElement).value)).toEqual(["", "2026-12-18T12:10:00.000Z", "2026-12-28T09:00:30Z", "2027-01-04T09:00:00Z"]);
     await user.click(screen.getByRole("button", { name: "Not now" }));
     await user.click(screen.getByRole("button", { name: /Accept the shift of linus/i }));
     expect(screen.getByRole("dialog")).toHaveTextContent("It is too late to give a shift in return");
