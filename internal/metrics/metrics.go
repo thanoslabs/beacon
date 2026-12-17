@@ -69,9 +69,10 @@ const (
 
 // Labels is the allow-list of label names, each with where its values come
 // from. A label is allowed only when its values are a bounded set: fixed in
-// the code, or named in the configuration files. What an alert brings (its
-// name, its fingerprint, its labels), an identifier, a person's name or
-// address and a destination are never a label.
+// the code, or named in the configuration files. The one exception is user,
+// which is bounded by the people who have signed in to Beacon. What an alert
+// brings (its name, its fingerprint, its labels), any other identifier, a
+// person's name or address and a destination are never a label.
 var Labels = map[string]string{
 	"source":      "Name of a source in the configuration.",
 	"integration": "Name of an integration in the configuration.",
@@ -83,6 +84,7 @@ var Labels = map[string]string{
 	"service":     "Name of a service that a routing rule of the configuration names. A service that an alert brought in its own `service` label is `other`, and an alert without a service is `none`.",
 	"severity":    "`critical`, `warning` or `info`.",
 	"state":       "State of an alert that is not resolved: `firing`, `acknowledged` or `snoozed`.",
+	"user":        "Identifier of a user in Beacon, the `id` of `GET /api/v1/users`: it never changes and is no name or address. There are at most as many values as users.",
 	"result":      "A fixed set of outcomes, listed with the metric.",
 	"outcome":     "Outcome of a delivery attempt: `success`, `retryable_error` or `permanent_error`.",
 	"route":       "Pattern of the route that took the request, such as `/api/v1/alerts/{id}`, never the address that was asked for; `unmatched` when no route did.",
@@ -153,6 +155,8 @@ const (
 	EscalationsExhausted = "beacon_escalations_exhausted_total"
 
 	ScheduleCovered        = "beacon_schedule_covered"
+	ScheduleOnCall         = "beacon_schedule_on_call"
+	Pages                  = "beacon_pages_total"
 	TeamMembersSkipped     = "beacon_team_members_skipped"
 	ScheduleMembersSkipped = "beacon_schedule_members_skipped"
 	UsersWithoutIdentity   = "beacon_users_without_identity"
@@ -272,7 +276,15 @@ var catalog = []Def{
 
 	{
 		Name: ScheduleCovered, Type: Gauge, Scope: Global, Group: GroupPeople, Labels: []string{"schedule"},
-		Help: "Whether somebody is on call for the schedule now, by the rotation or by an override: 1, or 0 during a gap in coverage. It says that someone is on call, never who.",
+		Help: "Whether somebody is on call for the schedule now, by the rotation or by an override: 1, or 0 during a gap in coverage. It says that someone is on call; beacon_schedule_on_call says who.",
+	},
+	{
+		Name: ScheduleOnCall, Type: Gauge, Scope: Global, Group: GroupPeople, Labels: []string{"schedule", "user"},
+		Help: "Who is on call for the schedule now, by the rotation or by an override: 1 for that user, and no series during a gap in coverage. One series per schedule at any moment; over time at most the number of schedules times the number of users.",
+	},
+	{
+		Name: Pages, Type: Counter, Scope: Replica, Group: GroupPeople, Labels: []string{"user", "team", "severity"},
+		Help: "Pages sent to a person, by user, by the team of the alert group and by the highest severity among the alerts it is about. An escalation step that reaches a person is one page, through however many integrations; a message to a channel is nobody's page. At most the number of users times the number of teams and three severities.",
 	},
 	{
 		Name: SlackUserGroupUpdates, Type: Counter, Scope: Replica, Group: GroupPeople, Labels: []string{"integration", "result"},

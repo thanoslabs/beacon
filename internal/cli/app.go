@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -295,8 +294,7 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 		p.alertMetrics.SetNames(metricNames(cfg, rows.IDs[provision.Teams]))
 	}
 	if p.state != nil {
-		live := maps.Clone(rows.IDs[provision.Schedules])
-		p.state.live.Store(&live)
+		p.state.live.Store(newLiveNames(cfg, rows.IDs))
 	}
 
 	p.reportSchedules(ctx, cfg, rotations)

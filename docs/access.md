@@ -80,7 +80,7 @@ Beacon is closed by default. Every route needs a session unless it is on the sho
 "Member" means anyone who is signed in or presents an API token, with either role. "Admin" needs the admin role; a member gets `403`.
 
 > [!warning] Keep `/metrics` off the public internet
-> The probes and the metrics need no session, because the systems that call them have none. Metrics name your teams, schedules, sources and integrations ([[metrics#What the metrics reveal]]). Set a metrics token (`--metrics-token` or `BEACON_METRICS_TOKEN`) to make Beacon ask a scrape for a credential. If Beacon is reachable from outside, let your proxy expose only what outsiders need: `/api/v1/ingest/` and `/api/v1/integrations/` for the systems that send to Beacon, and, if people use the web interface from outside, everything except `/metrics`, `/healthz` and `/readyz`.
+> The probes and the metrics need no session, because the systems that call them have none. Metrics name your teams, schedules, sources and integrations, and they say who is on call and how often each person is paged, by the identifier of the user ([[metrics#What the metrics reveal]]). Set a metrics token (`--metrics-token` or `BEACON_METRICS_TOKEN`) to make Beacon ask a scrape for a credential. If Beacon is reachable from outside, let your proxy expose only what outsiders need: `/api/v1/ingest/` and `/api/v1/integrations/` for the systems that send to Beacon, and, if people use the web interface from outside, everything except `/metrics`, `/healthz` and `/readyz`.
 
 ## API tokens
 

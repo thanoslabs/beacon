@@ -901,6 +901,193 @@
       }
     },
     {
+      "id": 30,
+      "type": "row",
+      "title": "On call",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 40
+      },
+      "panels": []
+    },
+    {
+      "id": 31,
+      "type": "table",
+      "title": "Who is on call",
+      "description": "Who is on call for each schedule now, by the identifier of the user in Beacon (the id of GET /api/v1/users). A schedule with nobody on call is not listed.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 41
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max by (schedule, user) (beacon_schedule_on_call)",
+          "instant": true,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Schedule"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true
+            },
+            "indexByName": {
+              "schedule": 0,
+              "user": 1
+            },
+            "renameByName": {
+              "schedule": "Schedule",
+              "user": "User"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 32,
+      "type": "bargauge",
+      "title": "Pages per person, 7 days",
+      "description": "Pages each person got in the last seven days, by the identifier of the user. A step that reaches someone through two integrations is one page.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 41
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sort_desc(sum by (user) (increase(beacon_pages_total[7d])))",
+          "legendFormat": "{{user}}",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "min": 0,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "text": {
+          "titleSize": 12,
+          "valueSize": 18
+        }
+      }
+    },
+    {
+      "id": 33,
+      "type": "timeseries",
+      "title": "Pages to people",
+      "description": "Pages to people per hour, by the team of the alert and its severity.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 41
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (team, severity) (increase(beacon_pages_total[1h]))",
+          "legendFormat": "{{team}} {{severity}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
       "id": 19,
       "type": "row",
       "title": "Notifications",
@@ -909,7 +1096,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 40
+        "y": 49
       },
       "panels": []
     },
@@ -926,7 +1113,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 41
+        "y": 50
       },
       "targets": [
         {
@@ -973,7 +1160,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 41
+        "y": 50
       },
       "targets": [
         {
@@ -1020,7 +1207,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 49
+        "y": 58
       },
       "targets": [
         {
@@ -1067,7 +1254,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 49
+        "y": 58
       },
       "targets": [
         {
@@ -1110,7 +1297,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 57
+        "y": 66
       },
       "panels": []
     },
@@ -1127,7 +1314,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 58
+        "y": 67
       },
       "targets": [
         {
@@ -1174,7 +1361,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 58
+        "y": 67
       },
       "targets": [
         {
@@ -1221,7 +1408,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 58
+        "y": 67
       },
       "targets": [
         {
@@ -1277,7 +1464,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 58
+        "y": 67
       },
       "targets": [
         {

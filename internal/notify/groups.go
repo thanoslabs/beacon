@@ -184,9 +184,14 @@ func (p *Pipeline) notifyGroup(ctx context.Context, tx pgx.Tx, g alert.Group, al
 // message shows them all rather than nothing.
 func (p *Pipeline) unsilenced(ctx context.Context, g alert.Group, alerts []alert.Alert) ([]alert.Alert, error) {
 	quiet, err := p.quiet(ctx, p.db, alerts, p.now())
-	if err != nil || len(quiet) == 0 {
+	if err != nil {
 		return alerts, err
 	}
+	return shownAlerts(g, alerts, quiet), nil
+}
+
+// shownAlerts leaves the hidden alerts out, as unsilenced describes.
+func shownAlerts(g alert.Group, alerts []alert.Alert, quiet map[string]silence.Silence) []alert.Alert {
 	shown := make([]alert.Alert, 0, len(alerts))
 	for _, a := range alerts {
 		if !hidden(g, a, quiet) {
@@ -194,9 +199,9 @@ func (p *Pipeline) unsilenced(ctx context.Context, g alert.Group, alerts []alert
 		}
 	}
 	if len(shown) == 0 {
-		return alerts, nil
+		return alerts
 	}
-	return shown, nil
+	return shown
 }
 
 // EventNotNotified is written on the timeline of a group whose first

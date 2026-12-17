@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"maps"
 	"sync/atomic"
 
 	"github.com/jackc/pgx/v5"
@@ -13,6 +14,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/metrics"
 	"github.com/thanoslabs/beacon/internal/notify"
 	"github.com/thanoslabs/beacon/internal/postgres"
+	"github.com/thanoslabs/beacon/internal/provision"
 	"github.com/thanoslabs/beacon/internal/schedule"
 )
 
@@ -60,17 +62,44 @@ func metricNames(cfg config.Config, teams map[string]string) metrics.Names {
 }
 
 // installState reads what the metrics say about the whole install from
-// Postgres: the queue, the alerts that are open, and whether each schedule
-// has somebody on call. Each part is read by the package that owns it.
+// Postgres: the queue, the alerts that are open, and who is on call for each
+// schedule. Each part is read by the package that owns it.
 type installState struct {
 	pool      *pgxpool.Pool
 	pipeline  *notify.Pipeline
 	alerts    *alert.Store
 	schedules *schedule.Store
+	people    *people
 	metrics   *metrics.Alerts
-	// live are the schedules of the active configuration: name to the
-	// identifier of the row.
-	live atomic.Pointer[map[string]string]
+	// live is what the active configuration has.
+	live atomic.Pointer[liveNames]
+}
+
+// liveNames is the part of the active configuration that installState
+// follows.
+type liveNames struct {
+	// schedules maps names to the identifiers of rows.
+	schedules map[string]string
+	// teams and users are the targets of escalation steps that name people:
+	// the identifiers of the teams, and the addresses of the users.
+	teams, users []string
+}
+
+func newLiveNames(cfg config.Config, rows map[provision.Kind]map[string]string) *liveNames {
+	live := &liveNames{schedules: maps.Clone(rows[provision.Schedules]), teams: []string{}, users: []string{}}
+	for _, policy := range cfg.EscalationPolicies {
+		for _, step := range policy.Steps {
+			for _, target := range step.Notify {
+				if target.Team != "" {
+					live.teams = append(live.teams, rows[provision.Teams][target.Team])
+				}
+				if target.User != "" {
+					live.users = append(live.users, config.NormalizeEmail(target.User))
+				}
+			}
+		}
+	}
+	return live
 }
 
 func (s *installState) read(ctx context.Context) (metrics.State, error) {
@@ -87,9 +116,15 @@ func (s *installState) read(ctx context.Context) (metrics.State, error) {
 	}
 	state.OpenAlerts = s.openAlerts(open)
 
-	state.Covered = map[string]bool{}
+	state.Covered, state.OnCall = map[string]bool{}, map[string]string{}
 	if live := s.live.Load(); live != nil {
-		for name, id := range *live {
+		// Who can be paged: whoever is on call, and the people that a step
+		// reaches through a team or by name.
+		pageable, err := s.people.named(ctx, s.pool, live.teams, live.users)
+		if err != nil {
+			return metrics.State{}, err
+		}
+		for name, id := range live.schedules {
 			onCall, err := s.schedules.OnCall(ctx, s.pool, id)
 			if errors.Is(err, schedule.ErrNotFound) {
 				// Not started yet, or just removed: no claim either way.
@@ -99,6 +134,13 @@ func (s *installState) read(ctx context.Context) (metrics.State, error) {
 				return metrics.State{}, err
 			}
 			state.Covered[name] = onCall.UserID != ""
+			if onCall.UserID != "" {
+				state.OnCall[name] = onCall.UserID
+				pageable[onCall.UserID] = true
+			}
+		}
+		for userID := range pageable {
+			s.metrics.ExpectPages(userID)
 		}
 	}
 	return state, nil

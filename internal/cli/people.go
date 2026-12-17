@@ -61,6 +61,25 @@ func (p *people) TeamMembers(ctx context.Context, tx pgx.Tx, teamID string) ([]n
 	})
 }
 
+// named returns the identifiers of the members of teams and of the users with
+// the given addresses.
+func (p *people) named(ctx context.Context, q schedule.Querier, teamIDs, emails []string) (map[string]bool, error) {
+	rows, err := q.Query(ctx, `SELECT u.id::text FROM users u WHERE u.disabled_at IS NULL
+		AND (u.email = ANY($2) OR EXISTS (SELECT 1 FROM team_members m WHERE m.user_id = u.id AND m.team_id::text = ANY($1)))`, teamIDs, emails)
+	if err != nil {
+		return nil, fmt.Errorf("read the people that escalation policies name: %w", err)
+	}
+	out := map[string]bool{}
+	var id string
+	if _, err := pgx.ForEachRow(rows, []any{&id}, func() error {
+		out[id] = true
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("read the people that escalation policies name: %w", err)
+	}
+	return out, nil
+}
+
 // User returns the user with an email address.
 func (p *people) User(ctx context.Context, tx pgx.Tx, email string) (notify.Person, bool, error) {
 	person := notify.Person{Email: email}
