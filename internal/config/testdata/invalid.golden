@@ -110,3 +110,4 @@ testdata/invalid/user-groups.yaml:7: schedule "handle": slack_user_group.integra
 testdata/invalid/user-groups.yaml:12: schedule "nothing": slack_user_group.id: must be the ID of the user group, such as S0123456789, and not its handle
 testdata/invalid/user-groups.yaml:12: schedule "nothing": slack_user_group.integration: is required: the Slack integration of the workspace that has the group
 testdata/invalid/user-groups.yaml:17: schedule "stranger": slack_user_group.integration: integration "nowhere" does not exist
+testdata/invalid/user-groups.yaml:27: schedule "second": slack_user_group.integration: the user group S0SHARED is named with the integration "chat" in another schedule; a group belongs to one

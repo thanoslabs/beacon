@@ -407,6 +407,7 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 
 - `internal/usergroup` owns the `slack_user_groups` table, and `docs/slack-user-groups.md` is the guide; keep it true. `Syncer.Sync` compares each group with `schedule.Store.OnCall`, so handoffs and overrides need no hook of their own; do not add one.
 - A replica claims the row under `FOR UPDATE SKIP LOCKED`, asks who is on call once it holds the row, and calls Slack outside the transaction. `members` is null from the claim until Slack confirms: after a failure nobody knows who is in the group, so never compare with what was there before.
+- **An old request must not have the last word.** Slack is not asked once too little of the claim is left, an answer that comes after the claim makes the members unknown again, and a request of unknown fate sets `unsure`, which has the members sent once more (`confirm_at`) after the next success. `TestOldRequestDoesNotHaveTheLastWord` and `TestReplicaThatStalls` are the guards.
 - Never send an empty list, and never put somebody in who is not on call to avoid one: the group is left as it is.
 - Nobody is paged by a user group, so its loop does not report progress to the dead man's switch.
 

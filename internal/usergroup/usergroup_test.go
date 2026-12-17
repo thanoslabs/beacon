@@ -243,6 +243,171 @@ func TestGroupIsLeftAloneWhenNobodyCanBeSet(t *testing.T) {
 	f.counted(2, 0, 2)
 }
 
+// TestNobodyIsLeftToPutIn: two schedules share the group, and the one whose
+// person was in it passes to somebody who cannot be, or to nobody. Who was
+// left out before does not change, and still the warning is due.
+func TestNobodyIsLeftToPutIn(t *testing.T) {
+	f := newFixture(t)
+	f.link("ada", "linus")
+	f.apply(f.plan("primary", "secondary"))
+	f.at(begin.AddDate(0, 0, 1))
+	f.expect("Grace is left out", 1, "U0LINUS")
+	if _, err := f.schedules.CreateOverride(context.Background(), schedule.NewOverride{Schedule: "secondary", User: "grace@example.com", StartsAt: f.clock(), EndsAt: f.clock().Add(time.Hour)},
+		access.Principal{UserID: f.users["linus"]}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		f.expect("Grace has both", 1, "U0LINUS")
+	}
+	if logs := f.logs.String(); strings.Count(logs, "left as it is") != 1 || strings.Count(logs, "has no linked Slack account") != 1 {
+		t.Errorf("logs:\n%s", logs)
+	}
+	f.counted(1, 0, 1)
+	f.after(time.Hour)
+	f.expect("Linus is back", 1, "U0LINUS")
+}
+
+// scripted is a Slack that answers as a test says. It keeps every request.
+type scripted struct {
+	mu     sync.Mutex
+	sent   [][]string
+	answer func(userIDs []string) error
+}
+
+func (c *scripted) SetUserGroup(_ context.Context, _ string, userIDs []string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sent = append(c.sent, userIDs)
+	return c.answer(userIDs)
+}
+
+// asked syncs and compares all the requests there have been.
+func (f *fixture) asked(c *scripted, what string, want ...string) {
+	f.t.Helper()
+	if err := f.syncer.Sync(context.Background()); err != nil {
+		f.t.Fatalf("%s: Sync: %v", what, err)
+	}
+	var got []string
+	for _, users := range c.sent {
+		got = append(got, strings.Join(users, "+"))
+	}
+	if !slices.Equal(got, want) {
+		f.t.Errorf("%s: Slack was asked for %v, want %v", what, got, want)
+	}
+}
+
+func (f *fixture) planWith(c usergroup.Client, schedules ...string) []usergroup.Group {
+	groups := f.plan(schedules...)
+	groups[0].Client = c
+	return groups
+}
+
+// TestOldRequestDoesNotHaveTheLastWord: a request that timed out may be
+// carried out after the one that came next. Once that one has succeeded the
+// members are sent one more time, and then no more.
+func TestOldRequestDoesNotHaveTheLastWord(t *testing.T) {
+	f := newFixture(t)
+	f.link("ada", "grace")
+	c := &scripted{answer: func([]string) error { return context.DeadlineExceeded }}
+	f.at(begin.AddDate(0, 0, 1).Add(-5 * time.Second))
+	f.apply(f.planWith(c, "primary"))
+	f.asked(c, "the request for Ada times out", "U0ADA")
+	c.answer = func([]string) error { return nil }
+	f.after(10 * time.Second)
+	f.asked(c, "Grace has taken over", "U0ADA", "U0GRACE")
+	f.after(119 * time.Second)
+	f.asked(c, "a little later", "U0ADA", "U0GRACE")
+	f.after(time.Second)
+	f.asked(c, "once more", "U0ADA", "U0GRACE", "U0GRACE")
+	f.after(time.Hour)
+	f.asked(c, "and that is all", "U0ADA", "U0GRACE", "U0GRACE")
+	f.counted(2, 1, 0)
+}
+
+// TestReplicaThatStalls: one replica claims the group, and hangs until
+// another has set it.
+func TestReplicaThatStalls(t *testing.T) {
+	t.Run("before it asks Slack", func(t *testing.T) {
+		f := newFixture(t)
+		f.link("ada", "grace")
+		c := &scripted{answer: func([]string) error { return nil }}
+		f.apply(f.planWith(c, "primary"))
+		// The second time the clock is read is after the claim.
+		reads := 0
+		f.syncer.SetClock(func() time.Time {
+			if reads++; reads > 1 {
+				return f.clock().Add(3 * time.Minute)
+			}
+			return f.clock()
+		})
+		f.asked(c, "it woke up too late")
+		f.counted(0, 0, 0)
+		f.syncer.SetClock(f.clock)
+		f.after(2 * time.Minute)
+		f.asked(c, "the claim has run out", "U0ADA")
+	})
+	t.Run("while it asks Slack", func(t *testing.T) {
+		f := newFixture(t)
+		f.link("ada", "grace")
+		other, theirs := f.replica(slog.New(slog.DiscardHandler)), &scripted{answer: func([]string) error { return nil }}
+		if err := other.Apply(context.Background(), f.planWith(theirs, "primary")); err != nil {
+			t.Fatal(err)
+		}
+		c := &scripted{}
+		c.answer = func([]string) error {
+			// Meanwhile the claim runs out, Grace takes over, and the other
+			// replica puts her into the group.
+			f.at(begin.AddDate(0, 0, 1))
+			if err := other.Sync(context.Background()); err != nil {
+				t.Error(err)
+			}
+			c.answer = theirs.answer
+			return nil
+		}
+		f.apply(f.planWith(c, "primary"))
+		f.asked(c, "Ada, too late", "U0ADA")
+		if len(theirs.sent) != 1 || theirs.sent[0][0] != "U0GRACE" {
+			t.Fatalf("the other replica asked for %v", theirs.sent)
+		}
+		f.counted(0, 0, 0)
+		f.asked(c, "Grace is sent again", "U0ADA", "U0GRACE")
+		f.after(2 * time.Minute)
+		f.asked(c, "and once more to be sure", "U0ADA", "U0GRACE", "U0GRACE")
+		f.after(time.Hour)
+		f.asked(c, "and that is all", "U0ADA", "U0GRACE", "U0GRACE")
+		f.counted(2, 0, 0)
+	})
+}
+
+// TestRefusedPersonDoesNotHoldUpTheNext: Slack does not take the person on
+// call. Whoever is on call after them is put in at once.
+func TestRefusedPersonDoesNotHoldUpTheNext(t *testing.T) {
+	for _, code := range []string{"invalid_users", "invalid_user", "failed_for_some_users", "single_channel_guests_cannot_be_added"} {
+		f := newFixture(t)
+		f.link("ada", "grace")
+		f.slack.Fail(method, slacktest.Failure{Error: code})
+		f.at(begin.AddDate(0, 0, 1).Add(-time.Minute))
+		f.apply(f.plan("primary"))
+		f.expect(code+": Ada is refused", 1, "U0SOMEBODY")
+		f.after(59 * time.Second)
+		f.expect(code+": and not tried again soon", 1, "U0SOMEBODY")
+		f.after(time.Second)
+		f.expect(code+": Grace takes over", 2, "U0GRACE")
+		f.counted(1, 1, 0)
+	}
+	// What is wrong with the app is wrong for everybody.
+	f := newFixture(t)
+	f.link("ada", "grace")
+	f.slack.Fail(method, slacktest.Failure{Error: "missing_scope"})
+	f.at(begin.AddDate(0, 0, 1).Add(-time.Minute))
+	f.apply(f.plan("primary"))
+	f.expect("the scope is missing", 1, "U0SOMEBODY")
+	f.after(time.Minute)
+	f.expect("Grace takes over", 1, "U0SOMEBODY")
+	f.after(9 * time.Minute)
+	f.expect("ten minutes later", 2, "U0GRACE")
+}
+
 func TestFailedUpdateIsTriedAgain(t *testing.T) {
 	f := newFixture(t)
 	f.link("ada", "grace")

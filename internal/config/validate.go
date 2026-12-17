@@ -306,6 +306,8 @@ func (c Config) validate(v *validator) {
 	}
 
 	schedules := map[string]Origin{}
+	// groups maps each Slack user group to the integration it is named with.
+	groups := map[string]string{}
 	for _, s := range c.Schedules {
 		o := v.object(s.Origin, kindSchedule, s.Name)
 		o.name(s.Name, schedules)
@@ -322,6 +324,13 @@ func (c Config) validate(v *validator) {
 		s.Rotation.validate(o)
 		if g := s.SlackUserGroup; g != nil {
 			g.validate(o, integrations, types)
+			// A group is in one workspace. Two integrations that change it
+			// would undo each other's work for ever.
+			if first, seen := groups[g.ID]; !seen {
+				groups[g.ID] = g.Integration
+			} else if first != g.Integration && g.ID != "" {
+				o.errorf("slack_user_group.integration", "the user group %s is named with the integration %q in another schedule; a group belongs to one", g.ID, first)
+			}
 		}
 	}
 

@@ -15,3 +15,13 @@ schedules:
     time_zone: UTC
     rotation: {members: [ada@example.com], shift_length: 1d, handoff: {time: "09:00"}}
     slack_user_group: {integration: nowhere, id: S0123456789}
+  - name: first
+    team: oncall
+    time_zone: UTC
+    rotation: {members: [ada@example.com], shift_length: 1d, handoff: {time: "09:00"}}
+    slack_user_group: {integration: chat, id: S0SHARED}
+  - name: second
+    team: oncall
+    time_zone: UTC
+    rotation: {members: [ada@example.com], shift_length: 1d, handoff: {time: "09:00"}}
+    slack_user_group: {integration: slack, id: S0SHARED}

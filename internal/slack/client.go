@@ -58,6 +58,17 @@ func (e *APIError) Error() string {
 	return msg
 }
 
+// RefusesUsers reports whether Slack refused a change of a user group because
+// of the people in it, and not because of the app or the group. Slack does
+// not say which of them it means.
+func (e *APIError) RefusesUsers() bool {
+	switch e.Code {
+	case "invalid_users", "invalid_user", "failed_for_some_users", "single_channel_guests_cannot_be_added":
+		return true
+	}
+	return false
+}
+
 // hints explain the error codes an operator is most likely to meet.
 var hints = map[string]string{
 	"not_in_channel":        "invite the app to the channel, or add the chat:write.public scope for public channels",
@@ -88,7 +99,7 @@ var permanent = map[string]bool{
 	"restricted_action_thread_only_channel": true, "team_access_not_granted": true, "team_not_found": true,
 	"messages_tab_disabled": true, "user_not_found": true,
 	"permission_denied": true, "no_such_subteam": true, "plan_upgrade_required": true, "invalid_users": true, "invalid_user": true,
-	"no_users_provided": true, "failed_for_some_users": true, "single_channel_guests_cannot_be_added": true, "cannot_modify_role_admin": true,
+	"subteam_max_users_exceeded": true, "no_users_provided": true, "failed_for_some_users": true, "single_channel_guests_cannot_be_added": true, "cannot_modify_role_admin": true,
 	"token_expired": true, "token_revoked": true, "too_many_attachments": true, "two_factor_setup_required": true,
 }
 

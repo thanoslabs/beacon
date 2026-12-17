@@ -10,9 +10,19 @@ CREATE TABLE slack_user_groups (
     -- not known: before the first time, and from the moment a change is
     -- asked for until Slack has confirmed it.
     members         text[],
-    -- Who is on call and could not be put into the group, as the log said
-    -- last, so that it says so once. Empty when there is nothing to say.
+    -- Who is on call and could not be put into the group, and whether that
+    -- left nobody, as the log said last, so that it says so once. Empty when
+    -- there is nothing to say.
     skipped         text        NOT NULL DEFAULT '',
+    -- The members Slack refused because of who they are. Somebody else is
+    -- tried at once, whatever next_attempt_at says.
+    refused         text[],
+    -- Set when a request may still be carried out although nobody heard of
+    -- it: it timed out, or its replica stalled. The next success then sets
+    -- confirm_at, at which the members are sent once more, so that such a
+    -- request does not have the last word.
+    unsure          boolean     NOT NULL DEFAULT false,
+    confirm_at      timestamptz,
     -- When a failed update may be tried again.
     next_attempt_at timestamptz NOT NULL,
     -- Set while a replica asks Slack; no other does until it has passed.

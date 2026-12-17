@@ -276,7 +276,7 @@ var catalog = []Def{
 	},
 	{
 		Name: SlackUserGroupUpdates, Type: Counter, Scope: Replica, Group: GroupPeople, Labels: []string{"integration", "result"},
-		Help: "Updates of the Slack user groups that follow who is on call, by integration and result: success, failure (Slack refused or did not answer; it is tried again) or nobody (nobody who is on call can be put into the group, so it was left as it is; counted once, when that begins).",
+		Help: "Updates of the Slack user groups that follow who is on call, by integration and result: success, failure (Slack refused or did not answer; it is tried again) or nobody (nobody who is on call can be put into the group, so it was left as it is; counted when that begins, and when who was left out changes).",
 	},
 	{
 		Name: TeamMembersSkipped, Type: Gauge, Scope: Replica, Group: GroupPeople, Labels: []string{"team"},
