@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/thanoslabs/beacon/internal/alert"
@@ -34,10 +35,17 @@ type Plan struct {
 const (
 	// DefaultPollInterval is how often a process looks for due summaries.
 	DefaultPollInterval = 10 * time.Second
-	// sendTimeout bounds the work for one summary, and claimFor is how long
-	// a replica keeps it to itself: if that replica dies, another sends it.
-	sendTimeout = 30 * time.Second
-	claimFor    = 2 * sendTimeout
+	// settle is how long after the end of its period a summary is due. What
+	// happened in the period is stamped before its transaction commits, and
+	// by the clock of another replica, so at the end itself some of it
+	// cannot be read yet.
+	settle = time.Minute
+	// sendTimeout bounds the work for one summary and recordTimeout what is
+	// written about it. claimFor is how long a replica keeps it to itself:
+	// if that replica dies, another sends it.
+	sendTimeout   = 15 * time.Second
+	recordTimeout = 10 * time.Second
+	claimFor      = time.Minute
 	// maxAttempts is after how many failures a summary is given up. With
 	// the waits between them that is about four hours.
 	maxAttempts = 8
@@ -83,6 +91,9 @@ func (s *Store) SetPublicURL(u string) { s.publicURL.Store(&u) }
 // whole period before that. One whose recurrence changed is sent at the next
 // moment of the new one, about everything since its last. One that is no
 // longer configured is dropped, and starts afresh if it returns.
+//
+// One that was given up is sent again at once when its channel or
+// integration changes: that is how such a failure is put right.
 func (s *Store) Apply(ctx context.Context, plans []Plan) error {
 	return postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error {
 		// Replicas that start together take turns.
@@ -111,16 +122,20 @@ func (s *Store) applyOne(ctx context.Context, tx pgx.Tx, p Plan) (id string, err
 		policyID = &p.PolicyID
 	}
 	var (
-		current schedule.Recurrence
-		start   time.Time
+		current        schedule.Recurrence
+		start          time.Time
+		moved, givenUp bool
 	)
-	err = tx.QueryRow(ctx, `SELECT id::text, recurrence, period_start FROM alert_summaries WHERE escalation_policy_id IS NOT DISTINCT FROM $1 FOR UPDATE`, policyID).
-		Scan(&id, &current, &start)
+	// A failure is on record and nobody is trying: it was given up.
+	err = tx.QueryRow(ctx, `SELECT id::text, recurrence, period_start, (integration_id, destination) IS DISTINCT FROM ($2::uuid, $3::text), attempts = 0 AND last_error IS NOT NULL
+		FROM alert_summaries WHERE escalation_policy_id IS NOT DISTINCT FROM $1 FOR UPDATE`, policyID, p.IntegrationID, p.Destination).
+		Scan(&id, &current, &start, &moved, &givenUp)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return "", fmt.Errorf("read summary: %w", err)
 	}
 	exists := err == nil
-	if exists && current == p.Recurrence {
+	again := exists && moved && givenUp
+	if exists && current == p.Recurrence && !again {
 		_, err = tx.Exec(ctx, `UPDATE alert_summaries SET integration_id = $2::uuid, destination = $3, updated_at = $4
 			WHERE id = $1 AND (integration_id, destination) IS DISTINCT FROM ($2::uuid, $3::text)`, id, p.IntegrationID, p.Destination, now)
 		if err != nil {
@@ -135,13 +150,16 @@ func (s *Store) applyOne(ctx context.Context, tx pgx.Tx, p Plan) (id string, err
 	if !exists {
 		start = previous
 	}
+	if again && previous.After(start) {
+		next = previous
+	}
 	err = tx.QueryRow(ctx, `
 		INSERT INTO alert_summaries (escalation_policy_id, integration_id, destination, recurrence, period_start, period_end, next_attempt_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $7)
+		VALUES ($1, $2, $3, $4, $5, $6, $8, $7, $7)
 		ON CONFLICT ((COALESCE(escalation_policy_id::text, ''))) DO UPDATE SET integration_id = EXCLUDED.integration_id, destination = EXCLUDED.destination,
 			recurrence = EXCLUDED.recurrence, period_end = EXCLUDED.period_end, next_attempt_at = EXCLUDED.next_attempt_at,
 			attempts = 0, updated_at = EXCLUDED.updated_at
-		RETURNING id::text`, policyID, p.IntegrationID, p.Destination, p.Recurrence, start, next, now).Scan(&id)
+		RETURNING id::text`, policyID, p.IntegrationID, p.Destination, p.Recurrence, start, next, now, next.Add(settle)).Scan(&id)
 	if err != nil {
 		return "", fmt.Errorf("store summary: %w", err)
 	}
@@ -224,7 +242,7 @@ func (s *Store) claim(ctx context.Context) (d due, found bool, err error) {
 			if err != nil {
 				return fmt.Errorf("find when the summary is due: %w", err)
 			}
-			if next.After(now) {
+			if next.Add(settle).After(now) {
 				break
 			}
 			d.end = next
@@ -254,6 +272,9 @@ func (s *Store) send(ctx context.Context, d due) error {
 		return fmt.Errorf("find when the summary is due: %w", err)
 	}
 	log := s.logger.With(slog.String("policy", d.policy), slog.Time("from", d.start), slog.Time("to", d.end), slog.Int("attempt", d.attempts))
+	// What came of it is written even at shutdown, but not for ever.
+	ctx, cancel = context.WithTimeout(ctx, recordTimeout)
+	defer cancel()
 	// Only the claim that this attempt holds is settled: the configuration
 	// may have changed the row meanwhile.
 	const mine = ` WHERE id = $1 AND attempts = $2 AND period_end = $3`
@@ -261,13 +282,20 @@ func (s *Store) send(ctx context.Context, d due) error {
 	switch {
 	case sendErr == nil:
 		log.InfoContext(ctx, "alert summary sent")
-		_, err = s.db.Exec(ctx, `UPDATE alert_summaries SET period_start = $3, period_end = $4, next_attempt_at = $4, attempts = 0,
-			last_sent_at = $5, last_error = NULL, updated_at = $5`+mine, d.id, d.attempts, d.end, next, now)
+		var tag pgconn.CommandTag
+		tag, err = s.db.Exec(ctx, `UPDATE alert_summaries SET period_start = $3, period_end = $4, next_attempt_at = $6, attempts = 0,
+			last_sent_at = $5, last_error = NULL, updated_at = $5`+mine, d.id, d.attempts, d.end, next, now, next.Add(settle))
+		if err == nil && tag.RowsAffected() == 0 {
+			// The configuration gave the row another timer meanwhile. That
+			// stays, but the period was sent and is not sent again.
+			_, err = s.db.Exec(ctx, `UPDATE alert_summaries SET period_start = $3, last_sent_at = $4, last_error = NULL, updated_at = $4
+				WHERE id = $1 AND period_start = $2 AND period_end > $3`, d.id, d.start, d.end, now)
+		}
 	case permanent || last:
 		// The period is not closed: the next summary covers it too.
 		log.ErrorContext(ctx, "alert summary given up; the next one covers its period too", slog.Any("error", sendErr))
-		_, err = s.db.Exec(ctx, `UPDATE alert_summaries SET period_end = $4, next_attempt_at = $4, attempts = 0,
-			last_error = $5, updated_at = $6`+mine, d.id, d.attempts, d.end, next, sendErr.Error(), now)
+		_, err = s.db.Exec(ctx, `UPDATE alert_summaries SET period_end = $4, next_attempt_at = $7, attempts = 0,
+			last_error = $5, updated_at = $6`+mine, d.id, d.attempts, d.end, next, sendErr.Error(), now, next.Add(settle))
 	default:
 		wait = max(wait, min(time.Minute<<(d.attempts-1), maxWait))
 		log.WarnContext(ctx, "alert summary not delivered; it is tried again", slog.Any("error", sendErr), slog.Duration("in", wait))

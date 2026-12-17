@@ -64,10 +64,11 @@ A summary pages nobody. It mentions no one, has no buttons and is never edited.
 
 - **The first summary** comes at the next moment that the settings name, and covers the whole period before that, also the part before you added it.
 - The time on the clock stays the same when daylight saving begins or ends.
-- **Nothing falls between two summaries.** Each one begins where the last one that was delivered ended. When Beacon was down at the time, it sends one summary when it is back, about everything since.
+- **It is sent a minute after its period ends**, so that an alert which Beacon was still storing at that moment is counted.
+- **Each summary begins where the last one that was delivered ended.** When Beacon was down at the time, it sends one summary when it is back, about everything since. An alert that took longer than that minute to store, or that was stored by a replica whose clock is more than a minute behind, can be missing from the counts of both summaries. An alert that is still open is always listed.
 - **A delivery that fails is tried again**, eight times over about four hours. Then it is logged as an error, and the next summary covers its period too. A failure that a retry cannot fix, such as a channel that does not exist, is given up at once.
 - With several replicas, one of them sends it. If a replica dies at the moment of sending, another sends it a minute later; should the first message have arrived after all, you see it twice.
-- **A change of `period`, `day`, `time` or `time_zone`** applies to the next summary, which still begins where the last one ended. A change of channel or integration applies at once.
+- **A change of `period`, `day`, `time` or `time_zone`** applies to the next summary, which still begins where the last one ended. A change of channel or integration applies at once, and a summary that was given up is then sent again at once: correct the channel, reload, and it arrives. After a summary that was delivered, such a change sends nothing extra.
 - A summary that is removed from the files stops. If it returns, it starts afresh.
 
 The attempts are counted in `beacon_notification_attempts_total` and `beacon_notifications_failed_total` like those of other messages ([[metrics]]), so the rules that watch deliveries watch summaries too.

@@ -33,6 +33,20 @@ func hostileSummary(destination string) notify.Summary {
 	return s
 }
 
+// TestSendSummaryWithALongLink: the link gives way when it does not fit. It
+// is never the reason for which Discord refuses the summary.
+func TestSendSummaryWithALongLink(t *testing.T) {
+	for _, length := range []int{100, 200, 300, 400, 420, 449, 450, 451, 2000} {
+		fake := discordtest.New(t, botToken)
+		s := hostileSummary(discordtest.Channel)
+		s.URL = "https://beacon.example.com/"
+		s.URL += strings.Repeat("(", length-len(s.URL))
+		if err := newChannel(fake.URL).SendSummary(context.Background(), s); err != nil {
+			t.Errorf("with an address of %d characters: %v", length, err)
+		}
+	}
+}
+
 // TestSendSummary: the fake refuses a message beyond Discord's limits and
 // one that could notify by a mention, so the largest summary must fit.
 func TestSendSummary(t *testing.T) {

@@ -35,6 +35,16 @@ func TestRecurrence(t *testing.T) {
 			[3]string{"2026-09-17T23:00:00Z", "2026-10-01T23:00:00Z", "2026-10-15T22:00:00Z"}},
 		{"clocks go back in the south", schedule.Recurrence{TimeZone: "Australia/Sydney", Days: 1, Time: "09:00"}, "2026-04-04T00:00:00Z",
 			[3]string{"2026-04-03T22:00:00Z", "2026-04-04T23:00:00Z", "2026-04-05T23:00:00Z"}},
+		// In Nuuk the clocks skip from 23:00 to midnight on the last
+		// Saturday of March, so 23:30 comes at 00:30 on Sunday.
+		{"a moment that is skipped into the next day, weekly", schedule.Recurrence{TimeZone: "America/Nuuk", Days: 7, Time: "23:30", Day: "saturday"}, "2027-03-25T12:00:00Z",
+			[3]string{"2027-03-21T01:30:00Z", "2027-03-28T01:30:00Z", "2027-04-04T00:30:00Z"}},
+		{"a moment that is skipped into the next day, daily", schedule.Recurrence{TimeZone: "America/Nuuk", Days: 1, Time: "23:30"}, "2027-03-27T12:00:00Z",
+			[3]string{"2027-03-27T01:30:00Z", "2027-03-28T01:30:00Z", "2027-03-29T00:30:00Z"}},
+		{"between midnight and such a moment", schedule.Recurrence{TimeZone: "America/Nuuk", Days: 7, Time: "23:30", Day: "saturday"}, "2027-03-28T01:10:00Z",
+			[3]string{"2027-03-21T01:30:00Z", "2027-03-28T01:30:00Z", "2027-04-04T00:30:00Z"}},
+		{"after such a moment", schedule.Recurrence{TimeZone: "America/Nuuk", Days: 7, Time: "23:30", Day: "saturday"}, "2027-03-29T00:00:00Z",
+			[3]string{"2027-03-28T01:30:00Z", "2027-04-04T00:30:00Z", "2027-04-11T00:30:00Z"}},
 	} {
 		previous, first, err := tc.r.First(at(tc.now))
 		if err != nil {

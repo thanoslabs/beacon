@@ -15,8 +15,9 @@ CREATE TABLE alert_summaries (
     -- delivered ended, so nothing is left out when one is given up.
     period_start         timestamptz NOT NULL,
     period_end           timestamptz NOT NULL,
-    -- When it is due: period_end, or later while it is being sent or waits
-    -- to be tried again.
+    -- When it is due: a minute after period_end, so that what happened in
+    -- the period can be read, or later while it is being sent or waits to be
+    -- tried again.
     next_attempt_at      timestamptz NOT NULL,
     attempts             integer     NOT NULL DEFAULT 0,
     last_sent_at         timestamptz,

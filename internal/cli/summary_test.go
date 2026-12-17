@@ -45,7 +45,7 @@ auth: {public_url: "https://beacon.example.com", bootstrap_admin: {password_hash
 	// the policy: two days that end at 18:00 in London.
 	var whole, ofPolicy bool
 	if err := pool.QueryRow(t.Context(), `SELECT
-		(SELECT to_char(period_end AT TIME ZONE 'UTC', 'FMDay HH24:MI') = 'Monday 09:00' AND next_attempt_at = period_end AND period_end - period_start = interval '7 days'
+		(SELECT to_char(period_end AT TIME ZONE 'UTC', 'FMDay HH24:MI') = 'Monday 09:00' AND next_attempt_at = period_end + interval '1 minute' AND period_end - period_start = interval '7 days'
 			FROM alert_summaries WHERE escalation_policy_id IS NULL),
 		(SELECT to_char(period_end AT TIME ZONE 'Europe/London', 'HH24:MI') = '18:00' AND (period_end AT TIME ZONE 'Europe/London')::date - (period_start AT TIME ZONE 'Europe/London')::date = 2
 			FROM alert_summaries s JOIN escalation_policies p ON p.id = s.escalation_policy_id WHERE p.name = 'quiet')`).Scan(&whole, &ofPolicy); err != nil || !whole || !ofPolicy {

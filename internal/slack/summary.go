@@ -33,8 +33,8 @@ func renderSummary(s notify.Summary) message {
 		} else if i%summaryPerSection == 0 {
 			flush()
 		}
-		line := appearance[a.Status].emoji + " " + clip(escape(notify.AlertTitle(a)), maxSummaryTitle)
-		if labels := labelLine(a.Labels, maxSummaryLabels); labels != "" {
+		line := appearance[a.Status].emoji + " " + clip(escape(oneLine(notify.AlertTitle(a))), maxSummaryTitle)
+		if labels := oneLine(labelLine(a.Labels, maxSummaryLabels)); labels != "" {
 			line += " " + labels
 		}
 		lines = append(lines, line+" · "+s.Notes(a))
@@ -48,3 +48,7 @@ func renderSummary(s notify.Summary) message {
 	}
 	return message{Text: escape(s.Title()) + ": " + s.Counts(), Blocks: blocks}
 }
+
+// oneLine makes every run of white space one space. An alert in a summary is
+// one line, and its text must not look like the line of another.
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

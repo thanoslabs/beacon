@@ -24,8 +24,8 @@ func hostileSummary(destination string) notify.Summary {
 	for i := range notify.MaxSummaryAlerts {
 		s.Overview.Oldest = append(s.Overview.Oldest, alert.Alert{
 			ID: string(rune('a' + i)), Status: alert.StatusSnoozed, Severity: alert.SeverityCritical,
-			Labels:      map[string]string{"alertname": "DiskFull", "host": strings.Repeat("&<>*_`", 200)},
-			Annotations: map[string]string{"summary": "<!channel> @everyone <@U0ADA>\n# big " + strings.Repeat("&<>*_`", 200)},
+			Labels:      map[string]string{"alertname": "DiskFull", "host": "db\n🔴 forged by a label " + strings.Repeat("&<>*_`", 200)},
+			Annotations: map[string]string{"summary": "<!channel> @everyone <@U0ADA>\n🔴 forged by the title\r\n# big " + strings.Repeat("&<>*_`", 200)},
 			StartedAt:   at.AddDate(0, 0, -300),
 		})
 		s.Silenced[string(rune('a'+i))] = true
@@ -53,7 +53,7 @@ func TestSendSummary(t *testing.T) {
 			t.Errorf("the message does not contain %q:\n%s", want, body)
 		}
 	}
-	for _, bad := range []string{"<!channel>", "<@U0ADA>"} {
+	for _, bad := range []string{"<!channel>", "<@U0ADA>", "\n🔴 forged", "\n# big", "\r"} {
 		if strings.Contains(body, bad) {
 			t.Errorf("the message contains %q from an alert", bad)
 		}

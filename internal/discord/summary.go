@@ -7,8 +7,11 @@ import (
 )
 
 // How much of each alert a summary shows. Twenty lines of 80 bytes of title,
-// 50 of labels and the notes stay within the 4096 characters of an embed.
+// 50 of labels and the notes stay within the 4096 characters of an embed. The
+// link comes on top of that and can be long, so it is left out when it does
+// not fit.
 const (
+	maxEmbedText     = 4096
 	maxSummaryTitle  = 80
 	maxSummaryLabels = 50
 	summaryColor     = 0x2E90FA
@@ -31,12 +34,13 @@ func renderSummary(s notify.Summary) message {
 	if more := s.More(); more != "" {
 		lines = append(lines, more)
 	}
-	if u := link(s.URL, "Open in Beacon"); u != "" {
-		lines = append(lines, "", u)
+	text := strings.Join(lines, "\n")
+	if u := link(s.URL, "Open in Beacon"); u != "" && len(text)+len("\n\n")+len(u) <= maxEmbedText {
+		text += "\n\n" + u
 	}
 	return message{
 		Content:         "📊 **" + escape(s.Title()) + "**\n" + escape(s.Period()),
-		Embeds:          []embed{{Description: strings.Join(lines, "\n"), Color: summaryColor}},
+		Embeds:          []embed{{Description: text, Color: summaryColor}},
 		Components:      []actionRow{},
 		AllowedMentions: allowedMentions{Parse: []string{}},
 	}

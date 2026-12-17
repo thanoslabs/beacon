@@ -27,8 +27,14 @@ func (r Recurrence) First(now time.Time) (previous, next time.Time, err error) {
 	if err != nil {
 		return time.Time{}, time.Time{}, err
 	}
-	next = ro.after(now)
-	return ro.shift(next, -1), next, nil
+	// From the day before: a moment that the clocks skip comes late, and can
+	// then lie on the day after its own.
+	y, m, d := now.In(ro.loc).Date()
+	for day := d - 1; ; day++ {
+		if at, ok := ro.on(y, m, day); ok && at.After(now) {
+			return ro.shift(at, -1), at, nil
+		}
+	}
 }
 
 // Following returns the moment after at, which is one of them.
@@ -40,8 +46,14 @@ func (r Recurrence) Following(at time.Time) (time.Time, error) {
 	return ro.shift(at, 1), nil
 }
 
-// shift moves a moment by n periods of calendar days.
+// shift moves a moment by n periods of calendar days, counted from the day
+// the moment was meant for. That is the day before the one it lies on when
+// the clocks skipped it close to midnight: 23:30 on a Saturday can come at
+// 00:30 on Sunday, and the next one is on a Saturday again.
 func (r rota) shift(at time.Time, n int) time.Time {
 	y, m, d := at.In(r.loc).Date()
+	if meant, ok := r.on(y, m, d-1); ok && meant.Equal(at) {
+		d--
+	}
 	return instant(r.loc, y, m, d+n*r.days, r.hour, r.minute)
 }

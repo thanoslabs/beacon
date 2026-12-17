@@ -28,7 +28,9 @@ var (
 	begin  = time.Date(2026, 3, 4, 12, 0, 0, 0, time.UTC)
 )
 
+// monday is the end of a period, and due is when its summary is sent.
 func monday(day int) time.Time { return time.Date(2026, 3, day, 9, 0, 0, 0, time.UTC) }
+func due(day int) time.Time    { return monday(day).Add(time.Minute) }
 
 type sent struct {
 	integrationID string
@@ -185,9 +187,11 @@ func TestSummaryIsSentOncePerPeriod(t *testing.T) {
 	f.apply(f.plan("", "#ops", weekly))
 	f.none()
 
-	f.at(monday(9).Add(-time.Second))
+	f.at(due(9).Add(-time.Second))
 	f.none()
-	f.at(monday(9))
+	f.at(due(9).Add(-time.Second))
+	f.none()
+	f.at(due(9))
 	calls := f.send()
 	if len(calls) != 1 || calls[0].integrationID != f.integrationID || calls[0].last {
 		t.Fatalf("sent %+v, want one summary through the integration", calls)
@@ -199,7 +203,7 @@ func TestSummaryIsSentOncePerPeriod(t *testing.T) {
 	}
 	f.none()
 
-	f.at(monday(16))
+	f.at(due(16))
 	second := f.one()
 	wantPeriod(t, second, monday(9), monday(16))
 	if second.ID == first.ID {
@@ -236,7 +240,7 @@ func TestSummaryCountsThePeriodAndListsTheOldestFirst(t *testing.T) {
 		t.Fatalf("silence: %v", err)
 	}
 
-	f.at(monday(9))
+	f.at(due(9))
 	calls := f.send()
 	if len(calls) != 2 {
 		t.Fatalf("sent %d summaries, want 2", len(calls))
@@ -291,7 +295,7 @@ func TestReplicasSendASummaryOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	f.at(monday(9))
+	f.at(due(9))
 	for _, s := range stores {
 		wg.Go(func() {
 			if _, err := s.SendDue(context.Background()); err != nil {
@@ -308,26 +312,26 @@ func TestReplicasSendASummaryOnce(t *testing.T) {
 func TestFailedSummaryIsTriedAgain(t *testing.T) {
 	f := newFixture(t)
 	f.apply(f.plan("", "#ops", weekly))
-	f.at(monday(9))
+	f.at(due(9))
 	f.failWith(errors.New("no route to host"))
 	first := f.one()
 	f.none()
-	f.at(monday(9).Add(time.Minute))
+	f.at(due(9).Add(time.Minute))
 	f.failWith(nil)
 	again := f.one()
 	if again.ID != first.ID {
 		t.Errorf("the second attempt has the identifier %s, the first %s", again.ID, first.ID)
 	}
-	f.at(monday(9).Add(time.Hour))
+	f.at(due(9).Add(time.Hour))
 	f.none()
 
 	// A service that says how long to wait is given that long.
-	f.at(monday(16))
+	f.at(due(16))
 	f.failWith(notify.RetryAfter(errors.New("rate limited"), 10*time.Minute))
 	f.one()
-	f.at(monday(16).Add(9 * time.Minute))
+	f.at(due(16).Add(9 * time.Minute))
 	f.none()
-	f.at(monday(16).Add(10 * time.Minute))
+	f.at(due(16).Add(10 * time.Minute))
 	f.one()
 }
 
@@ -344,7 +348,7 @@ func TestSummaryThatIsGivenUpIsCoveredByTheNext(t *testing.T) {
 			f.apply(f.plan("", "#ops", weekly))
 			f.failWith(tt.err)
 			n := 0
-			for now := monday(9); now.Before(monday(9).Add(24 * time.Hour)); now = now.Add(time.Minute) {
+			for now := due(9); now.Before(due(9).Add(24 * time.Hour)); now = now.Add(time.Minute) {
 				f.at(now)
 				for _, c := range f.send() {
 					n++
@@ -357,8 +361,100 @@ func TestSummaryThatIsGivenUpIsCoveredByTheNext(t *testing.T) {
 				t.Errorf("%d attempts, want %d", n, tt.attempts)
 			}
 			f.failWith(nil)
-			f.at(monday(16))
+			f.at(due(16))
 			wantPeriod(t, f.one(), monday(2), monday(16))
+		})
+	}
+}
+
+// TestAlertThatCommitsAfterThePeriod: an alert is stamped in the last second
+// of the period, and its transaction ends after the period did. It is still
+// in the summary, and a resolution is too.
+func TestAlertThatCommitsAfterThePeriod(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.apply(f.plan("", "#ops", weekly))
+	a := f.fire("first", f.policyID)
+	f.fire("closing", f.policyID)
+
+	// Somebody holds the rows of both groups.
+	tx, err := f.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM alert_groups FOR UPDATE`); err != nil {
+		t.Fatal(err)
+	}
+	f.at(monday(9).Add(-time.Second))
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if _, _, err := f.alerts.Fire(ctx, alert.Firing{SourceID: f.sourceID, Fingerprint: "late", Severity: alert.SeverityCritical, Labels: a.Labels,
+			Group: alert.Grouping{Key: "first", Labels: a.Labels, EscalationPolicyID: f.policyID}}); err != nil {
+			t.Errorf("Fire: %v", err)
+		}
+	})
+	wg.Go(func() {
+		if _, _, err := f.alerts.ResolveFromSource(ctx, f.sourceID, "closing", time.Time{}); err != nil {
+			t.Errorf("ResolveFromSource: %v", err)
+		}
+	})
+	// Both wait for the rows, with the time they read before.
+	for waiting := 0; waiting < 2; {
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.at(monday(9))
+	f.none()
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	f.at(due(9))
+	if s := f.one(); s.Overview.Fired != 3 || s.Overview.Resolved != 1 {
+		t.Errorf("%d fired and %d resolved, want 3 and 1", s.Overview.Fired, s.Overview.Resolved)
+	}
+	f.at(due(16))
+	if s := f.one(); s.Overview.Fired != 0 || s.Overview.Resolved != 0 {
+		t.Errorf("the next one counts %d fired and %d resolved again", s.Overview.Fired, s.Overview.Resolved)
+	}
+}
+
+// TestCorrectedChannelGetsWhatWasGivenUp at once, and a channel that is
+// changed after a summary arrived gets nothing extra.
+func TestCorrectedChannelGetsWhatWasGivenUp(t *testing.T) {
+	daily := schedule.Recurrence{TimeZone: "UTC", Days: 1, Time: "18:00"}
+	for name, tt := range map[string]struct {
+		change func(*fixture) summary.Plan
+		to     time.Time
+	}{
+		"another channel": {func(f *fixture) summary.Plan { return f.plan("", "#sre", weekly) }, monday(9)},
+		"another integration": {func(f *fixture) summary.Plan {
+			p := f.plan("", "#ops", weekly)
+			p.IntegrationID = provisiontest.Row(f.t, f.pool, provision.Integrations, "other")
+			return p
+		}, monday(9)},
+		"another channel and time": {func(f *fixture) summary.Plan { return f.plan("", "#sre", daily) }, time.Date(2026, 3, 9, 18, 0, 0, 0, time.UTC)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.apply(f.plan("", "#ops", weekly))
+			f.at(due(9))
+			f.failWith(notify.Permanent(errors.New("channel_not_found")))
+			f.one()
+			f.failWith(nil)
+			f.at(monday(10))
+			// The same configuration again is no correction.
+			f.apply(f.plan("", "#ops", weekly))
+			f.none()
+			plan := tt.change(f)
+			f.apply(plan)
+			wantPeriod(t, f.one(), monday(2), tt.to)
+			f.none()
+			// It arrived, so the next change sends nothing.
+			plan.Destination = "#third"
+			f.apply(plan)
+			f.none()
 		})
 	}
 }
@@ -366,10 +462,10 @@ func TestSummaryThatIsGivenUpIsCoveredByTheNext(t *testing.T) {
 func TestDowntimeIsCoveredByOneSummary(t *testing.T) {
 	f := newFixture(t)
 	f.apply(f.plan("", "#ops", weekly))
-	f.at(monday(23).Add(5 * time.Hour))
+	f.at(due(23).Add(5 * time.Hour))
 	wantPeriod(t, f.one(), monday(2), monday(23))
 	f.none()
-	f.at(monday(30))
+	f.at(due(30))
 	wantPeriod(t, f.one(), monday(23), monday(30))
 }
 
@@ -378,41 +474,41 @@ func TestDowntimeIsCoveredByOneSummary(t *testing.T) {
 func TestClaimOfALostReplicaRunsOut(t *testing.T) {
 	f := newFixture(t)
 	f.apply(f.plan("", "#ops", weekly))
-	if _, err := f.pool.Exec(context.Background(), `UPDATE alert_summaries SET attempts = 1, next_attempt_at = period_end + interval '1 minute'`); err != nil {
+	if _, err := f.pool.Exec(context.Background(), `UPDATE alert_summaries SET attempts = 1, next_attempt_at = period_end + interval '2 minutes'`); err != nil {
 		t.Fatal(err)
 	}
-	f.at(monday(9).Add(59 * time.Second))
+	f.at(due(9).Add(59 * time.Second))
 	f.none()
-	f.at(monday(9).Add(time.Minute))
+	f.at(due(9).Add(time.Minute))
 	wantPeriod(t, f.one(), monday(2), monday(9))
 }
 
 func TestConfigurationChanges(t *testing.T) {
 	f := newFixture(t)
 	f.apply(f.plan("", "#ops", weekly))
-	f.at(monday(9))
+	f.at(due(9))
 	f.one()
 
 	// The same again, as at every reload, changes nothing; another channel
 	// is used from the next one on.
 	f.apply(f.plan("", "#ops", weekly))
 	f.apply(f.plan("", "#sre", weekly))
-	f.at(monday(16))
+	f.at(due(16))
 	if s := f.one(); s.Destination != "#sre" {
 		t.Errorf("sent to %s, want #sre", s.Destination)
 	}
 
 	// A new recurrence goes on from the last summary.
-	f.at(monday(16).Add(time.Hour))
+	f.at(due(16).Add(time.Hour))
 	daily := schedule.Recurrence{TimeZone: "UTC", Days: 1, Time: "18:00"}
 	f.apply(f.plan("", "#sre", daily))
 	f.none()
-	f.at(time.Date(2026, 3, 16, 18, 0, 0, 0, time.UTC))
+	f.at(time.Date(2026, 3, 16, 18, 1, 0, 0, time.UTC))
 	wantPeriod(t, f.one(), monday(16), time.Date(2026, 3, 16, 18, 0, 0, 0, time.UTC))
 
 	// One that is removed stops.
 	f.apply()
-	f.at(monday(30))
+	f.at(due(30))
 	f.none()
 }
 
@@ -421,7 +517,7 @@ func TestConfigurationChanges(t *testing.T) {
 func TestReloadWhileASummaryIsSent(t *testing.T) {
 	f := newFixture(t)
 	f.apply(f.plan("", "#ops", weekly))
-	f.at(monday(9))
+	f.at(due(9))
 	daily := schedule.Recurrence{TimeZone: "UTC", Days: 1, Time: "18:00"}
 	s := summary.NewStore(f.pool, slog.New(slog.DiscardHandler), f.alerts, nil, senderFunc(func() error {
 		return f.store.Apply(context.Background(), []summary.Plan{f.plan("", "#ops", daily)})
@@ -430,13 +526,12 @@ func TestReloadWhileASummaryIsSent(t *testing.T) {
 	if n, err := s.SendDue(context.Background()); err != nil || n != 1 {
 		t.Fatalf("SendDue = %d, %v", n, err)
 	}
-	var due time.Time
-	if err := f.pool.QueryRow(context.Background(), `SELECT next_attempt_at FROM alert_summaries`).Scan(&due); err != nil {
-		t.Fatal(err)
-	}
-	if want := time.Date(2026, 3, 9, 18, 0, 0, 0, time.UTC); !due.Equal(want) {
-		t.Errorf("the next summary is due %v, want %v", due, want)
-	}
+	evening := time.Date(2026, 3, 9, 18, 0, 0, 0, time.UTC)
+	f.at(evening.Add(59 * time.Second))
+	f.none()
+	f.at(evening.Add(time.Minute))
+	// What was sent is not sent again.
+	wantPeriod(t, f.one(), monday(9), evening)
 }
 
 type senderFunc func() error

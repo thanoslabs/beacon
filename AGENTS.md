@@ -396,6 +396,7 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 ### Summaries
 
 - `internal/summary` owns the `alert_summaries` table, and `docs/summaries.md` is the guide; keep it true. One row per summary of the configuration holds its timer. `Store.SendDue` claims a due row under `FOR UPDATE SKIP LOCKED`, sends outside the transaction, and records the result only when the row is still the one it claimed, so that a reload in between wins.
+- A summary is due `settle` after its period ends, because what happened in the period is stamped before it commits. Compare with `period_end` plus that, never with `period_end` alone.
 - `period_start` moves only after a delivery. Do not move it anywhere else: that is what makes a summary cover downtime and the ones that were given up.
 - The moments come from `schedule.Recurrence`, which uses the arithmetic of handoffs; never add hours. The numbers come from `alert.Store.Overview`.
 - A channel delivers one by implementing `notify.Summarizer`, next to `Send`. What a summary says is worked out in `internal/notify/summary.go`, and the channel writes it out, escapes and clips it. The tests send the largest summary there is, with hostile text, to each fake.
