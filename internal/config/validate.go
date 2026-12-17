@@ -49,11 +49,14 @@ const maxServiceLength = 100
 const nameRule = "must be lowercase letters, digits and hyphens, start with a letter and be at most 63 characters"
 
 var (
-	labelNameRE  = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
-	handoffRE    = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
-	headerNameRE = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_|~-]+$`)
-	publicKeyRE  = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
-	snowflakeRE  = regexp.MustCompile(`^[0-9]{1,20}$`)
+	labelNameRE = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+	// slackUserGroupRE matches the identifiers of user groups: "S" and
+	// capital letters and digits.
+	slackUserGroupRE = regexp.MustCompile(`^S[A-Z0-9]{2,30}$`)
+	handoffRE        = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+	headerNameRE     = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_|~-]+$`)
+	publicKeyRE      = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+	snowflakeRE      = regexp.MustCompile(`^[0-9]{1,20}$`)
 	// discordChannelRE matches the ID of a Discord channel.
 	discordChannelRE = regexp.MustCompile(`^[0-9]{15,22}$`)
 	weekdays         = map[string]bool{"monday": true, "tuesday": true, "wednesday": true, "thursday": true, "friday": true, "saturday": true, "sunday": true}
@@ -303,6 +306,8 @@ func (c Config) validate(v *validator) {
 	}
 
 	schedules := map[string]Origin{}
+	// groups maps each Slack user group to the integration it is named with.
+	groups := map[string]string{}
 	for _, s := range c.Schedules {
 		o := v.object(s.Origin, kindSchedule, s.Name)
 		o.name(s.Name, schedules)
@@ -317,6 +322,16 @@ func (c Config) validate(v *validator) {
 			o.errorf("time_zone", "%q is not an IANA time zone such as Europe/London", s.TimeZone)
 		}
 		s.Rotation.validate(o)
+		if g := s.SlackUserGroup; g != nil {
+			g.validate(o, integrations, types)
+			// A group is in one workspace. Two integrations that change it
+			// would undo each other's work for ever.
+			if first, seen := groups[g.ID]; !seen {
+				groups[g.ID] = g.Integration
+			} else if first != g.Integration && g.ID != "" {
+				o.errorf("slack_user_group.integration", "the user group %s is named with the integration %q in another schedule; a group belongs to one", g.ID, first)
+			}
+		}
 	}
 
 	policies := map[string]Origin{}
@@ -634,6 +649,20 @@ const maxSummaryPeriod = 52 * Week
 
 // validate checks a summary. at is what comes before its fields in the
 // object o: nothing for the summary of the instance, "summary." in a policy.
+func (g SlackUserGroup) validate(o object, integrations map[string]Origin, types map[string]string) {
+	switch typ := types[g.Integration]; {
+	case g.Integration == "":
+		o.errorf("slack_user_group.integration", "is required: the Slack integration of the workspace that has the group")
+	case typ != "" && typ != IntegrationTypeSlack:
+		o.errorf("slack_user_group.integration", "%q is not a Slack integration", g.Integration)
+	default:
+		o.ref("slack_user_group.integration", kindIntegration, g.Integration, integrations)
+	}
+	if !slackUserGroupRE.MatchString(g.ID) {
+		o.errorf("slack_user_group.id", "must be the ID of the user group, such as S0123456789, and not its handle")
+	}
+}
+
 func (s Summary) validate(o object, at string, integrations map[string]Origin, types map[string]string) {
 	switch typ := types[s.Integration]; {
 	case s.Integration == "":

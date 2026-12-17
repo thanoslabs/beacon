@@ -35,6 +35,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/silence"
 	"github.com/thanoslabs/beacon/internal/slack"
 	"github.com/thanoslabs/beacon/internal/summary"
+	"github.com/thanoslabs/beacon/internal/usergroup"
 	"github.com/thanoslabs/beacon/internal/web"
 	"github.com/thanoslabs/beacon/internal/webhook"
 )
@@ -88,6 +89,7 @@ type provisioner struct {
 	// bound the labels of the metrics. Both may be nil in tests.
 	alertMetrics *metrics.Alerts
 	summaries    *summary.Store
+	userGroups   *usergroup.Syncer
 	state        *installState
 
 	// mu makes applications take turns, so that the configuration that was
@@ -269,6 +271,9 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 	}
 	// The timers of the recurring summaries follow the files too.
 	if err := p.summaries.Apply(ctx, summaryPlans(cfg, rows.IDs)); err != nil {
+		return err
+	}
+	if err := p.userGroups.Apply(ctx, p.slackUserGroups(cfg, rows.IDs)); err != nil {
 		return err
 	}
 	for _, c := range rows.Changes {
@@ -495,6 +500,33 @@ func summaryPlans(cfg config.Config, rows map[provision.Kind]map[string]string) 
 		add(rows[provision.EscalationPolicies][p.Name], p.Summary)
 	}
 	return plans
+}
+
+// slackUserGroups lists the user groups that schedules name, each once, with
+// every schedule that names it.
+func (p *provisioner) slackUserGroups(cfg config.Config, rows map[provision.Kind]map[string]string) []usergroup.Group {
+	clients := map[string]*slack.Client{}
+	for _, i := range cfg.Integrations {
+		if i.Type == config.IntegrationTypeSlack {
+			clients[i.Name] = slack.NewClient(p.slackAPIURL, i.Slack.BotToken)
+		}
+	}
+	var out []usergroup.Group
+	at := map[config.SlackUserGroup]int{}
+	for _, s := range cfg.Schedules {
+		if s.SlackUserGroup == nil {
+			continue
+		}
+		g := *s.SlackUserGroup
+		i, known := at[g]
+		if !known {
+			i = len(out)
+			at[g] = i
+			out = append(out, usergroup.Group{IntegrationID: rows[provision.Integrations][g.Integration], Integration: g.Integration, ID: g.ID, Client: clients[g.Integration]})
+		}
+		out[i].ScheduleIDs = append(out[i].ScheduleIDs, rows[provision.Schedules][s.Name])
+	}
+	return out
 }
 
 // applyRouting makes new alerts follow the routing block.

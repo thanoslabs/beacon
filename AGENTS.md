@@ -89,6 +89,7 @@ Tooling:
 │   ├── slack/                # Slack channel: Web API client, message rendering and button presses
 │   │   └── slacktest/        # Fake Slack for tests
 │   ├── summary/              # Recurring summaries of alerts: when each is due, and sending it
+│   ├── usergroup/            # Slack user groups that follow who is on call
 │   ├── version/              # Build version reporting
 │   ├── web/                  # Serves the web interface: the embedded build, its headers, and the fallback to the page
 │   │   └── dist/             # Where `npm run build` writes; only .gitkeep is in git
@@ -239,6 +240,7 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 - The arithmetic is pure and lives in `rotation.go`: `Start`, `State.WithDefinition` and `State.Next` say what happens, and `Store` only applies them. `beacon preview` runs the same functions ahead of time (`State.Project`). Change the rules there and nowhere else, so that the preview cannot disagree with what the store will do; `TestPreviewIsWhatHappens` compares the two shift for shift.
 - A change of definition never moves the shift in progress. `Store.Apply` stores it as pending, and it takes over in `State.Next`: at a handoff, or at the stated time, where the person on call stays unless the new rotation no longer has them. Do not write `definition` anywhere else.
 - An override (`override.go`) is runtime state, created and removed through the API and never from the files. Overrides of one schedule may overlap, and are layered: where they do, the one created last (`schedule_overrides.layer`) is in force, and removing it reveals the one beneath. `overrideLayers` is the one place that resolves that; `Store.OnCall`, `Store.Timeline` and the preview all go through it, and `TestOverridesAreLayered` checks that they agree. Never decide between two overrides anywhere else, and never by a timestamp. An override never touches the position: the rotation goes on underneath, and the override's shift is recorded beside the rotation's.
+- A swap (`swap.go`, `docs/shift-swaps.md`) is an offer in `shift_swaps` and, once accepted, one override for each side with its `swap_id`. **The two sides go together**: `AcceptSwap` creates them and `CancelSwap` cancels them in one transaction, and `CancelOverride` refuses an override that has a swap. Whatever changes the overrides or swaps of a schedule takes `lockOverrides` first, so that a swap acts on who is on call and not on who was, and reads the time once it holds the lock (`changeSwap`), because a shift can begin while it waits. `Store.Apply` takes it too for a schedule that is removed, and ends its swaps. A swap whose time a later swap passed on cannot be cancelled (`passedOn`), and neither can one with a shift on record, whatever the clock says. Whether somebody has the time they offer or give is asked of the timeline (`isOnCall`), never of the rotation. Time in return lies inside the dates that whoever offered gave (`return_within`) and begins `returnNotice` after the acceptance, because they are not asked again; do not loosen that, here or in the check of the table. Beacon sends no message about swaps.
 - `Store.Timeline` answers who is on call over a period: closed shifts for the past, `State.Project` and the stored overrides for the rest, flattened so that there is one person at any moment. `TestTimelineIsWhatHappens` compares the plan with the record it becomes.
 - `Store.OnCall` is the one answer to "who is on call now", and `OnCallForTeam` asks it for every schedule a team owns. It applies handoffs that are due but not yet carried out, and reads overrides directly, so it never depends on how recently the worker ran. Do not read `schedule_positions.user_id` for that anywhere else.
 - The schedule routes follow the conventions of silences: a list is `{"overrides": [...]}`, a creation answers `201` with the object, `DELETE` answers `204`, an error is `{"error", "field"}`, and the author comes from `access.FromContext`, never from the body.
@@ -344,7 +346,7 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 
 ### Slack
 
-- `internal/slack` is the Slack channel. It calls four Web API methods, `chat.postMessage`, `chat.update`, `users.lookupByEmail` and `users.info`, with the standard library; there is no Slack SDK. The two `users` methods take their argument in the query, not as JSON, and the fake refuses to read it from a JSON body.
+- `internal/slack` is the Slack channel. It calls five Web API methods, `chat.postMessage`, `chat.update`, `users.lookupByEmail`, `users.info` and `usergroups.users.update`, with the standard library; there is no Slack SDK. The two `users` methods take their argument in the query, not as JSON, and the fake refuses to read it from a JSON body; the user group method takes a form.
 - Beacon has no Slack credentials for testing. Test against `slacktest`, the fake Slack, which checks requests against the documented shapes and limits. When you change what is sent, read Slack's current documentation rather than trusting memory, teach the fake the same rule, and say in the PR that real delivery is unverified.
 - A notification with the reason `escalation_step` to a destination that already has the group's message posts a new message and turns the old one into a pointer (`superseded`): an edit notifies nobody. Every other notification edits in place.
 - A person is paged by `chat.postMessage` with their user ID as the channel, which opens the app's direct conversation with them and needs the app's Messages tab.
@@ -401,6 +403,14 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 - The moments come from `schedule.Recurrence`, which uses the arithmetic of handoffs; never add hours. The numbers come from `alert.Store.Overview`.
 - A channel delivers one by implementing `notify.Summarizer`, next to `Send`. What a summary says is worked out in `internal/notify/summary.go`, and the channel writes it out, escapes and clips it. The tests send the largest summary there is, with hostile text, to each fake.
 - Nobody is paged by a summary, so its loop does not report progress to the dead man's switch.
+
+### Slack user groups
+
+- `internal/usergroup` owns the `slack_user_groups` table, and `docs/slack-user-groups.md` is the guide; keep it true. `Syncer.Sync` compares each group with `schedule.Store.OnCall`, so handoffs and overrides need no hook of their own; do not add one.
+- A replica claims the row under `FOR UPDATE SKIP LOCKED`, asks who is on call once it holds the row, and calls Slack outside the transaction. `members` is null from the claim until Slack confirms: after a failure nobody knows who is in the group, so never compare with what was there before.
+- **An old request must not have the last word.** Slack is not asked once too little of the claim is left, an answer that comes after the claim makes the members unknown again, and a request of unknown fate sets `unsure`, which has the members sent once more (`confirm_at`) after the next success. `TestOldRequestDoesNotHaveTheLastWord` and `TestReplicaThatStalls` are the guards.
+- Never send an empty list, and never put somebody in who is not on call to avoid one: the group is left as it is.
+- Nobody is paged by a user group, so its loop does not report progress to the dead man's switch.
 
 ### First run
 

@@ -51,7 +51,7 @@ So do not rely on a calendar for a swap or an override of today. **On call** in 
   ```
 
   `ahead` is between one day and 52 weeks. `calendar_feeds` is one group of settings for the whole install, in one file at most. When you upgrade from a release without calendar feeds, add it once every replica runs the new release: an older one refuses a file with a setting it does not know.
-- [[schedules#Overrides|Overrides]] are applied: the feed shows who is on call, not who the rotation would have had. A shift with an override in its middle is shown as two pieces with the override between them.
+- [[schedules#Overrides|Overrides]] are applied: the feed shows who is on call, not who the rotation would have had. A shift with an override in its middle is shown as two pieces with the override between them. An accepted [[shift-swaps|swap]] is applied in the same way; an offer is not shown, because nothing has changed yet.
 - The name of the person and of the schedule, the times, and the address of the schedule's page in Beacon. Nothing else: no email address and no reason of an override. Someone whose identity provider sends no name, or an email address as the name, is shown as the part of their address before the `@`.
 - Times are in UTC. The calendar shows them in your own zone.
 - An entry does not mark you as busy.

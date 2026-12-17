@@ -156,6 +156,18 @@ groups:
           summary: Nobody is on call for the schedule {{ $labels.schedule }}
           description: "The schedule {{ $labels.schedule }} has had nobody on call for 15 minutes. A step that names it pages no one. If the gap is intended, exclude the schedule from this rule."
 
+      - alert: BeaconSlackUserGroupFailing
+        expr: |
+          sum by (integration) (increase(beacon_slack_user_group_updates_total{result="failure"}[30m])) > 0
+            unless
+          sum by (integration) (increase(beacon_slack_user_group_updates_total{result="success"}[30m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Beacon cannot update the Slack user groups of {{ $labels.integration }}
+          description: "Every change of a Slack user group through the integration {{ $labels.integration }} has failed for 15 minutes. A mention of the group may reach someone who is no longer on call. Paging is not affected. The log of Beacon holds Slack's error."
+
       - alert: BeaconAPIErrors
         expr: |
           sum(rate(beacon_http_requests_total{code=~"5.."}[5m]))

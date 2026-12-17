@@ -219,8 +219,18 @@ type Schedule struct {
 	// EffectiveFrom is when a changed definition takes over. Without it the
 	// change applies at the next handoff.
 	EffectiveFrom *Timestamp `yaml:"effective_from" json:"effective_from,omitempty"`
+	// SlackUserGroup, when set, is kept pointing at whoever is on call.
+	SlackUserGroup *SlackUserGroup `yaml:"slack_user_group" json:"slack_user_group,omitempty"`
 
 	Origin Origin `yaml:"-" json:"-"`
+}
+
+// SlackUserGroup is a user group of a Slack workspace, such as @db-oncall.
+type SlackUserGroup struct {
+	// Integration is the name of the Slack integration.
+	Integration string `yaml:"integration" json:"integration"`
+	// ID is the identifier that Slack gave the group, not its handle.
+	ID string `yaml:"id" json:"id"`
 }
 
 // Rotation says who takes turns, for how long, and when they hand over.

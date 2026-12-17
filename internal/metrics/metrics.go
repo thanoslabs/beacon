@@ -126,6 +126,8 @@ const (
 	StateUp                   = "beacon_state_metrics_up"
 	StateReadDuration         = "beacon_state_metrics_read_duration_seconds"
 
+	SlackUserGroupUpdates = "beacon_slack_user_group_updates_total"
+
 	HTTPRequests        = "beacon_http_requests_total"
 	HTTPRequestDuration = "beacon_http_request_duration_seconds"
 
@@ -271,6 +273,10 @@ var catalog = []Def{
 	{
 		Name: ScheduleCovered, Type: Gauge, Scope: Global, Group: GroupPeople, Labels: []string{"schedule"},
 		Help: "Whether somebody is on call for the schedule now, by the rotation or by an override: 1, or 0 during a gap in coverage. It says that someone is on call, never who.",
+	},
+	{
+		Name: SlackUserGroupUpdates, Type: Counter, Scope: Replica, Group: GroupPeople, Labels: []string{"integration", "result"},
+		Help: "Updates of the Slack user groups that follow who is on call, by integration and result: success, failure (Slack refused or did not answer; it is tried again) or nobody (nobody who is on call can be put into the group, so it was left as it is; counted when that begins, and when who was left out changes).",
 	},
 	{
 		Name: TeamMembersSkipped, Type: Gauge, Scope: Replica, Group: GroupPeople, Labels: []string{"team"},
