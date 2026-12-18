@@ -57,6 +57,7 @@ Slack renames the pages and buttons of its settings from time to time, so the na
 | `chat:write.public` | Post to public channels without being invited first. Leave it out if you prefer to invite the app to each channel. |
 | `users:read` | Ask what a member is called, to name someone who resolves an alert and is not a Beacon user. Without it, their Slack handle is shown. |
 | `users:read.email` | Find the Slack account of a Beacon user by their email address; see [People](#people). Without it nobody is linked, and then **nobody can acknowledge or snooze from Slack**. |
+| `usergroups:write` | Only for a schedule with a `slack_user_group`: keep the members of the group equal to who is on call ([[slack-user-groups]]). Add it when you use that; the manifest above leaves it out. |
 
 Beacon asks for nothing else: it does not read messages or channels, and of users it asks two questions, which account has a given email address and what a given account is called.
 
@@ -144,6 +145,8 @@ Alerts that a silence keeps quiet are left out of the message for as long as the
 **When Beacon asks again, it says the alert again.** An edit to a message notifies nobody in Slack. So when a step of an escalation policy reaches a channel or a person that already has the group's message, because the policy repeats or because a snooze ran out ([[escalation]]), Beacon posts a new message and keeps that one up to date from then on. The old message is turned into a one-line pointer, "Beacon sent this alert again", without buttons.
 
 Text from an alert is escaped, so an alert cannot add links or mentions such as `@channel` to the message.
+
+A recurring [[summaries|summary]] of alerts, when the configuration asks for one, is a message of its own with no buttons.
 
 ## Buttons
 

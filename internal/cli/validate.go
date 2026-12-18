@@ -66,12 +66,12 @@ func runValidate(_ context.Context, e env, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(e.stdout, "the configuration at %s is valid: %s\n", path, summary(cfg))
+	fmt.Fprintf(e.stdout, "the configuration at %s is valid: %s\n", path, objectCounts(cfg))
 	return nil
 }
 
-// summary counts the objects of a configuration.
-func summary(cfg config.Config) string {
+// objectCounts counts the objects of a configuration.
+func objectCounts(cfg config.Config) string {
 	rules := 0
 	if cfg.Routing != nil {
 		rules = len(cfg.Routing.Rules)

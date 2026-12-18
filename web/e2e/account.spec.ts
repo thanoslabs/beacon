@@ -25,6 +25,37 @@ test("a person gets a code to link their Discord account, and a member is not of
   await signOut(page);
 });
 
+test("a person subscribes a calendar to their shifts, and replaces the link", async ({ page, playwright, baseURL }) => {
+  await signIn(page, "grace", "/account");
+  const links = page.getByRole("region", { name: "Calendar links" });
+  await links.getByLabel("Shifts to show in your calendar").selectOption({ label: "Everyone on platform-primary" });
+  await links.getByRole("button", { name: "Create a calendar link" }).click();
+  const row = links.getByRole("listitem").filter({ hasText: "Everyone on platform-primary" });
+  const address = (await row.locator(".secret").textContent()) ?? "";
+  expect(address).toMatch(/\/api\/v1\/calendar-feeds\/bcal_\S+\.ics$/);
+  await expectAccessible(page);
+
+  // A calendar has no session: the address is all it needs.
+  const calendar = await playwright.request.newContext({ baseURL });
+  const answer = await calendar.get(new URL(address).pathname);
+  expect(answer.status()).toBe(200);
+  expect(answer.headers()["content-type"]).toContain("text/calendar");
+  const text = await answer.text();
+  expect(text).toContain("BEGIN:VCALENDAR");
+  expect(text).toContain("on call: platform-primary");
+
+  await row.getByRole("button", { name: "Regenerate the link: Everyone on platform-primary" }).click();
+  await expectAccessible(page);
+  await page.getByRole("dialog").getByRole("button", { name: "Regenerate the link" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(row.locator(".secret")).not.toHaveText(address);
+  expect((await calendar.get(new URL(address).pathname)).status()).toBe(404);
+  const renewed = (await row.locator(".secret").textContent()) ?? "";
+  expect((await calendar.get(new URL(renewed).pathname)).status()).toBe(200);
+  await calendar.dispose();
+  await signOut(page);
+});
+
 test("an admin creates an API token, sees its secret once, and revokes it", async ({ page, playwright, baseURL }) => {
   const name = unique("pipeline");
   await signIn(page, "ada");

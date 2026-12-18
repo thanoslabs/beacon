@@ -258,6 +258,25 @@ func TestProbesAreLoggedAtDebug(t *testing.T) {
 	}
 }
 
+// TestCredentialsInAPathAreNotLogged asks for the address of a calendar
+// feed, which is a credential, in the ways that reach the log.
+func TestCredentialsInAPathAreNotLogged(t *testing.T) {
+	s, logs := newTestServer(t, &fakeDB{})
+	s.Handle(access.Route{Pattern: "GET /feeds/{token}", Level: access.Public, Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.PathValue("token") != "bcal_secret-marker.ics" {
+			t.Errorf("token = %q", r.PathValue("token"))
+		}
+		panic("kaboom")
+	})})
+	for _, target := range []string{"/feeds/bcal_secret-marker.ics", "/feeds/%62cal_secret%2Dmarker.ics", "/feeds//bcal_secret-marker.ics", "/nope/bcal_secret-marker/x"} {
+		do(t, s, http.MethodGet, target, nil)
+		do(t, s, http.MethodPost, target, nil)
+	}
+	if strings.Contains(logs.String(), "secret") || !strings.Contains(logs.String(), `"/feeds/bcal_redacted"`) {
+		t.Errorf("log:\n%s", logs)
+	}
+}
+
 func TestPanicIsRecovered(t *testing.T) {
 	s, logs := newTestServer(t, &fakeDB{})
 	s.Handle(access.Route{Pattern: "GET /boom", Level: access.Public, Handler: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {

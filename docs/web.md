@@ -28,13 +28,13 @@ The page offers the ways to sign in that the configuration has ([[access]]): the
 | Alerts | The alerts, newest first, with filters for state, severity and team, and the buttons to acknowledge, snooze and resolve |
 | An alert | What it says (labels, annotations, links), what routing decided for it, its group, and its timeline, with the same buttons |
 | On call | Who is on call now, for every schedule, team by team |
-| A schedule | Who is on call, the shifts of four weeks at a time, past and to come, its overrides, with the ways to add and remove one, and the rotation as the files define it |
+| A schedule | Who is on call, the shifts of four weeks at a time, past and to come, its overrides and swaps, with the ways to add, offer, accept and cancel, and the rotation as the files define it |
 | Silences | The silences in force and to come, and on request the expired ones; a form for a new one, with a preview of the open alerts it matches; and the way to expire one |
 | Escalation policies | Each policy step by step: whom it notifies, how long it waits, how often it starts again |
 | Routing | The rules in the order they are tried, with their conditions, team, service, policy and grouping, and the default route |
 | Teams | Who belongs to each team and why, its identity provider groups and its schedules; for admins, the listed people who are not users yet |
 | Sources and integrations | Where alerts come from and where notifications go, without any credential |
-| Account | Who you are signed in as, your role, until when the session lasts, and your chat accounts, with the code to link a Discord account |
+| Account | Who you are signed in as, your role, until when the session lasts, your chat accounts, with the code to link a Discord account, and the links with which your calendar shows on-call shifts |
 | API tokens | For admins: the tokens, a form for a new one, whose secret is shown once, and the way to revoke one |
 
 What the configuration files define is read-only in the app, as in the API: it is changed in the files ([[configuration]]). Every such page says so at its top, and has nothing that can be pressed or typed into.
@@ -78,7 +78,15 @@ An override puts someone on call for a period in place of whoever the rotation h
 
 **Add an override** asks who covers, when it ends, and optionally when it starts (now, when left empty) and why. The times are typed in the zone of your device. Beacon checks the request, and what it refuses is said in the dialog, at the field at fault. **Remove** asks first, because it changes who is on call: an override in force ends at once, and whoever is beneath takes over, an earlier override or else the rotation.
 
-Members and admins alike add and remove overrides, for themselves and for others. Who is on call, the calendar and the on-call page follow at once.
+Members and admins alike add and remove overrides, for themselves and for others. Who is on call, the calendar and the on-call page follow at once. An override that is one side of a swap has no **Remove**: cancel the swap.
+
+### Swaps
+
+Above the overrides, the page lists the shifts that are offered and the swaps that were accepted ([[shift-swaps]]). **Offer a shift** lists your shifts to come; take one whole or change its times to offer a part, choose one member or all, and tick the box to take a shift in return between two dates. **Accept** shows what you take on, and, when the offer allows it, lets you give a shift of yours that lies inside those dates and begins at least 24 hours later.
+
+![Offering a shift](images/web/swap-light.png)
+
+The buttons are those that the API lists for you (`actions`), so they differ from person to person: only a member of the rotation sees **Accept**, and only the two people of a swap see **Cancel**. When somebody gave you a shift in return, a notice at the top of the page says when you are on call because of it, until you pass it on. Beacon sends no message about swaps.
 
 ## Silences
 
@@ -114,6 +122,10 @@ A team lists the people who belong to it now and why: listed in the files, in a 
 - **Discord** accounts you link yourself. **Get a link code** shows the command to type in Discord ([[discord#People]]). The code works once, for ten minutes, and is shown only then. The page notices when the account is linked. **Remove the link** undoes it, after asking.
 
 The bootstrap admin is not a person and gets no code; the page says what Beacon answers.
+
+## Calendar links
+
+**Calendar links**, on the **Account** page, has the addresses at which your calendar reads on-call shifts: your own, or everyone's on a schedule ([[calendar-feeds]]). **Create a calendar link** makes one and **Copy** copies it, now and later. **Regenerate** replaces one that got into the wrong hands, after asking: the old one stops working at once.
 
 ## API tokens
 

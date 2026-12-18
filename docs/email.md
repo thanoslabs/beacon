@@ -82,6 +82,8 @@ Text from an alert cannot add headers, recipients or a second message: the subje
 
 **There is nothing to press.** An email carries no buttons and no links that act on the alert. Acknowledge from chat, or through the API.
 
+A recurring [[summaries|summary]] of alerts, when the configuration asks for one, is an email outside these conversations.
+
 ## People
 
 A person is reached at **the email address they have in Beacon**, which comes from the identity provider at sign-in ([[access#Users]]). Nothing has to be linked: everyone who has signed in can be sent email.

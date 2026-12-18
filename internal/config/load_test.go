@@ -214,12 +214,14 @@ escalation_policies:
   - name: p
     repeat: twice
     repage_after: often
+    summary: {channel: x, every: day}
     steps:
       - notify: [{user: ada@example.com, sms: true}]
         timeout: 5 minutes
 schedules:
   - name: s
     effective_from: tomorrow
+    slack_user_group: {handle: db-oncall}
 dashboards: []
 routing:
   default: {escalation_policy: p}
@@ -227,8 +229,9 @@ auth:
   public_url: https://beacon.example.com
   oidc: {client_secret: inline-secret-marker-3e9a, tenant: x}
 dead_mans_switch: {url: "https://hc-ping.com/inline-secret-marker-3e9a", interval: often, method: POST}
+calendar_feeds: {ahead: soon, behind: 1d}
 `,
-		"e.yaml": "auth: {public_url: \"https://beacon.example.com\"}\ndead_mans_switch: {url: {env: A}, interval: 1m}\n",
+		"e.yaml": "auth: {public_url: \"https://beacon.example.com\"}\ndead_mans_switch: {url: {env: A}, interval: 1m}\ncalendar_feeds: {ahead: 30d}\n",
 		"c.yaml": "sources: [\n",
 		"d.yaml": "teams: []\n---\nteams: []\n",
 	})
@@ -253,20 +256,25 @@ dead_mans_switch: {url: "https://hc-ping.com/inline-secret-marker-3e9a", interva
 		`b.yaml:5: team "twice": name: the field is set twice; first at line 4`,
 		`b.yaml:8: escalation policy "p": repeat: must be a whole number, not a string`,
 		`b.yaml:9: escalation policy "p": repage_after: "often" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
-		`b.yaml:11: escalation policy "p": steps[0].notify[0].sms: unknown field`,
-		`b.yaml:12: escalation policy "p": steps[0].timeout: "5 minutes" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
-		`b.yaml:15: schedule "s": effective_from: must be a date and time with a zone, such as 2026-01-05T09:00:00Z`,
-		`b.yaml:16: dashboards: unknown field`,
-		`b.yaml:18: routing: routing is already defined in ` + filepath.Join(dir, "a.yaml") + `; its rules are ordered, so the whole block must be in one file`,
-		`b.yaml:21: auth: oidc.client_secret: secrets are never written inline; use {env: NAME} or {file: /path}`,
-		`b.yaml:21: auth: oidc.tenant: unknown field`,
-		`b.yaml:22: dead_mans_switch: interval: "often" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
-		`b.yaml:22: dead_mans_switch: method: unknown field`,
-		`b.yaml:22: dead_mans_switch: url: secrets are never written inline; use {env: NAME} or {file: /path}`,
+		`b.yaml:10: escalation policy "p": summary.every: unknown field`,
+		`b.yaml:12: escalation policy "p": steps[0].notify[0].sms: unknown field`,
+		`b.yaml:13: escalation policy "p": steps[0].timeout: "5 minutes" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
+		`b.yaml:16: schedule "s": effective_from: must be a date and time with a zone, such as 2026-01-05T09:00:00Z`,
+		`b.yaml:17: schedule "s": slack_user_group.handle: unknown field`,
+		`b.yaml:18: dashboards: unknown field`,
+		`b.yaml:20: routing: routing is already defined in ` + filepath.Join(dir, "a.yaml") + `; its rules are ordered, so the whole block must be in one file`,
+		`b.yaml:23: auth: oidc.client_secret: secrets are never written inline; use {env: NAME} or {file: /path}`,
+		`b.yaml:23: auth: oidc.tenant: unknown field`,
+		`b.yaml:24: dead_mans_switch: interval: "often" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
+		`b.yaml:24: dead_mans_switch: method: unknown field`,
+		`b.yaml:24: dead_mans_switch: url: secrets are never written inline; use {env: NAME} or {file: /path}`,
+		`b.yaml:25: calendar_feeds: ahead: "soon" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
+		`b.yaml:25: calendar_feeds: behind: unknown field`,
 		`c.yaml:1: invalid YAML: did not find expected node content`,
 		`d.yaml: the file holds more than one YAML document; use one document per file`,
 		`e.yaml:1: auth: auth is already defined in ` + filepath.Join(dir, "b.yaml") + `; it is one group of settings, so it must be in one file`,
 		`e.yaml:2: dead_mans_switch: dead_mans_switch is already defined in ` + filepath.Join(dir, "b.yaml") + `; there is one`,
+		`e.yaml:3: calendar_feeds: calendar_feeds is already defined in ` + filepath.Join(dir, "b.yaml") + `; it is one group of settings, so it must be in one file`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("errors:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

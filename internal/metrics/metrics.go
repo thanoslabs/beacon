@@ -128,6 +128,8 @@ const (
 	StateUp                   = "beacon_state_metrics_up"
 	StateReadDuration         = "beacon_state_metrics_read_duration_seconds"
 
+	SlackUserGroupUpdates = "beacon_slack_user_group_updates_total"
+
 	HTTPRequests        = "beacon_http_requests_total"
 	HTTPRequestDuration = "beacon_http_request_duration_seconds"
 
@@ -283,6 +285,10 @@ var catalog = []Def{
 	{
 		Name: Pages, Type: Counter, Scope: Replica, Group: GroupPeople, Labels: []string{"user", "team", "severity"},
 		Help: "Pages sent to a person, by user, by the team of the alert group and by the highest severity among the alerts it is about. An escalation step that reaches a person is one page, through however many integrations; a message to a channel is nobody's page. At most the number of users times the number of teams and three severities.",
+	},
+	{
+		Name: SlackUserGroupUpdates, Type: Counter, Scope: Replica, Group: GroupPeople, Labels: []string{"integration", "result"},
+		Help: "Updates of the Slack user groups that follow who is on call, by integration and result: success, failure (Slack refused or did not answer; it is tried again) or nobody (nobody who is on call can be put into the group, so it was left as it is; counted when that begins, and when who was left out changes).",
 	},
 	{
 		Name: TeamMembersSkipped, Type: Gauge, Scope: Replica, Group: GroupPeople, Labels: []string{"team"},

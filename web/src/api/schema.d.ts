@@ -713,6 +713,115 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/calendar-feeds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The calendar feeds of whoever is signed in, with their addresses */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The feeds */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            calendar_feeds: components["schemas"]["CalendarFeed"][];
+                        };
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        /** Give the person a feed, or a feed they have a new address; the old address stops working */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** @description The name of a schedule. Without it the feed has the person's own shifts, on every schedule. */
+                        schedule?: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description The feed with its new address */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["CalendarFeed"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/calendar-feeds/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A calendar feed, for a calendar to subscribe to
+         * @description The token is the credential. It may have .ics behind it, as the addresses that Beacon gives out do.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    token: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description An iCalendar file (RFC 5545) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "text/calendar": string;
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tokens": {
         parameters: {
             query?: never;
@@ -2151,6 +2260,193 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/schedules/{name}/swaps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the shift swaps of a schedule */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Also list the swaps that are over, were cancelled or ran out */
+                    past?: boolean;
+                    /** @description How many entries a page holds */
+                    limit?: components["parameters"]["limit"];
+                    /** @description The next_cursor of the page before */
+                    cursor?: components["parameters"]["cursor"];
+                };
+                header?: never;
+                path: {
+                    /** @description The name of the object, as in the configuration */
+                    name: components["parameters"]["name"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The swaps */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            swaps: components["schemas"]["Swap"][];
+                            next_cursor?: string;
+                        };
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        /** Offer a shift of one's own, or part of one, to another member of the rotation */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The name of the object, as in the configuration */
+                    name: components["parameters"]["name"];
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        /** Format: date-time */
+                        starts_at: string;
+                        /** Format: date-time */
+                        ends_at: string;
+                        /** @description The email address of the one member who may accept; without it, any member */
+                        offered_to?: string;
+                        /** @description The dates between which a shift in return is welcome. A return that lies inside them takes effect without asking again; without this, none can be given. */
+                        return_within?: {
+                            /** Format: date-time */
+                            starts_at: string;
+                            /** Format: date-time */
+                            ends_at: string;
+                        };
+                        reason?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The offer */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Swap"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schedules/{name}/swaps/{id}/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept an offered shift, perhaps for a shift in return */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The name of the object, as in the configuration */
+                    name: components["parameters"]["name"];
+                    /** @description An identifier */
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /** @description Time of one's own that the other takes over, inside return_within and at least 24 hours from now */
+                        return?: {
+                            /** Format: date-time */
+                            starts_at: string;
+                            /** Format: date-time */
+                            ends_at: string;
+                        };
+                    };
+                };
+            };
+            responses: {
+                /** @description The accepted swap */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Swap"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/schedules/{name}/swaps/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Withdraw an offer, turn one down, or cancel an accepted swap that has not begun */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The name of the object, as in the configuration */
+                    name: components["parameters"]["name"];
+                    /** @description An identifier */
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The swap is cancelled */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2232,6 +2528,17 @@ export interface components {
             expires_at: string;
             /** @description What to type in the chat service */
             command: string;
+        };
+        CalendarFeed: {
+            /** @description The schedule the feed shows, or null for the person's own shifts */
+            schedule: string | null;
+            /** @description What to subscribe to. Whoever has it can read the feed. */
+            url: string;
+            /**
+             * Format: date-time
+             * @description When the address was made
+             */
+            created_at: string;
         };
         Token: {
             id: string;
@@ -2370,6 +2677,48 @@ export interface components {
             /** Format: date-time */
             cancelled_at?: string;
             state: string;
+            /** @description The swap of which this is one side. Such an override is cancelled with its swap and not by itself. */
+            swap_id?: string;
+        };
+        Swap: {
+            id: string;
+            schedule: string;
+            /** @description The email address of the person who gives the time away */
+            offered_by: string;
+            /** @description The one person who may accept; null for any member of the rotation */
+            offered_to: string | null;
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string;
+            /** @description The dates between which whoever offers takes a shift in return; null when they take none */
+            return_within: {
+                /** Format: date-time */
+                starts_at: string;
+                /** Format: date-time */
+                ends_at: string;
+            } | null;
+            reason: string;
+            /** Format: date-time */
+            created_at: string;
+            accepted_by: string | null;
+            /** Format: date-time */
+            accepted_at: string | null;
+            /** @description The time that the person who offered takes over in return; null when there is none */
+            return: {
+                /** Format: date-time */
+                starts_at: string;
+                /** Format: date-time */
+                ends_at: string;
+            } | null;
+            /** @description Who cancelled it. Null with a cancelled_at when the configuration ended it, because the schedule was removed. */
+            cancelled_by: string | null;
+            /** Format: date-time */
+            cancelled_at: string | null;
+            /** @enum {string} */
+            state: "offered" | "accepted" | "expired" | "cancelled";
+            /** @description What whoever asks may do to the swap now */
+            actions: ("accept" | "cancel")[];
         };
         OnCall: {
             schedule: string;
@@ -2413,6 +2762,8 @@ export interface components {
             ends_at: string;
             kind: string;
             override_id?: string;
+            /** @description The swap that the override belongs to */
+            swap_id?: string;
             /** @description True for a shift that has not been recorded yet */
             planned: boolean;
         };
@@ -2452,6 +2803,18 @@ export interface components {
             repeat: number;
             /** @description How long after someone took it, or after the policy ran out, a group that is still not resolved is paged again, such as 4h; null when a group is paged once */
             repage_after: string | null;
+            /** @description The recurring overview of the alerts of this policy; null when none is configured */
+            summary: {
+                integration: string;
+                channel: string;
+                /** @description How often it is sent, such as 1w */
+                period: string;
+                /** @description The weekday; null when the period is not whole weeks */
+                day: string | null;
+                /** @description The time of day in time_zone, such as 09:00 */
+                time: string;
+                time_zone: string;
+            } | null;
             steps: {
                 timeout: string;
                 notify: {

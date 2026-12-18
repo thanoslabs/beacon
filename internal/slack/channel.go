@@ -24,6 +24,14 @@ func NewChannel(client *Client) *Channel {
 	return &Channel{client: client}
 }
 
+// SendSummary posts a summary. Slack has no identifier with which a repeated
+// attempt could be recognised, so one that failed after Slack took it posts
+// the summary twice.
+func (c *Channel) SendSummary(ctx context.Context, s notify.Summary) error {
+	_, _, err := c.client.postMessage(ctx, strings.TrimPrefix(s.Destination, "#"), renderSummary(s))
+	return err
+}
+
 // Send posts the message for m, or updates the one posted before. The
 // reference it returns is the channel ID and message timestamp, which is what
 // Slack needs to update the message later.

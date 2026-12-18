@@ -1,3 +1,4 @@
+testdata/invalid/calendar-feeds.yaml:2: calendar_feeds: ahead: is required, and must be between 1d and 52w
 testdata/invalid/dead-mans-switch.yaml:2: dead_mans_switch: url: must be an http or https URL
 testdata/invalid/dead-mans-switch.yaml:3: dead_mans_switch: interval: is required, and must be at least 10s
 testdata/invalid/integrations.yaml:2: integration "slack": slack: the settings are missing: an integration of type slack needs a slack block
@@ -44,6 +45,14 @@ testdata/invalid/sources.yaml:31: auth: oidc.scopes: must include openid
 testdata/invalid/sources.yaml:33: auth: roles.admin[1]: must not be empty
 testdata/invalid/sources.yaml:33: auth: roles.admin[2]: "admins" is listed twice
 testdata/invalid/sources.yaml:36: auth: bootstrap_admin.password_hash: must be a bcrypt hash with a cost of at least 10, as `beacon hash-password` prints it; it must not be the password itself
+testdata/invalid/summary.yaml:2: summary: channel: is required: where the summary is sent
+testdata/invalid/summary.yaml:2: summary: integration: "hook" is an outbound webhook, which carries notifications about alert groups and no summaries; use a Slack, Discord or email integration
+testdata/invalid/summary.yaml:3: summary: period: must be a whole number of days or weeks, at most 52w; 1w when it is left out
+testdata/invalid/summary.yaml:4: summary: time: must be a time of day such as "09:00"
+testdata/invalid/summary.yaml:8: escalation policy "with-summary": summary.day: "someday" is not a weekday such as monday
+testdata/invalid/summary.yaml:8: escalation policy "with-summary": summary.day: applies only when the period is whole weeks
+testdata/invalid/summary.yaml:8: escalation policy "with-summary": summary.integration: integration "nowhere" does not exist
+testdata/invalid/summary.yaml:8: escalation policy "with-summary": summary.time_zone: "Mars/Olympus" is not an IANA time zone such as Europe/London
 testdata/invalid/teams/platform.yaml:3: team "platform": members[1]: "Ada@Example.com" is listed twice
 testdata/invalid/teams/platform.yaml:3: team "platform": members[2]: "not-an-email" is not an email address
 testdata/invalid/teams/platform.yaml:3: team "platform": members[3]: "Grace <grace@example.com>" is not an email address
@@ -96,3 +105,9 @@ testdata/invalid/teams/platform.yaml:69: routing rule "r3": match.severity: the 
 testdata/invalid/teams/platform.yaml:69: routing rule "r3": match.team: is longer than 1024 characters
 testdata/invalid/teams/platform.yaml:70: routing rule "r3": match_re.instance: is longer than 1024 characters
 testdata/invalid/teams/platform.yaml:71: routing rule "r3": service: must be at most 100 characters, without control characters
+testdata/invalid/user-groups.yaml:7: schedule "handle": slack_user_group.id: must be the ID of the user group, such as S0123456789, and not its handle
+testdata/invalid/user-groups.yaml:7: schedule "handle": slack_user_group.integration: "hook" is not a Slack integration
+testdata/invalid/user-groups.yaml:12: schedule "nothing": slack_user_group.id: must be the ID of the user group, such as S0123456789, and not its handle
+testdata/invalid/user-groups.yaml:12: schedule "nothing": slack_user_group.integration: is required: the Slack integration of the workspace that has the group
+testdata/invalid/user-groups.yaml:17: schedule "stranger": slack_user_group.integration: integration "nowhere" does not exist
+testdata/invalid/user-groups.yaml:27: schedule "second": slack_user_group.integration: the user group S0SHARED is named with the integration "chat" in another schedule; a group belongs to one

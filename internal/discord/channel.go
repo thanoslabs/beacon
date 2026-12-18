@@ -32,6 +32,16 @@ func NewChannel(client *Client) *Channel {
 	return &Channel{client: client}
 }
 
+// SendSummary posts a summary.
+func (c *Channel) SendSummary(ctx context.Context, s notify.Summary) error {
+	channelID, err := c.open(ctx, notify.Notification{Destination: s.Destination})
+	if err != nil {
+		return err
+	}
+	_, err = c.client.createMessage(ctx, channelID, renderSummary(s))
+	return err
+}
+
 // Send posts the message for m, or edits the one posted before. The
 // reference it returns is the channel ID and the message ID, which is what
 // Discord needs to edit the message later.

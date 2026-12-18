@@ -49,11 +49,14 @@ const maxServiceLength = 100
 const nameRule = "must be lowercase letters, digits and hyphens, start with a letter and be at most 63 characters"
 
 var (
-	labelNameRE  = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
-	handoffRE    = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
-	headerNameRE = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_|~-]+$`)
-	publicKeyRE  = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
-	snowflakeRE  = regexp.MustCompile(`^[0-9]{1,20}$`)
+	labelNameRE = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+	// slackUserGroupRE matches the identifiers of user groups: "S" and
+	// capital letters and digits.
+	slackUserGroupRE = regexp.MustCompile(`^S[A-Z0-9]{2,30}$`)
+	handoffRE        = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+	headerNameRE     = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+.^_|~-]+$`)
+	publicKeyRE      = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+	snowflakeRE      = regexp.MustCompile(`^[0-9]{1,20}$`)
 	// discordChannelRE matches the ID of a Discord channel.
 	discordChannelRE = regexp.MustCompile(`^[0-9]{15,22}$`)
 	weekdays         = map[string]bool{"monday": true, "tuesday": true, "wednesday": true, "thursday": true, "friday": true, "saturday": true, "sunday": true}
@@ -303,6 +306,8 @@ func (c Config) validate(v *validator) {
 	}
 
 	schedules := map[string]Origin{}
+	// groups maps each Slack user group to the integration it is named with.
+	groups := map[string]string{}
 	for _, s := range c.Schedules {
 		o := v.object(s.Origin, kindSchedule, s.Name)
 		o.name(s.Name, schedules)
@@ -317,6 +322,16 @@ func (c Config) validate(v *validator) {
 			o.errorf("time_zone", "%q is not an IANA time zone such as Europe/London", s.TimeZone)
 		}
 		s.Rotation.validate(o)
+		if g := s.SlackUserGroup; g != nil {
+			g.validate(o, integrations, types)
+			// A group is in one workspace. Two integrations that change it
+			// would undo each other's work for ever.
+			if first, seen := groups[g.ID]; !seen {
+				groups[g.ID] = g.Integration
+			} else if first != g.Integration && g.ID != "" {
+				o.errorf("slack_user_group.integration", "the user group %s is named with the integration %q in another schedule; a group belongs to one", g.ID, first)
+			}
+		}
 	}
 
 	policies := map[string]Origin{}
@@ -328,6 +343,9 @@ func (c Config) validate(v *validator) {
 		}
 		if p.RepageAfter != 0 && p.RepageAfter < minRepageAfter {
 			o.errorf("repage_after", "must be at least %s, or left out to page a group once", minRepageAfter)
+		}
+		if p.Summary != nil {
+			p.Summary.validate(o, "summary.", integrations, types)
 		}
 		if len(p.Steps) == 0 {
 			o.errorf("steps", "at least one step is required")
@@ -349,8 +367,15 @@ func (c Config) validate(v *validator) {
 	if a := c.Auth; a != nil {
 		a.validate(object{v: v, origin: a.Origin, label: kindAuth})
 	}
+	if s := c.Summary; s != nil {
+		s.validate(object{v: v, origin: s.Origin, label: kindSummary}, "", integrations, types)
+	}
 	if d := c.DeadMansSwitch; d != nil {
 		d.validate(object{v: v, origin: d.Origin, label: kindSwitch})
+	}
+
+	if f := c.CalendarFeeds; f != nil && (f.Ahead < Duration(Day) || f.Ahead > maxCalendarAhead) {
+		object{v: v, origin: f.Origin, label: kindCalendar}.errorf("ahead", "is required, and must be between 1d and %s", maxCalendarAhead)
 	}
 
 	if r := c.Routing; r != nil {
@@ -423,6 +448,10 @@ const (
 // minSwitchInterval is the shortest interval between pings, out of regard
 // for the service that takes them.
 const minSwitchInterval = Duration(10 * time.Second)
+
+// maxCalendarAhead is how far ahead a calendar feed may show shifts. Who is
+// on call later than that is a guess.
+const maxCalendarAhead = Duration(52 * Week)
 
 func (d DeadMansSwitch) validate(o object) {
 	o.required("url", d.URL)
@@ -615,6 +644,69 @@ func (r Rotation) validate(o object) {
 	}
 }
 
+// maxSummaryPeriod is the longest period of a summary.
+const maxSummaryPeriod = 52 * Week
+
+// validate checks a summary. at is what comes before its fields in the
+// object o: nothing for the summary of the instance, "summary." in a policy.
+func (g SlackUserGroup) validate(o object, integrations map[string]Origin, types map[string]string) {
+	switch typ := types[g.Integration]; {
+	case g.Integration == "":
+		o.errorf("slack_user_group.integration", "is required: the Slack integration of the workspace that has the group")
+	case typ != "" && typ != IntegrationTypeSlack:
+		o.errorf("slack_user_group.integration", "%q is not a Slack integration", g.Integration)
+	default:
+		o.ref("slack_user_group.integration", kindIntegration, g.Integration, integrations)
+	}
+	if !slackUserGroupRE.MatchString(g.ID) {
+		o.errorf("slack_user_group.id", "must be the ID of the user group, such as S0123456789, and not its handle")
+	}
+}
+
+func (s Summary) validate(o object, at string, integrations map[string]Origin, types map[string]string) {
+	switch typ := types[s.Integration]; {
+	case s.Integration == "":
+		o.errorf(at+"integration", "is required: the integration that the summary is sent through")
+	case typ == IntegrationTypeWebhook:
+		o.errorf(at+"integration", "%q is an outbound webhook, which carries notifications about alert groups and no summaries; use a Slack, Discord or email integration", s.Integration)
+	default:
+		o.ref(at+"integration", kindIntegration, s.Integration, integrations)
+	}
+	if s.Channel == "" {
+		o.errorf(at+"channel", "is required: where the summary is sent")
+	} else {
+		channel(o, at+"channel", s.Channel, types[s.Integration])
+	}
+	period := time.Duration(s.WithDefaults().Period)
+	if period < Day || period%Day != 0 || period > maxSummaryPeriod {
+		o.errorf(at+"period", "must be a whole number of days or weeks, at most 52w; 1w when it is left out")
+	} else if s.Day != "" && period%Week != 0 {
+		o.errorf(at+"day", "applies only when the period is whole weeks")
+	}
+	if s.Day != "" && !weekdays[s.Day] {
+		o.errorf(at+"day", "%q is not a weekday such as monday", s.Day)
+	}
+	if s.Time != "" && !handoffRE.MatchString(s.Time) {
+		o.errorf(at+"time", `must be a time of day such as "09:00"`)
+	}
+	if s.TimeZone != "" {
+		if _, err := time.LoadLocation(s.TimeZone); err != nil || s.TimeZone == "Local" {
+			o.errorf(at+"time_zone", "%q is not an IANA time zone such as Europe/London", s.TimeZone)
+		}
+	}
+}
+
+// channel checks a channel of an integration of a type: what a channel is
+// depends on the service.
+func channel(o object, at, name, typ string) {
+	switch {
+	case typ == IntegrationTypeDiscord && !discordChannelRE.MatchString(name):
+		o.errorf(at, "must be the numeric ID of the Discord channel, in quotes; Discord does not take a channel by name")
+	case typ == IntegrationTypeEmail && !validEmail(name):
+		o.errorf(at, "must be an email address: for an email integration the channel is where the message is sent")
+	}
+}
+
 func (t Target) validate(o object, at string, schedules, teams, integrations map[string]Origin, types map[string]string) {
 	// An outbound webhook cannot reach a person: it has one address.
 	personal := func(at, name string) {
@@ -658,13 +750,8 @@ func (t Target) validate(o object, at string, schedules, teams, integrations map
 		if len(t.Via) > 0 {
 			o.errorf(at+".via", "applies to schedule, team and user targets, not to a channel")
 		}
-		// What a channel is depends on the service.
-		switch {
-		case t.Channel == "":
-		case types[t.Integration] == IntegrationTypeDiscord && !discordChannelRE.MatchString(t.Channel):
-			o.errorf(at+".channel", "must be the numeric ID of the Discord channel, in quotes; Discord does not take a channel by name")
-		case types[t.Integration] == IntegrationTypeEmail && !validEmail(t.Channel):
-			o.errorf(at+".channel", "must be an email address: for an email integration the channel is where the message is sent")
+		if t.Channel != "" {
+			channel(o, at+".channel", t.Channel, types[t.Integration])
 		}
 		return
 	}

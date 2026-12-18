@@ -174,7 +174,7 @@ Beacon does alerting and paging. These are planned and not built; the [[requirem
 - **Teams and Telegram.**
 - **A direct Prometheus endpoint**, email ingestion and the Datadog, CloudWatch and Sentry integrations. Alerts come from Alertmanager, Grafana alerting, the JSON webhook and missed heartbeats.
 - **Inhibition, maintenance windows and flap detection.** There are silences.
-- **Layered and follow-the-sun schedules, shift swaps and calendar feeds.** There are rotations and overrides.
+- **Layered and follow-the-sun schedules.** There are rotations, overrides, shift swaps and calendar feeds.
 - **Round-robin and conditional escalation steps.**
 - **Local users with passwords, SCIM, fine-grained roles, an audit log and multi-tenancy.** People sign in through an OpenID Connect provider and are admins or members.
 - **Editing the configuration in the web interface**, a Terraform provider and Kubernetes resources. Sources, routing, policies, teams and schedules are YAML files.

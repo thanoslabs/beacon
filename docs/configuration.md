@@ -118,6 +118,7 @@ A schedule is one rotation: its members take turns being on call, in the order o
 | `rotation.handoff.time` | yes | Local time of the handoff, quoted: `"09:00"` |
 | `rotation.handoff.day` | for weeks | Weekday of the handoff, such as `monday`. Required when the shift length is whole weeks, and not allowed otherwise. |
 | `effective_from` | no | When a changed definition takes over, in RFC 3339 form such as `2026-12-07T09:00:00Z`. Without it, the change takes over at the next handoff. A time that has passed means now. |
+| `slack_user_group` | no | `{integration, id}`: a Slack user group whose members are kept equal to who is on call. See [[slack-user-groups]]. |
 
 - The file has no start date and no "current person". A new schedule starts when it is first applied, with the first member, and Beacon keeps its position in the database from then on.
 - A member whose address belongs to no user yet is passed over, logged as an error and counted in `beacon_schedule_members_skipped{schedule="..."}`. They take their place once they have signed in.
@@ -131,6 +132,7 @@ A schedule is one rotation: its members take turns being on call, in the order o
 | `name` | yes | Identity |
 | `repeat` | no | How many more times all steps run after the first pass (default `0`, at most `100`) |
 | `repage_after` | no | Page a group again when it is still not resolved this long after someone took it, or after the policy ran out without a response: `4h`, `1d`. At least `1m`. Without it a group is paged once. See [[escalation#Paging again]]. |
+| `summary` | no | Post a recurring summary of the policy's alerts to a channel. See [[summaries]]. |
 | `steps` | yes | Ordered list, at least one |
 | `steps[].notify` | yes | Targets, at least one |
 | `steps[].timeout` | yes | How long to wait for a response before the next step |
@@ -249,6 +251,14 @@ auth:
 ## Dead man's switch
 
 `dead_mans_switch` names an outside service that Beacon pings while it is healthy, with its `url`, a secret, and an `interval`. Like `auth` it is one group of settings, in one file at most. [[dead-mans-switch]] describes it.
+
+## Calendar feeds
+
+`calendar_feeds` has one setting, `ahead`: how far ahead the calendars that people subscribe to show shifts, between `1d` and `52w`, `90d` when it is left out. It is in one file at most. [[calendar-feeds]] describes the feeds.
+
+## Summary
+
+`summary` posts a recurring message about every alert: how many fired and were resolved, and which are still open. Like `auth` it is one group of settings, in one file at most. An escalation policy can have a `summary` of its own with the same fields. [[summaries]] describes them.
 
 ## How changes are applied
 

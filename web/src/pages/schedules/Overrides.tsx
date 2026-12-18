@@ -5,6 +5,7 @@ import { viewerZone } from "../../app/format";
 import { useSession } from "../../app/session";
 import { Dialog, ErrorNotice, Loading, Time } from "../../app/ui";
 import { scheduleKeys, usePersonName, useUsers } from "./queries";
+import { toInstant } from "./times";
 
 type Override = Schemas["Override"];
 
@@ -72,20 +73,15 @@ function OverrideRow({ override, onRemove }: { override: Override; onRemove: () 
           {author !== undefined && <>Added by {author}</>}
         </p>
       </div>
-      <button type="button" className="button" aria-label={`Remove the override of ${nameOf(override.user)}`} onClick={onRemove}>
-        Remove
-      </button>
+      {override.swap_id === undefined ? (
+        <button type="button" className="button" aria-label={`Remove the override of ${nameOf(override.user)}`} onClick={onRemove}>
+          Remove
+        </button>
+      ) : (
+        <p className="muted">One side of a swap</p>
+      )}
     </li>
   );
-}
-
-/** datetime-local gives a time on the device's clock; the API takes an instant. */
-function toInstant(local: string): string | undefined {
-  if (local === "") {
-    return undefined;
-  }
-  const date = new Date(local);
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
 function AddOverride({ schedule, onClose }: { schedule: string; onClose: () => void }) {

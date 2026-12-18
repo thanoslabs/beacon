@@ -1,0 +1,8 @@
+summary:
+  integration: hook
+  period: 36h
+  time: "9"
+escalation_policies:
+  - name: with-summary
+    steps: [{notify: [{user: ada@example.com}], timeout: 5m}]
+    summary: {channel: somewhere, integration: nowhere, period: 1d, day: someday, time_zone: Mars/Olympus}

@@ -97,12 +97,21 @@ schedules:
         day: monday
         time: "09:00"
     effective_from: 2026-12-07T09:00:00Z
+    # @platform-oncall in Slack is whoever is on call.
+    slack_user_group:
+      integration: slack
+      id: S0123456789
 
 escalation_policies:
   - name: platform-default
     repeat: 2
     # Page again when a group is still open a day after it was acknowledged.
     repage_after: 1d
+    # Every Monday at 09:00, what fired and what is still open.
+    summary:
+      integration: slack
+      channel: "#platform-alerts"
+      time_zone: America/Toronto
     steps:
       - notify:
           - schedule: platform-primary
@@ -134,11 +143,23 @@ routing:
       escalation_policy: platform-default
       group_wait: 10s
 
+# The same for every alert, by email on a Monday every four weeks.
+# docs/summaries.md describes the settings.
+summary:
+  integration: email
+  channel: operations@example.com
+  period: 4w
+
 # An outside service that tells someone when Beacon is down: it is pinged
 # while Beacon is healthy. docs/dead-mans-switch.md shows how to set one up.
 dead_mans_switch:
   url: {env: BEACON_DEAD_MANS_SWITCH_URL}
   interval: 1m
+
+# How far ahead the calendars that people subscribe to show on-call shifts.
+# docs/calendar-feeds.md describes them.
+calendar_feeds:
+  ahead: 90d
 
 # How people sign in: through an OpenID Connect identity provider.
 # docs/access.md explains each setting and what to register with the provider.

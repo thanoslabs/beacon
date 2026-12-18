@@ -59,6 +59,7 @@ Tooling:
 │   │   └── apitest/          # Test helper: checks answers against the OpenAPI description
 │   ├── auth/                 # Sign-in through OpenID Connect, users and sessions
 │   │   └── oidctest/         # Test helper: sign in through the Dex of compose.yaml
+│   ├── calendar/             # Calendar feeds of on-call shifts: their tokens, the API and the iCalendar writer
 │   ├── cli/                  # Subcommand dispatch and the subcommands themselves
 │   ├── config/               # Typed provisioned objects, the YAML loader and the Secret type
 │   ├── deadman/              # Pings an external dead man's switch while this replica is healthy
@@ -87,6 +88,8 @@ Tooling:
 │   ├── silence/              # Silences: matchers, the store and the API
 │   ├── slack/                # Slack channel: Web API client, message rendering and button presses
 │   │   └── slacktest/        # Fake Slack for tests
+│   ├── summary/              # Recurring summaries of alerts: when each is due, and sending it
+│   ├── usergroup/            # Slack user groups that follow who is on call
 │   ├── version/              # Build version reporting
 │   ├── web/                  # Serves the web interface: the embedded build, its headers, and the fallback to the page
 │   │   └── dist/             # Where `npm run build` writes; only .gitkeep is in git
@@ -238,6 +241,7 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 - The arithmetic is pure and lives in `rotation.go`: `Start`, `State.WithDefinition` and `State.Next` say what happens, and `Store` only applies them. `beacon preview` runs the same functions ahead of time (`State.Project`). Change the rules there and nowhere else, so that the preview cannot disagree with what the store will do; `TestPreviewIsWhatHappens` compares the two shift for shift.
 - A change of definition never moves the shift in progress. `Store.Apply` stores it as pending, and it takes over in `State.Next`: at a handoff, or at the stated time, where the person on call stays unless the new rotation no longer has them. Do not write `definition` anywhere else.
 - An override (`override.go`) is runtime state, created and removed through the API and never from the files. Overrides of one schedule may overlap, and are layered: where they do, the one created last (`schedule_overrides.layer`) is in force, and removing it reveals the one beneath. `overrideLayers` is the one place that resolves that; `Store.OnCall`, `Store.Timeline` and the preview all go through it, and `TestOverridesAreLayered` checks that they agree. Never decide between two overrides anywhere else, and never by a timestamp. An override never touches the position: the rotation goes on underneath, and the override's shift is recorded beside the rotation's.
+- A swap (`swap.go`, `docs/shift-swaps.md`) is an offer in `shift_swaps` and, once accepted, one override for each side with its `swap_id`. **The two sides go together**: `AcceptSwap` creates them and `CancelSwap` cancels them in one transaction, and `CancelOverride` refuses an override that has a swap. Whatever changes the overrides or swaps of a schedule takes `lockOverrides` first, so that a swap acts on who is on call and not on who was, and reads the time once it holds the lock (`changeSwap`), because a shift can begin while it waits. `Store.Apply` takes it too for a schedule that is removed, and ends its swaps. A swap whose time a later swap passed on cannot be cancelled (`passedOn`), and neither can one with a shift on record, whatever the clock says. Whether somebody has the time they offer or give is asked of the timeline (`isOnCall`), never of the rotation. Time in return lies inside the dates that whoever offered gave (`return_within`) and begins `returnNotice` after the acceptance, because they are not asked again; do not loosen that, here or in the check of the table. Beacon sends no message about swaps.
 - `Store.Timeline` answers who is on call over a period: closed shifts for the past, `State.Project` and the stored overrides for the rest, flattened so that there is one person at any moment. `TestTimelineIsWhatHappens` compares the plan with the record it becomes.
 - `Store.OnCall` is the one answer to "who is on call now", and `OnCallForTeam` asks it for every schedule a team owns. It applies handoffs that are due but not yet carried out, and reads overrides directly, so it never depends on how recently the worker ran. Do not read `schedule_positions.user_id` for that anywhere else.
 - The schedule routes follow the conventions of silences: a list is `{"overrides": [...]}`, a creation answers `201` with the object, `DELETE` answers `204`, an error is `{"error", "field"}`, and the author comes from `access.FromContext`, never from the body.
@@ -247,6 +251,13 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 - Read a row that is locked with `FOR UPDATE` from its own table alone, and load what belongs to it in further statements. A locking read that waited sees the locked row as the other transaction left it and the joined rows as they were before, which once made the wrong person hand over; `TestReplicasHandOverOnce` is the guard. For the same reason, a claim under `SKIP LOCKED` is only safe when its condition is on the claimed row and the claimer changes that row: a replica that takes the row just after another let go of it then sees the change. When the condition is on another table, as for an override that has no shift yet, ask again once the row is held (`recordBegun`).
 - A schedule with nobody on call has a gap in coverage, which is a legitimate state and not a fault: log it as a warning (`schedule.GapInCoverage`), never as an error, and let an escalation step that meets it skip the target with that reason and go on.
 - The store takes the time from its clock (`SetClock`), never from Postgres. The provisioner calls `Store.Apply` after reconciliation, which starts new schedules and ends removed ones; the worker (`Store.Run`) carries out handoffs. A completed sign-in makes one pass of the worker itself (`Store.AdvanceAndReport`), so that the first member of a rotation to become a user is on call at once; it is the same `Advance`, and nothing else may be added to a sign-in to move a position.
+
+### Calendar feeds
+
+- `internal/calendar` owns the `calendar_feeds` table, the routes and the iCalendar writer; `docs/calendar-feeds.md` is the guide, keep it true. The shifts come from `internal/schedule/calendar.go`, which goes through `Store.Timeline`'s own code: a feed must never work out a shift in another way.
+- **The identifier of a shift must survive every change to the shift** (`identify`, `numberPieces`): a different person, another hour, the plan becoming the record. It is the `UID` of the entry, and a calendar that sees a new one shows the shift twice. A new way of changing shifts gets a case in `internal/schedule/calendar_test.go`.
+- The feed is public, and its token is the credential. It says names, schedules and times only: never an email address, a reason or anything else that someone typed.
+- A credential in a path starts with `logging.PathSecretPrefix`, and whatever logs a path passes it through `logging.Path`. `TestCredentialsInAPathAreNotLogged` is the guard.
 
 ### Configuration and secrets
 
@@ -336,7 +347,7 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 
 ### Slack
 
-- `internal/slack` is the Slack channel. It calls four Web API methods, `chat.postMessage`, `chat.update`, `users.lookupByEmail` and `users.info`, with the standard library; there is no Slack SDK. The two `users` methods take their argument in the query, not as JSON, and the fake refuses to read it from a JSON body.
+- `internal/slack` is the Slack channel. It calls five Web API methods, `chat.postMessage`, `chat.update`, `users.lookupByEmail`, `users.info` and `usergroups.users.update`, with the standard library; there is no Slack SDK. The two `users` methods take their argument in the query, not as JSON, and the fake refuses to read it from a JSON body; the user group method takes a form.
 - Beacon has no Slack credentials for testing. Test against `slacktest`, the fake Slack, which checks requests against the documented shapes and limits. When you change what is sent, read Slack's current documentation rather than trusting memory, teach the fake the same rule, and say in the PR that real delivery is unverified.
 - A notification with the reason `escalation_step` to a destination that already has the group's message posts a new message and turns the old one into a pointer (`superseded`): an edit notifies nobody. Every other notification edits in place.
 - A person is paged by `chat.postMessage` with their user ID as the channel, which opens the app's direct conversation with them and needs the app's Messages tab.
@@ -384,6 +395,23 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 - `internal/deadman` pings the address of `dead_mans_switch` while this replica is healthy: Postgres answers and `progress.Tracker` names no stalled worker. `docs/dead-mans-switch.md` is the guide; keep it true. Every replica pings for itself, so there is no state in Postgres and no claim; do not add one.
 - **A worker that an alert depends on to reach someone reports every look for work** to a `progress.Worker`, which `serve.go` hands to its loop: whether it found an item, and the error. A worker that puts failed items back must report each failure (`Report(true, err)`), because the next look finds nothing and succeeds. A new loop of that kind is added to `serve.go` and `TestWorkersReportProgress`, and gets a test with `progresstest.StallsWhileWorkFails`. A loop that Beacon can page without, such as the cleanup of sessions, is not.
 - The address is a secret. No log or error names it, nor the answer: errors of requests go through `outbound.Cause`, which has words of its own and passes on none of `net/http`'s.
+
+### Summaries
+
+- `internal/summary` owns the `alert_summaries` table, and `docs/summaries.md` is the guide; keep it true. One row per summary of the configuration holds its timer. `Store.SendDue` claims a due row under `FOR UPDATE SKIP LOCKED`, sends outside the transaction, and records the result under the claim it holds (`claimed_until`). **A reload never moves a period that has ended and was not delivered**: `applyOne` changes the recurrence and the channel of such a row and leaves its timer, and `record` works out what comes next from the row as it is then. Moving it would skip the period, or let another replica send it twice. `TestAnyMixOfReloadsAroundASend` is the guard.
+- A summary is due `settle` after its period ends, because what happened in the period is stamped before it commits. Compare with `period_end` plus that, never with `period_end` alone.
+- `period_start` moves only after a delivery. Do not move it anywhere else: that is what makes a summary cover downtime and the ones that were given up.
+- The moments come from `schedule.Recurrence`, which uses the arithmetic of handoffs; never add hours. The numbers come from `alert.Store.Overview`.
+- A channel delivers one by implementing `notify.Summarizer`, next to `Send`. What a summary says is worked out in `internal/notify/summary.go`, and the channel writes it out, escapes and clips it. The tests send the largest summary there is, with hostile text, to each fake.
+- Nobody is paged by a summary, so its loop does not report progress to the dead man's switch.
+
+### Slack user groups
+
+- `internal/usergroup` owns the `slack_user_groups` table, and `docs/slack-user-groups.md` is the guide; keep it true. `Syncer.Sync` compares each group with `schedule.Store.OnCall`, so handoffs and overrides need no hook of their own; do not add one.
+- A replica claims the row under `FOR UPDATE SKIP LOCKED`, asks who is on call once it holds the row, and calls Slack outside the transaction. `members` is null from the claim until Slack confirms: after a failure nobody knows who is in the group, so never compare with what was there before.
+- **An old request must not have the last word.** Slack is not asked once too little of the claim is left, an answer that comes after the claim makes the members unknown again, and a request of unknown fate sets `unsure`, which has the members sent once more (`confirm_at`) after the next success. `TestOldRequestDoesNotHaveTheLastWord` and `TestReplicaThatStalls` are the guards.
+- Never send an empty list, and never put somebody in who is not on call to avoid one: the group is left as it is.
+- Nobody is paged by a user group, so its loop does not report progress to the dead man's switch.
 
 ### First run
 
