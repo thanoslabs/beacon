@@ -272,7 +272,7 @@ When Beacon starts, it makes its database match the files. Each provisioned obje
 | A renamed object | The name is the identity, so this is a removal and a creation. History stays with the old name. |
 | A removed object that returns under the same name | It is the same object again, with its history. |
 
-The whole change is applied together or not at all. Applying the same files again changes nothing, and several replicas that start together do not get in each other's way. Run every replica with the same files: if two disagree, each applies its own and the last one wins.
+The whole change is applied together or not at all. Applying the same files again changes nothing, and several replicas that start together do not get in each other's way. Run every replica with the same files: if two disagree, each applies its own and the last one wins (see [[#Replicas with different files during a rollout]]).
 
 Provisioned objects are read-only everywhere else. Nothing but the files can change them.
 
@@ -293,6 +293,15 @@ An admin can ask for the same over HTTP, with `POST /api/v1/config/reload` (see 
 - Secrets kept in files are read again, so a reload also picks up a rotated secret. Secrets from environment variables cannot change while the process runs; rotating one needs a restart.
 - Each replica reloads on its own. Send the signal to every replica.
 - Process settings (flags and their environment variables) are not part of the configuration and need a restart.
+
+### Replicas with different files during a rollout
+
+While a change of the files rolls out, some replicas run the old files and some the new. This is what happens:
+
+- Replicas apply their files one at a time. An application holds an advisory lock in Postgres from the first row it reconciles to the last timer it sets, so two replicas never mix their files in the database and never wait for each other in a circle.
+- The database holds the files that were applied **last**, in every table: the provisioned rows, the positions of schedules, the timers of heartbeats and summaries, and Slack user groups. When the rollout ends, every replica has applied the new files, so the new files win. A replica on the old files that restarts or reloads after that puts the old files back until a new one applies again; finish a rollout before restarting old replicas.
+- In the process, each replica follows its own files until it has the new ones: it accepts the sources, routes by the rules and runs the escalation steps that its files name. An alert that reaches an old replica during the rollout is routed by the old rules and keeps that route. A step of an escalation is read from the policies of whichever replica runs it.
+- A removed object stops working on a replica when that replica has the new files.
 
 Three [[metrics]] follow reloads:
 
