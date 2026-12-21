@@ -111,7 +111,7 @@ Members and admins alike create and expire silences, including ones that someone
 
 ![A new maintenance window, with its preview](images/web/maintenance-new-light.png)
 
-**New maintenance window** asks for the matchers, when it starts (now when left empty), for how long or until when, whether it happens once, every day or every week, and why. A window that repeats also asks for the zone in which it keeps its time of day, your device's by default, and optionally until when it repeats. The preview is the one of a new silence: it asks Beacon which open alerts the window would keep quiet now.
+**New maintenance window** asks for the matchers, when it starts (now when left empty), for how long or until when, whether it happens once, every day or every week, and why. A window that repeats also asks for the zone in which it keeps its time of day, your device's by default, and optionally until when it repeats; its times are then read on the clocks of that zone, and the form says so. The preview is the one of a new silence: it asks Beacon which open alerts the window would keep quiet now.
 
 **End** ends a window created in the app or the API now, with every occurrence it had to come, after asking: the alerts it was keeping quiet that still fire page at once.
 

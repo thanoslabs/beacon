@@ -3,6 +3,7 @@ package notify_test
 import (
 	"context"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -261,4 +262,103 @@ func TestSilenceAndWindowTogether(t *testing.T) {
 	f.clock.Advance(time.Hour)
 	f.tick()
 	f.expect("the window ended", a.GroupID, "escalation_step")
+}
+
+// TestEveryWindowIsRemembered: a group remembers every window that keeps one
+// of its alerts quiet, not only the one that ends first, so ending a later
+// window early wakes it, and each window gets its event.
+func TestEveryWindowIsRemembered(t *testing.T) {
+	f := newMaintenanceFixture(t)
+	ctx := context.Background()
+	first := f.window("db1", 2*time.Hour)
+	later := f.window("db2", 4*time.Hour)
+	a := f.join("db1")
+	f.join("db2")
+	f.clock.Advance(30 * time.Second)
+	f.tick()
+	f.expect("both in maintenance", a.GroupID, "")
+	want := []string{first.Key(), later.Key()}
+	slices.Sort(want)
+	if g, err := f.alerts.Group(ctx, a.GroupID); err != nil || !slices.Equal(g.Waiting, want) || g.NotifyAt == nil || !g.NotifyAt.Equal(first.EndsAt) {
+		t.Fatalf("group = %+v, %v; want it waiting for both windows and due when the first ends", g, err)
+	}
+	if got := f.groupEvents(a.GroupID); got != "notification_in_maintenance,notification_in_maintenance" {
+		t.Errorf("group events = %q, want one for each window", got)
+	}
+
+	// The window that ends later is ended first: db2 pages now, not when
+	// the other window ends.
+	f.clock.Advance(time.Hour)
+	if _, err := f.windows.End(ctx, later.ID); err != nil {
+		t.Fatalf("End: %v", err)
+	}
+	if n := f.tick(); n != 1 {
+		t.Fatalf("%d groups were looked at after the later window was ended, want 1", n)
+	}
+	f.expect("the later window was ended", a.GroupID, "escalation_step")
+	if g, _ := f.alerts.Group(ctx, a.GroupID); !slices.Equal(g.Waiting, []string{first.Key()}) {
+		t.Errorf("group waits for %v, want the window that still holds db1", g.Waiting)
+	}
+}
+
+// TestWindowEndPagesOnceAmongReplicas: when a window ends, on time or early,
+// several replicas look for due groups at the same moment, and each group
+// pages once.
+func TestWindowEndPagesOnceAmongReplicas(t *testing.T) {
+	f := newMaintenanceFixture(t)
+	ctx := context.Background()
+	for round, early := range []bool{false, true} {
+		w, err := f.windows.Create(ctx, maintenance.New{
+			Matchers: []silence.Matcher{{Label: "alertname", Operator: silence.Matches, Value: "A[0-9]+"}},
+			EndsAt:   f.clock.Now().Add(time.Hour), Reason: "patching",
+		}, f.author)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var groups []string
+		for i := range 8 {
+			groups = append(groups, f.fireInto(round*100+i))
+		}
+		f.tick()
+		for _, g := range groups {
+			f.expect("in maintenance", g, "")
+		}
+
+		if early {
+			f.clock.Advance(10 * time.Minute)
+			if _, err := f.windows.End(ctx, w.ID); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			f.clock.Advance(time.Hour)
+		}
+		var (
+			wg    sync.WaitGroup
+			mu    sync.Mutex
+			total int
+		)
+		for range 6 {
+			p := f.replica()
+			p.SetWindows(f.windows)
+			wg.Go(func() {
+				n, err := p.NotifyDueGroups(ctx)
+				if err != nil {
+					t.Errorf("NotifyDueGroups: %v", err)
+				}
+				mu.Lock()
+				total += n
+				mu.Unlock()
+			})
+		}
+		wg.Wait()
+		total += f.tick()
+		if total != len(groups) {
+			t.Errorf("early %v: %d groups were notified, want %d", early, total, len(groups))
+		}
+		for _, g := range groups {
+			if got := f.pages(g); got != "#alerts" {
+				t.Errorf("early %v: pages of a group = %q, want the first step once", early, got)
+			}
+		}
+	}
 }

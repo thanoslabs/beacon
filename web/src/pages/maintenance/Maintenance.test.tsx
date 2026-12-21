@@ -157,6 +157,37 @@ describe("a new maintenance window", () => {
     });
   });
 
+  it("reads the times of a window that repeats on the clocks of its zone", async () => {
+    const beacon = fakeApi({
+      "GET /api/v1/users": users,
+      "GET /api/v1/maintenance-windows": { maintenance_windows: [] },
+      "POST /api/v1/silences/preview": { alerts: [], total: 0, complete: true },
+      "POST /api/v1/maintenance-windows": () => status(201, patching),
+    });
+    const user = userEvent.setup();
+    pages("/maintenance/new");
+
+    await user.type(screen.getByLabelText("Value of matcher 1"), "BackupRunning");
+    await user.selectOptions(screen.getByLabelText("Happens"), "daily");
+    const zone = screen.getByLabelText("Time zone of the occurrences");
+    await user.clear(zone);
+    await user.type(zone, "Europe/Berlin");
+    expect(screen.getByText(/Times are on the clocks of Europe\/Berlin/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Starts"), "2026-12-24T02:00");
+    await user.type(screen.getByLabelText("Repeats until"), "2027-03-31T02:00");
+    await user.type(screen.getByLabelText("Why"), "backups");
+    await user.click(screen.getByRole("button", { name: "Create the window" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Maintenance windows" })).toBeInTheDocument();
+    expect(beacon.callsTo("POST /api/v1/maintenance-windows")[0]?.body).toMatchObject({
+      // 02:00 in Berlin, whatever the zone of the device; the end of March is in summer time.
+      starts_at: "2026-12-24T01:00:00.000Z",
+      repeat_until: "2027-03-31T00:00:00.000Z",
+      repeat: "daily",
+      time_zone: "Europe/Berlin",
+    });
+  });
+
   it("sends a weekly window with its zone, and marks the field that Beacon refuses", async () => {
     const beacon = fakeApi({
       "POST /api/v1/silences/preview": { alerts: [], total: 0, complete: true },

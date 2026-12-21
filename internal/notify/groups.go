@@ -103,11 +103,11 @@ const (
 )
 
 // held says what keeps an alert quiet: among the silences that match it the
-// one that ends first, and among the maintenance windows in force the one
-// whose occurrence ends first. At least one is set.
+// one that ends first, and every maintenance window in force that matches
+// it, the one whose occurrence ends first at the top. At least one is set.
 type held struct {
 	silence     *silence.Silence
-	maintenance *maintenance.Occurrence
+	maintenance []*maintenance.Occurrence
 }
 
 // quiet returns, for each alert that something keeps quiet, what does. It
@@ -146,11 +146,10 @@ func (p *Pipeline) quiet(ctx context.Context, q silence.Querier, alerts []alert.
 		}
 		for i := range windows {
 			if windows[i].Window.Matches(a.Labels) {
-				h.maintenance = &windows[i]
-				break
+				h.maintenance = append(h.maintenance, &windows[i])
 			}
 		}
-		if h.silence != nil || h.maintenance != nil {
+		if h.silence != nil || len(h.maintenance) > 0 {
 			out[a.ID] = h
 		}
 	}
@@ -159,10 +158,11 @@ func (p *Pipeline) quiet(ctx context.Context, q silence.Querier, alerts []alert.
 
 // waits is what a group's notification, or an escalation's next step, waits
 // for: of everything that keeps its alerts quiet, the silence that ends
-// first and the maintenance window that ends first.
+// first, and every maintenance window, by key. Each window is remembered, so
+// that ending any of them early wakes what waits, and each gets its event.
 type waits struct {
 	silence     *silence.Silence
-	maintenance *maintenance.Occurrence
+	maintenance map[string]*maintenance.Occurrence
 }
 
 // add takes what keeps one alert quiet into account.
@@ -170,8 +170,11 @@ func (w *waits) add(h held) {
 	if s := h.silence; s != nil && (w.silence == nil || s.EndsAt.Before(w.silence.EndsAt)) {
 		w.silence = s
 	}
-	if m := h.maintenance; m != nil && (w.maintenance == nil || m.EndsAt.Before(w.maintenance.EndsAt)) {
-		w.maintenance = m
+	for _, m := range h.maintenance {
+		if w.maintenance == nil {
+			w.maintenance = map[string]*maintenance.Occurrence{}
+		}
+		w.maintenance[m.Window.Key()] = m
 	}
 }
 
@@ -181,8 +184,10 @@ func (w waits) until() time.Time {
 	if w.silence != nil {
 		t = w.silence.EndsAt
 	}
-	if w.maintenance != nil && (t.IsZero() || w.maintenance.EndsAt.Before(t)) {
-		t = w.maintenance.EndsAt
+	for _, m := range w.maintenance {
+		if t.IsZero() || m.EndsAt.Before(t) {
+			t = m.EndsAt
+		}
 	}
 	return t
 }
@@ -197,10 +202,11 @@ func (w waits) silenceID() string {
 // keys returns what is waited for besides a silence, as the group or the
 // escalation remembers it.
 func (w waits) keys() []string {
-	keys := []string{}
-	if w.maintenance != nil {
-		keys = append(keys, w.maintenance.Window.Key())
+	keys := make([]string, 0, len(w.maintenance))
+	for key := range w.maintenance {
+		keys = append(keys, key)
 	}
+	slices.Sort(keys)
 	return keys
 }
 
@@ -220,7 +226,11 @@ func (p *Pipeline) recordWaits(ctx context.Context, tx pgx.Tx, groupID string, w
 		}
 		postgres.AfterCommit(ctx, func() { p.held.WithLabelValues(heldSilence).Inc() })
 	}
-	if m := w.maintenance; m != nil && !slices.Contains(keys, m.Window.Key()) {
+	for _, key := range w.keys() {
+		if slices.Contains(keys, key) {
+			continue
+		}
+		m := w.maintenance[key]
 		data := map[string]any{"reason": m.Window.Reason, "until": m.EndsAt.UTC().Format(time.RFC3339)}
 		if m.Window.Provisioned() {
 			data["window"] = m.Window.Name
@@ -285,6 +295,11 @@ func (p *Pipeline) notifyGroup(ctx context.Context, tx pgx.Tx, g alert.Group, al
 		news = news || g.NotifiedAlerts[a.ID] != shown[a.ID]
 	}
 	out.RetryAt, out.SilenceID, out.Waiting = wait.until(), wait.silenceID(), wait.keys()
+	// What newly keeps an alert quiet goes on the timeline whether or not
+	// the others are told about, so that every quiet alert has its record.
+	if err := p.recordWaits(ctx, tx, g.ID, wait, g.SilenceID, g.Waiting, false); err != nil {
+		return alert.Outcome{}, err
+	}
 
 	switch {
 	case g.NotifiedAt == nil && loud:
@@ -296,9 +311,8 @@ func (p *Pipeline) notifyGroup(ctx context.Context, tx pgx.Tx, g alert.Group, al
 		}
 		err = p.enqueueUpdate(ctx, tx, g.ID, reason)
 	default:
-		// Nothing to tell. If that is because of something the group was
-		// not waiting for already, the timeline says so, once.
-		return out, p.recordWaits(ctx, tx, g.ID, wait, g.SilenceID, g.Waiting, false)
+		// Nothing to tell.
+		return out, nil
 	}
 	out.Notified, out.Shown = true, shown
 	return out, err

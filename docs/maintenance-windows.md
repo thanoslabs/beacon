@@ -20,9 +20,9 @@ A window differs from a [[silences|silence]] in what it is for. A silence is a r
 | Matchers | Conditions on labels, as for a silence. An alert is in maintenance when **all** of them match. |
 | Start | When the first occurrence begins. |
 | End or duration | When the first occurrence ends, or how long it lasts. |
-| Repeat | Nothing for a window that happens once; `daily` or `weekly` for one that repeats. Each occurrence begins at the time of day of the first, in the window's zone, and lasts as long. |
+| Repeat | Nothing for a window that happens once; `daily` or `weekly` for one that repeats. Each occurrence begins at the time of day the first began, and ends at the time of day it ended, in the window's zone. |
 | Repeat until | For a window that repeats: the last moment at which an occurrence may begin. Without it the window repeats until it is ended. |
-| Time zone | The IANA zone in which a repeating window keeps its time of day, such as `Europe/Berlin`. UTC by default. A window from 02:00 to 04:00 in Berlin is at 02:00 Berlin time in winter and in summer, and an occurrence that spans a change of the clock keeps its length, so it ends an hour earlier or later on the clock. |
+| Time zone | The IANA zone in which a repeating window keeps its time of day, such as `Europe/Berlin`. UTC by default. A window from 02:00 to 04:00 in Berlin is at 02:00 Berlin time in winter and in summer, on the night the clocks change too: an occurrence that spans the change ends at 04:00 on the clock, and so lasts an hour more or less. |
 | Reason | Why. Required; shown beside every alert the window keeps quiet. |
 | Author | Who created it, for a window of the API: the signed-in user or the API token. |
 
@@ -44,7 +44,7 @@ Beacon looks at windows where it looks at silences: when it is about to notify a
 | A recurring [[summaries|summary]] is sent | The alert is listed and marked as in maintenance. |
 | Someone acknowledges or resolves an alert in maintenance | That works as always: a window does not change the state of an alert. |
 
-When a silence and a window both cover an alert, the alert waits for whichever ends last.
+When a silence and a window both cover an alert, the alert waits for whichever ends last. A group remembers every window that keeps one of its alerts quiet, so ending any of them early takes effect at once, and its timeline names each. An alert that a window covers gets that record even when the rest of its group is told about.
 
 Beacon keeps nothing in the process for this. What a group or an escalation waits for is stored with it, so a restart or another replica carries on, and each alert pages once whatever the number of replicas.
 
@@ -76,6 +76,8 @@ maintenance_windows:
 | `time_zone` | no | IANA zone; UTC when left out |
 
 A reload applies a change at once: a window that is removed or no longer covers an alert lets it page, and one that is added covers alerts that are open. `beacon validate` checks the windows like the rest of the files.
+
+The windows of the files are held by each replica in memory, from the files it loaded, and are not stored in the database. **Reload every replica after changing them**, as for any change to the files ([[configuration#Reload without a restart]]): until then a replica that still has the old files decides with the old windows.
 
 ## Who may do what
 

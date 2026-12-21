@@ -329,7 +329,7 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 ### Maintenance windows
 
 - `internal/maintenance` owns the `maintenance_windows` table and serves `/api/v1/maintenance-windows`; `docs/maintenance-windows.md` is the contract. A window of the files is read from the active configuration (`Store.SetConfigured`, from the provisioner) and has no row; one of the API is runtime state. A window of the files is read-only in the API and the app.
-- An occurrence is found from calendar dates in the window's zone (`Window.Next`), never by adding hours, and keeps the length of the first. A change to that arithmetic needs cases in `TestDaylightSaving` for both directions in a northern and a southern zone.
+- An occurrence is found from calendar dates in the window's zone (`Window.Next`), never by adding hours: it begins and ends at the times of day the first did. A change to that arithmetic needs cases in `TestDaylightSaving` for both directions in a northern and a southern zone.
 - A window acts where a silence does, through `Pipeline.quiet`, and nowhere else: nothing is written on an alert. What a group or an escalation waits for besides a silence is its `waiting_for`, by key (`Window.Key`); that is what writes each `notification_in_maintenance` event once and what `Store.OnEnd` wakes (`alert.Store.WakeGroupsWaitingOn`, `Pipeline.WakeEscalationsWaitingOn`) when a window is ended or a reload changes the windows of the files. Wherever `silence_id` is cleared, clear `waiting_for` with it.
 - The API answers on each open alert the window that keeps it quiet (`maintenance`), asked of the same store that the pipeline asks.
 

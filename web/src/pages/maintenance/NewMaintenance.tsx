@@ -1,7 +1,7 @@
 import { useId, useState, type SyntheticEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { ApiError } from "../../api/client";
-import { viewerZone } from "../../app/format";
+import { instantIn, viewerZone } from "../../app/format";
 import { ErrorNotice, PageHead, useTitle } from "../../app/ui";
 import { MatcherFields, MatcherPreview, firstRows, matchersOf, type MatcherRow } from "../silences/MatcherEditor";
 import { useCreateWindow } from "./queries";
@@ -21,9 +21,16 @@ const repeats = [
   { value: "weekly", label: "Every week" },
 ] as const;
 
-/** A time typed in a datetime-local field, which is in the device's zone, as the API takes it. */
-function instant(value: string): string | undefined {
-  return value === "" ? undefined : new Date(value).toISOString();
+/**
+ * A time typed in a datetime-local field as the API takes it: on the clocks
+ * of zone, or of the device when there is none. A zone the browser does not
+ * know is the API's to refuse, so the time is then read on the device's.
+ */
+function instant(value: string, zone?: string): string | undefined {
+  if (value === "") {
+    return undefined;
+  }
+  return (zone !== undefined ? instantIn(value, zone) : undefined) ?? new Date(value).toISOString();
 }
 
 /**
@@ -46,17 +53,22 @@ export function NewMaintenance() {
 
   const matchers = matchersOf(rows);
 
+  // A window that repeats keeps its time of day in its own zone, so the times
+  // of the form are read on that zone's clocks; one that happens once on the
+  // device's.
+  const timesZone = repeat === "" ? undefined : zone.trim();
+
   function submit(event: SyntheticEvent) {
     event.preventDefault();
     create.mutate(
       {
         matchers,
-        starts_at: instant(starts),
+        starts_at: instant(starts, timesZone),
         duration: duration === "" ? undefined : duration,
-        ends_at: duration === "" ? instant(ends) : undefined,
+        ends_at: duration === "" ? instant(ends, timesZone) : undefined,
         repeat: repeat === "" ? null : repeat,
-        repeat_until: repeat === "" ? undefined : instant(until),
-        time_zone: repeat === "" ? undefined : zone.trim(),
+        repeat_until: repeat === "" ? undefined : instant(until, timesZone),
+        time_zone: timesZone,
         reason: reason.trim(),
       },
       { onSuccess: () => void navigate("/maintenance") },
@@ -78,10 +90,29 @@ export function NewMaintenance() {
             <MatcherFields rows={rows} onChange={setRows} fault={fault} />
 
             <div className="field">
+              <label htmlFor={ids.repeat}>Happens</label>
+              <select id={ids.repeat} className="input" value={repeat} onChange={(event) => setRepeat(event.target.value as typeof repeat)} aria-invalid={fault === "repeat"}>
+                {repeats.map((choice) => (
+                  <option key={choice.value} value={choice.value}>
+                    {choice.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {repeat !== "" && (
+              <div className="field">
+                <label htmlFor={ids.zone}>Time zone of the occurrences</label>
+                <input id={ids.zone} className="input" required value={zone} onChange={(event) => setZone(event.target.value)} aria-describedby={ids.zoneHint} aria-invalid={fault === "time_zone"} autoCapitalize="none" spellCheck={false} />
+                <p className="hint" id={ids.zoneHint}>
+                  Each occurrence begins at the same time of day in this zone, across changes of the clock. An IANA name, such as Europe/Berlin.
+                </p>
+              </div>
+            )}
+            <div className="field">
               <label htmlFor={ids.starts}>Starts</label>
               <input id={ids.starts} className="input" type="datetime-local" value={starts} onChange={(event) => setStarts(event.target.value)} aria-describedby={ids.device} aria-invalid={fault === "starts_at"} />
               <p className="hint" id={ids.device}>
-                Now when left empty. Times are in the zone of your device, {viewerZone()}.
+                Now when left empty. {timesZone !== undefined ? `Times are on the clocks of ${timesZone}, the zone of the occurrences.` : `Times are in the zone of your device, ${viewerZone()}.`}
               </p>
             </div>
             <div className="field">
@@ -100,31 +131,12 @@ export function NewMaintenance() {
                 <input id={ids.ends} className="input" type="datetime-local" required value={ends} onChange={(event) => setEnds(event.target.value)} aria-describedby={ids.device} aria-invalid={fault === "ends_at"} />
               </div>
             )}
-            <div className="field">
-              <label htmlFor={ids.repeat}>Happens</label>
-              <select id={ids.repeat} className="input" value={repeat} onChange={(event) => setRepeat(event.target.value as typeof repeat)} aria-invalid={fault === "repeat"}>
-                {repeats.map((choice) => (
-                  <option key={choice.value} value={choice.value}>
-                    {choice.label}
-                  </option>
-                ))}
-              </select>
-            </div>
             {repeat !== "" && (
-              <>
-                <div className="field">
-                  <label htmlFor={ids.zone}>Time zone of the occurrences</label>
-                  <input id={ids.zone} className="input" required value={zone} onChange={(event) => setZone(event.target.value)} aria-describedby={ids.zoneHint} aria-invalid={fault === "time_zone"} autoCapitalize="none" spellCheck={false} />
-                  <p className="hint" id={ids.zoneHint}>
-                    Each occurrence begins at the same time of day in this zone, across changes of the clock. An IANA name, such as Europe/Berlin.
-                  </p>
-                </div>
-                <div className="field">
-                  <label htmlFor={ids.until}>Repeats until</label>
-                  <input id={ids.until} className="input" type="datetime-local" value={until} onChange={(event) => setUntil(event.target.value)} aria-describedby={ids.device} aria-invalid={fault === "repeat_until"} />
-                  <p className="hint">For as long as the window is not ended when left empty.</p>
-                </div>
-              </>
+              <div className="field">
+                <label htmlFor={ids.until}>Repeats until</label>
+                <input id={ids.until} className="input" type="datetime-local" value={until} onChange={(event) => setUntil(event.target.value)} aria-describedby={ids.device} aria-invalid={fault === "repeat_until"} />
+                <p className="hint">For as long as the window is not ended when left empty.</p>
+              </div>
             )}
             <div className="field">
               <label htmlFor={ids.reason}>Why</label>

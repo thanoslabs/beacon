@@ -120,6 +120,11 @@ func (w Window) Next(at time.Time) (o Occurrence, ok bool) {
 		length := w.EndsAt.Sub(w.StartsAt)
 		loc := w.location()
 		first := w.StartsAt.In(loc)
+		// Each occurrence ends at the time of day the first ended, as many
+		// days after its start: a window from 01:00 to 04:00 ends at 04:00
+		// on the night the clocks change too, an hour longer or shorter.
+		last := w.EndsAt.In(loc)
+		days := civilDays(first, last)
 		// The occurrence that began in the period before that of at may
 		// still be in force, so the search starts there. It looks at no
 		// more than three occurrences.
@@ -129,7 +134,13 @@ func (w Window) Next(at time.Time) (o Occurrence, ok bool) {
 			if w.RepeatUntil != nil && start.After(*w.RepeatUntil) {
 				return Occurrence{}, false
 			}
-			end = start.Add(length)
+			end = time.Date(first.Year(), first.Month(), first.Day()+k*period+days, last.Hour(), last.Minute(), last.Second(), last.Nanosecond(), loc)
+			if !end.After(start) {
+				// A time of day that the clock skipped can put the end
+				// before the start; the occurrence then keeps the length
+				// of the first.
+				end = start.Add(length)
+			}
 			if end.After(at) {
 				break
 			}

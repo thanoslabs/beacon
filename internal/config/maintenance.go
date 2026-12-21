@@ -26,7 +26,7 @@ type MaintenanceWindow struct {
 	Duration Duration   `yaml:"duration" json:"duration,omitempty"`
 	// Repeat is daily or weekly, or empty for a window that happens once.
 	// Each occurrence begins at the time of day of the first in TimeZone,
-	// and lasts as long.
+	// and ends at the time of day the first ended.
 	Repeat string `yaml:"repeat" json:"repeat,omitempty"`
 	// RepeatUntil, when set, is the last time at which an occurrence may
 	// begin.
