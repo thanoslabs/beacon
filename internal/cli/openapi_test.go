@@ -253,6 +253,45 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 	code, body = call("GET", "/api/v1/alerts/"+two+"/timeline", member, "")
 	want("timeline", code, body, http.StatusOK)
 
+	// Notes: on an alert by the admin, on its group by the token, which
+	// only their authors change.
+	code, body = call("POST", "/api/v1/alerts/"+two+"/notes", "", `{"body": "rebooting db1"}`)
+	note := want("add a note", code, body, http.StatusCreated)
+	noteID := note["id"].(string)
+	code, body = call("POST", "/api/v1/alert-groups/"+acked["group_id"].(string)+"/notes", member, `{"body": "the whole rack"}`)
+	groupNoteID := want("add a note to a group", code, body, http.StatusCreated)["id"].(string)
+	call("POST", "/api/v1/alerts/"+two+"/notes", "", `{"body": ""}`)
+	call("POST", "/api/v1/alerts/"+two+"/notes", "", `{"text": "x"}`)
+	call("POST", "/api/v1/alerts/not-an-id/notes", "", `{"body": "x"}`)
+	code, body = call("GET", "/api/v1/alerts/"+two+"/notes", member, "")
+	if want("notes of an alert", code, body, http.StatusOK); len(body["notes"].([]any)) != 2 {
+		t.Errorf("notes of the alert = %v, want its own and its group's", body)
+	}
+	code, body = call("GET", "/api/v1/alert-groups/"+acked["group_id"].(string)+"/notes", "", "")
+	want("notes of a group", code, body, http.StatusOK)
+	call("GET", "/api/v1/alert-groups/nope/notes", "", "")
+	code, body = call("PATCH", "/api/v1/notes/"+noteID, member, `{"body": "not mine"}`)
+	want("edit somebody else's note", code, body, http.StatusForbidden)
+	code, body = call("PATCH", "/api/v1/notes/"+noteID, "", `{"body": "rebooted db1"}`)
+	want("edit a note", code, body, http.StatusOK)
+	code, body = call("DELETE", "/api/v1/notes/"+noteID, member, "")
+	want("delete somebody else's note", code, body, http.StatusForbidden)
+	code, _ = call("DELETE", "/api/v1/notes/"+noteID, "", "")
+	if code != http.StatusNoContent {
+		t.Errorf("delete a note = %d, want 204", code)
+	}
+	call("DELETE", "/api/v1/notes/"+noteID, "", "")
+	// An admin deletes anybody's note, and purges what the timeline kept.
+	if code, _ = call("DELETE", "/api/v1/notes/"+groupNoteID, "", ""); code != http.StatusNoContent {
+		t.Errorf("an admin deletes somebody else's note = %d, want 204", code)
+	}
+	code, body = call("POST", "/api/v1/notes/"+noteID+"/purge", member, "")
+	want("a member purges a note", code, body, http.StatusForbidden)
+	if code, _ = call("POST", "/api/v1/notes/"+noteID+"/purge", "", ""); code != http.StatusNoContent {
+		t.Errorf("purge a note = %d, want 204", code)
+	}
+	call("POST", "/api/v1/notes/"+noteID+"/purge", "", "")
+
 	// What the configuration defines, as a member and as an admin.
 	for _, target := range []string{
 		"/api/v1/sources", "/api/v1/sources/default", "/api/v1/sources/backup", "/api/v1/integrations", "/api/v1/integrations/slack", "/api/v1/integrations/tickets",

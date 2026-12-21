@@ -142,6 +142,11 @@ func TestPostsASignedPayload(t *testing.T) {
 			"skipped":  []any{map[string]any{"user": "grace@example.com", "name": "Grace Hopper", "not_connected": "Slack"}},
 		}},
 	}
+	m.Notes = []alert.Note{
+		{ID: "a1d5c3e2-0b6f-4c1e-9a0d-6f1f3b2c4d5e", Body: "Rack 4 lost power; facilities are on it.", Author: alert.APIToken("t1", "facilities-bot"), CreatedAt: at},
+		{ID: "b2e6d4f3-1c7a-4d2f-8b1e-7a2a4c3d5e6f", AlertID: alertID, Body: "Cleared old WAL files, 40% free now.", Author: alert.User("u1", "Ada Lovelace"),
+			CreatedAt: at.Add(time.Minute), EditedAt: &at},
+	}
 	ref, err := ch.Send(context.Background(), m)
 	if err != nil || ref != "" {
 		t.Fatalf("Send = %q, %v", ref, err)

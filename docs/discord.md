@@ -121,6 +121,8 @@ Text from an alert is escaped, and no message is allowed to mention anyone, so a
 
 A recurring [[summaries|summary]] of alerts, when the configuration asks for one, is a message of its own with no buttons.
 
+The three newest [[notes]] on the group and its alerts are in a **Notes** field of the embed, a line each, with who wrote each and when; a note that is added, edited or deleted updates the message in a channel; a direct message shows it the next time the group changes. Notes are written in the web interface, in Slack or through the API: a Discord message has no button that adds one.
+
 ## Buttons
 
 A message carries a button for each thing that can be done to the alert in its current state:

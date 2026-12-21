@@ -7,12 +7,14 @@ import (
 )
 
 // How much of each alert a summary shows, and how many alerts go into one
-// section. Ten lines of 100 bytes of title, 80 of labels and the notes stay
-// within the 3000 characters of a section.
+// section. Eight lines of 100 bytes of title, 80 of labels, what
+// Summary.Notes says and 60 of the latest note stay within the 3000
+// characters of a section.
 const (
 	maxSummaryTitle   = 100
 	maxSummaryLabels  = 80
-	summaryPerSection = 10
+	maxSummaryNote    = 60
+	summaryPerSection = 8
 )
 
 // renderSummary builds the message of a summary. It has no buttons: it is
@@ -37,7 +39,11 @@ func renderSummary(s notify.Summary) message {
 		if labels := oneLine(labelLine(a.Labels, maxSummaryLabels)); labels != "" {
 			line += " " + labels
 		}
-		lines = append(lines, line+" · "+s.Notes(a))
+		line += " · " + s.Notes(a)
+		if note := s.LatestNote(a); note != "" {
+			line += " · :memo: " + clip(escape(note), maxSummaryNote)
+		}
+		lines = append(lines, line)
 	}
 	if more := s.More(); more != "" {
 		lines = append(lines, more)

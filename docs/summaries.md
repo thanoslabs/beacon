@@ -47,12 +47,13 @@ Mon 7 Dec 09:00 to Mon 14 Dec 2026 09:00 UTC
 
 Still firing, oldest first
 🔴 Certificate expires soon  alertname=CertExpiry host=web2 · warning, for 19 days
-🟡 Disk is full on db1  alertname=DiskFull host=db1 · critical, for 6 days, acknowledged
+🟡 Disk is full on db1  alertname=DiskFull host=db1 · critical, for 6 days, acknowledged · 📝 Ada Lovelace: waiting for the new disk
 🔴 Backup is late  alertname=BackupLate job=nightly · warning, for 3 hours, silenced
 ```
 
 - **Fired** and **resolved** count what happened in the period. An alert that did both counts in both. Repeated deliveries of an open alert do not count.
 - **Still firing** is every alert that is not resolved when the summary is sent, however long ago it began. An alert that someone acknowledged or snoozed is included and says so: its source still reports it, and it is the easiest one to forget.
+- **The newest [[notes|note]]** on a listed alert, or on its group, follows it, clipped to a few words: who wrote it and the start of what they wrote.
 - **A silenced alert is listed too**, and marked. A silence stops notifications about an alert ([[silences]]); the alert is still open. So is an alert that a maintenance window keeps quiet, marked `in maintenance` ([[maintenance-windows]]), and an alert that a broader one inhibits, marked `inhibited` ([[inhibition]]).
 - Twenty alerts are listed, and the rest are counted. With `auth.public_url` set, a link leads to the list in the web interface.
 

@@ -221,6 +221,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 		inhibitor:           inhibitor,
 		maintenanceAPI:      maintenance.NewHandler(logger, windows),
 		alertsAPI:           api.NewAlerts(logger, alerts),
+		notesAPI:            api.NewNotes(logger, alerts),
 		provisionedAPI:      api.NewProvisioned(logger, pool),
 		schedules:           schedules,
 		scheduleAPI:         schedule.NewHandler(logger, schedules),

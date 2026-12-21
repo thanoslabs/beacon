@@ -38,6 +38,7 @@ Notifications are about a group of alerts, not about each alert; [[configuration
 | An alert joins a group that was told about, or a source resolves one | When `group_interval` (5 minutes by default) has passed since the last notification caused by a source: at once if it has, otherwise then. Everything that happened in between is in the one update. |
 | A source resolves the last alert | The same; the notification has the reason `resolved` |
 | Someone acknowledges, snoozes or resolves, or a snooze ends | At once. A person who presses a button sees the result. |
+| Someone adds, edits, deletes or purges a [[notes|note]] | At once, to the messages of a group that are edited in place in a channel (Slack, Discord). Email, outbound webhooks and direct messages to a person show it in their next update, and a group that was not told about yet in its first message. |
 | A source delivers an alert that is already open again | Never. Repeats are not news. |
 
 - **A group that resolves during its wait tells nobody.** A problem that came and went within `group_wait` produces no notification at all. The alerts and their timelines are stored.

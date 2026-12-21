@@ -465,7 +465,7 @@ A unique index on (`source_id`, `fingerprint`) for rows whose status is not `res
 | `id` | `bigint` | Identity |
 | `alert_id` | `uuid` | Nullable for events about a whole group |
 | `alert_group_id` | `uuid` | |
-| `type` | `text` | `fired`, `acknowledged`, `snoozed`, `snooze_ended`, `resolved`, `escalated`, `repaged`, `heartbeat_missed`, `heartbeat_recovered`, `notification_sent`, `notification_failed` and so on |
+| `type` | `text` | `fired`, `acknowledged`, `snoozed`, `snooze_ended`, `resolved`, `escalated`, `repaged`, `heartbeat_missed`, `heartbeat_recovered`, `notification_sent`, `notification_failed`, `note_added`, `note_edited`, `note_deleted`, `note_purged` and so on |
 | `actor_type` | `text` | `user`, `api_token`, `source` or `system` |
 | `actor_id` | `uuid` | Nullable |
 | `actor_provider`, `actor_external_id` | `text` | Nullable, set together. The chat account of a person who acted from Slack or Discord, in the same form as `user_identities`. `actor_id` stays null until that account is linked to a user. |
@@ -480,7 +480,9 @@ A unique index on (`source_id`, `fingerprint`) for rows whose status is not `res
 
 **`silences`**: `id`, `matchers` (`jsonb`: list of label, operator, value), `starts_at`, `ends_at`, `created_by`, `created_by_token`, `comment`, `created_at`. Expiring a silence early sets `ends_at` to now, and `starts_at` too when the silence had not begun.
 
-The author is exactly one of `created_by`, which references `users`, and `created_by_token`, which references `api_tokens`. The second column was added with silences (issue 28): the first version of this design had only `created_by`, which cannot name a token, and a silence created by automation would have had no author. [[silences]] describes the API.
+**`alert_notes`**: `id`, `alert_group_id`, `alert_id` (null for a note on the whole group), `body`, `author_type` (`user` or `api_token`), `author_id`, `author_name`, `author_provider`, `created_at`, `edited_at`, `deleted_at`, `purged_at`. Added with notes (issue 157); see [[notes]]. The current text is here; the events `note_edited` and `note_deleted` carry the note's identifier and the text they replaced (`was`), which is the audit trail. Deleting a note empties `body`; purging it also removes `was` from its events and sets `purged_at`. `author_id` names a user or a token by `author_type`, as `alert_events.actor_id` does, and is what decides who may change the note. The body is 1 to 2000 characters while the note exists.
+
+The author of a silence is exactly one of `created_by`, which references `users`, and `created_by_token`, which references `api_tokens`. The second column was added with silences (issue 28): the first version of this design had only `created_by`, which cannot name a token, and a silence created by automation would have had no author. [[silences]] describes the API.
 
 **`maintenance_windows`**: `id`, `matchers` (`jsonb`, as for a silence), `starts_at` and `ends_at` (the first occurrence), `repeat` (`daily`, `weekly` or null), `repeat_until`, `time_zone`, `reason`, `created_by`, `created_by_token`, `created_at`, `ended_at`. The windows that people create through the API; the windows of the configuration files are read from the active configuration and have no row, because nothing refers to them but the keys in `waiting_for`. Ending a window sets `ended_at`, and no occurrence applies from then on. The author is exactly one of `created_by` and `created_by_token`, as for a silence. Added with maintenance windows (issue 155); the first version of this design had none. [[maintenance-windows]] describes them.
 

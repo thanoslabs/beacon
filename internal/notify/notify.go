@@ -72,6 +72,10 @@ type Message struct {
 	Alerts []alert.Alert
 	// Events is the timeline of the group, oldest first.
 	Events []alert.Event
+	// Notes are the notes of the group and of its alerts that have not been
+	// deleted, oldest first. Their text was typed by people; escape it like
+	// the text of an alert.
+	Notes []alert.Note
 	// PreviousRef is the reference the channel returned for the last message
 	// it delivered about this group to this destination, or empty. A channel
 	// that can change a message in place uses it to update that message

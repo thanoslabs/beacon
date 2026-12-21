@@ -113,7 +113,12 @@ This is version `1`. Fields may be added to it without a new version, so **a rec
   "paged": [
     {"email": "ada@example.com", "name": "Ada Lovelace", "not_connected": []},
     {"email": "grace@example.com", "name": "Grace Hopper", "not_connected": ["Slack"]}
-  ]
+  ],
+  "notes": [
+    {"id": "b2e6d4f3-1c7a-4d2f-8b1e-7a2a4c3d5e6f", "alert_id": "9b2d6c1e-0a4f-4a57-8a0c-5f3c7d2e1b90", "body": "Cleared old WAL files, 40% free now.",
+     "author_type": "user", "author_name": "Ada Lovelace", "created_at": "2026-03-01T12:02:00Z", "edited_at": null}
+  ],
+  "notes_omitted": 0
 }
 ```
 
@@ -143,6 +148,12 @@ This is version `1`. Fields may be added to it without a new version, so **a rec
 | `alerts[].web_url` | string | The page of the alert in the [[web|web interface]], for a person: the link to put into a ticket or a message. Absent like `url`. Added to version 1 when the web interface arrived; `url` kept its meaning. |
 | `last_change` | object | The latest state change of the alert the group's status is taken from: its `type` (`fired`, `acknowledged`, `snoozed`, `snooze_ended` or `resolved`), when, and who: `actor_type` is `user`, `api_token`, `source` or `system`, and `actor_name` a person's name, `the source` or `Beacon`. Absent when the timeline has none. |
 | `paged` | array | The people the escalation policy has paged so far, or meant to. `not_connected` lists the chat services in which a person has no linked account ([[escalation#Who is skipped]]). |
+| `notes` | array | The [[notes]] on the group and on the alerts of the payload, oldest first, the newest 20 of them. A note sends no request by itself; it is in the next one. Added to version 1 with notes. |
+| `notes[].alert_id` | string | The alert the note is on, or `null` for the whole group |
+| `notes[].body` | string | What the author wrote, as they typed it: text from a person, like an alert's labels |
+| `notes[].author_type`, `notes[].author_name` | string | `user` or `api_token`, and what the author was called when they wrote it |
+| `notes[].created_at`, `notes[].edited_at` | time | When it was written, and last edited or `null` |
+| `notes_omitted` | number | How many older notes did not fit |
 
 Times are RFC 3339, in UTC. Arrays and objects are never `null`.
 

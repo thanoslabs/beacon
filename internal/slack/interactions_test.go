@@ -153,8 +153,9 @@ func TestSnoozeAndResolveFromSlack(t *testing.T) {
 	}
 	f.attempts(t)
 	msg = f.fake.Messages()[0]
-	if !strings.Contains(msg.JSON(), "Resolved by alice") || strings.Contains(msg.JSON(), `"actions"`) {
-		t.Errorf("message after resolve should name alice and have no buttons: %s", msg.JSON())
+	if !strings.Contains(msg.JSON(), "Resolved by alice") || strings.Contains(msg.JSON(), "beacon_acknowledge") ||
+		strings.Contains(msg.JSON(), "beacon_snooze") || strings.Contains(msg.JSON(), "beacon_resolve") {
+		t.Errorf("message after resolve should name alice and offer no action: %s", msg.JSON())
 	}
 }
 
@@ -339,6 +340,10 @@ func TestInteractionsBeaconDoesNotUse(t *testing.T) {
 
 // brokenAlerts stands in for a database that is down.
 type brokenAlerts struct{}
+
+func (brokenAlerts) AddNote(context.Context, alert.NewNote) (alert.Note, error) {
+	return alert.Note{}, errors.New("the database is down")
+}
 
 func (brokenAlerts) ApplyToGroup(context.Context, string, alert.Action, alert.Actor, alert.Options) ([]alert.Alert, error) {
 	return nil, errors.New("connection refused to db.internal")

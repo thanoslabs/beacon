@@ -38,6 +38,29 @@ type Payload struct {
 	// Paged lists the people the escalation policy has paged so far, or
 	// meant to.
 	Paged []Person `json:"paged"`
+	// Notes are the newest notes of the group and of the alerts the payload
+	// is about, oldest first, at most MaxNotes of them. NotesOmitted counts
+	// the older ones.
+	Notes        []Note `json:"notes"`
+	NotesOmitted int    `json:"notes_omitted"`
+}
+
+// MaxNotes bounds how many notes a payload carries.
+const MaxNotes = 20
+
+// Note is a note that a person wrote on the group or on one of its alerts.
+type Note struct {
+	ID string `json:"id"`
+	// AlertID is the alert the note is on, or null for the whole group.
+	AlertID *string `json:"alert_id"`
+	// Body is what was written, as it was typed.
+	Body string `json:"body"`
+	// AuthorType is user or api_token, and AuthorName what to call them.
+	AuthorType alert.ActorType `json:"author_type"`
+	AuthorName string          `json:"author_name"`
+	CreatedAt  time.Time       `json:"created_at"`
+	// EditedAt is when the text was last changed, or null.
+	EditedAt *time.Time `json:"edited_at"`
 }
 
 // Group is the alert group a payload is about.
@@ -108,7 +131,7 @@ func build(m notify.Message, now time.Time, alertURL, alertPage func(id string) 
 	p := Payload{
 		Version: Version, ID: m.Notification.ID, Reason: m.Notification.Reason, SentAt: now.UTC(),
 		Group:  Group{ID: m.Notification.GroupID, Status: alert.StatusResolved, Labels: nonNil(m.Group.Labels), Counts: map[alert.Status]int{}},
-		Alerts: []Alert{}, Paged: []Person{},
+		Alerts: []Alert{}, Paged: []Person{}, Notes: []Note{},
 	}
 	for _, status := range notify.StatusOrder {
 		p.Group.Counts[status] = 0
@@ -119,6 +142,26 @@ func build(m notify.Message, now time.Time, alertURL, alertPage func(id string) 
 			missing = []string{}
 		}
 		p.Paged = append(p.Paged, Person{Email: person.Email, Name: person.Name, NotConnected: missing})
+	}
+	shown := make(map[string]bool, len(m.Alerts))
+	for _, a := range m.Alerts {
+		shown[a.ID] = true
+	}
+	for _, n := range m.Notes {
+		if n.AlertID != "" && !shown[n.AlertID] {
+			// A note on an alert that a silence hides.
+			continue
+		}
+		note := Note{ID: n.ID, Body: n.Body, AuthorType: n.Author.Type, AuthorName: n.Author.Name, CreatedAt: n.CreatedAt.UTC(), EditedAt: utc(n.EditedAt)}
+		if n.AlertID != "" {
+			id := n.AlertID
+			note.AlertID = &id
+		}
+		p.Notes = append(p.Notes, note)
+	}
+	if len(p.Notes) > MaxNotes {
+		p.NotesOmitted = len(p.Notes) - MaxNotes
+		p.Notes = p.Notes[p.NotesOmitted:]
 	}
 	if len(m.Alerts) == 0 {
 		return p

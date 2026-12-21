@@ -32,6 +32,10 @@ func (c *Channel) SendSummary(ctx context.Context, s notify.Summary) error {
 	return err
 }
 
+// EditsInPlace reports that an update edits the message posted before, so
+// the pipeline tells the channel about notes.
+func (c *Channel) EditsInPlace() bool { return true }
+
 // Send posts the message for m, or updates the one posted before. The
 // reference it returns is the channel ID and message timestamp, which is what
 // Slack needs to update the message later.
