@@ -164,8 +164,8 @@ func alertPayload(name, summary string) string {
 	return `{"labels": {"alertname": "` + name + `", "severity": "critical"}, "annotations": {"summary": "` + summary + `"}}`
 }
 
-// reloadAll gives every replica in turn the files, as a rolling change does,
-// and checks that each applied them.
+// reload gives replica i the files, as one step of a rolling change, and
+// checks that it applied them.
 func (in *install) reload(i int, yaml string, n int) {
 	in.t.Helper()
 	logs := in.replicas[i].reload(yaml, n)
@@ -253,10 +253,11 @@ func TestSeveralReplicas(t *testing.T) {
 		t.Fatalf("the first alert was re-paged before the rollout ended: the steps took longer than repage_after")
 	}
 
-	// 7. A replica is killed while Slack holds its request. Its claim on the
-	// notification runs out (the send timeout and a margin, about 45
-	// seconds), and another replica sends it, once. The replica that holds
-	// the request is the only one running when the alert comes.
+	// 7. A replica is killed while Slack holds its request, before its own
+	// send timeout could end it. Its claim on the notification runs out (the
+	// send timeout and a margin, about 45 seconds), and another replica sends
+	// it, once. The replica that holds the request is the only one running
+	// when the alert comes.
 	if code := r(1).terminate(); code != 0 {
 		t.Errorf("exit code after SIGTERM = %d", code)
 	}
@@ -271,17 +272,20 @@ func TestSeveralReplicas(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the page of the stuck queue never reached Slack")
 	}
+	r(0).kill()
+	killed := time.Now()
 	in.restart(1)
 	in.restart(2)
-	r(0).kill()
-	sent := time.Now()
-	for deadline := sent.Add(90 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-		if in.count(`SELECT count(*) FROM notifications WHERE alert_group_id = $1 AND reason = 'escalation_step' AND status = 'sent'`, stuck) == 1 {
+	for deadline := killed.Add(90 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if in.count(`SELECT count(*) FROM notifications WHERE alert_group_id = $1 AND reason = 'escalation_step' AND destination = 'C0NEW' AND status = 'sent'`, stuck) == 1 {
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("no replica sent the page that the killed replica left unfinished")
 		}
+	}
+	if took := time.Since(killed); took < 30*time.Second {
+		t.Errorf("the page was sent %s after the replica was killed, before its claim could run out", took)
 	}
 	in.restart(0)
 
