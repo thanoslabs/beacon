@@ -2,6 +2,7 @@ package inhibit_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -195,5 +196,46 @@ func TestAChainIsNotACircle(t *testing.T) {
 	got := f.inhibitedBy(a, b, c)
 	if got[0] != "" || got[1] != "A-hides-B:a" || got[2] != "B-hides-C:b" {
 		t.Errorf("inhibited by %q; want B held back by A, and C by B", got)
+	}
+}
+
+// TestCirclesAreFoundOncePerCall is the probe of a storm: two rules that
+// point at each other and 400 alerts on each side, a pair in each data
+// centre. Nobody is held back, and the work grows with the alerts, not
+// with their square: the circles are found once for the whole call, and an
+// alert is compared only with the alerts of its own data centre.
+func TestCirclesAreFoundOncePerCall(t *testing.T) {
+	f := newFixture(t, rule("NetDown", "DBDown"), rule("DBDown", "NetDown"))
+	const pairs = 400
+	var targets []alert.Alert
+	for i := range pairs {
+		dc := fmt.Sprintf("dc%d", i)
+		f.fire("net-"+dc, map[string]string{"alertname": "NetDown", "dc": dc})
+		targets = append(targets, f.fire("db-"+dc, map[string]string{"alertname": "DBDown", "dc": dc}))
+	}
+	for i, by := range f.inhibitedBy(targets...) {
+		if by != "" {
+			t.Fatalf("alert %d inhibited by %q; want nobody held back in a circle", i, by)
+		}
+	}
+	if steps := f.inhibitor.Steps(); steps > 10*pairs {
+		t.Errorf("%d pairs of alerts compared for %d alerts, want at most %d", steps, pairs, 10*pairs)
+	}
+
+	// In one data centre every alert links to every alert of the other
+	// side. Following that many links is bounded, and then they page.
+	g := newFixture(t, rule("NetDown", "DBDown"), rule("DBDown", "NetDown"))
+	targets = nil
+	for i := range pairs {
+		g.fire(fmt.Sprintf("net-%d", i), map[string]string{"alertname": "NetDown", "dc": "x"})
+		targets = append(targets, g.fire(fmt.Sprintf("db-%d", i), map[string]string{"alertname": "DBDown", "dc": "x"}))
+	}
+	for i, by := range g.inhibitedBy(targets...) {
+		if by != "" {
+			t.Fatalf("alert %d inhibited by %q; want it to page", i, by)
+		}
+	}
+	if steps := g.inhibitor.Steps(); steps > 2*inhibit.MaxLinks {
+		t.Errorf("%d pairs of alerts compared, want at most %d", steps, 2*inhibit.MaxLinks)
 	}
 }

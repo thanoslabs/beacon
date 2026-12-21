@@ -299,10 +299,11 @@ func (s *Store) NotifyDueGroup(ctx context.Context, notify func(ctx context.Cont
 	})
 	if failed != "" {
 		// Best effort: if this fails too, the group is simply tried again.
-		// What it waited for is forgotten, so that a wake cannot make it
-		// due again before the retry: the retry finds out afresh.
-		_, _ = s.db.Exec(context.WithoutCancel(ctx), `UPDATE alert_groups SET notify_at = $2, waiting_for = '{}' WHERE id = $1 AND notify_at IS NOT NULL`,
-			failed, s.now().Add(retryDueGroupAfter))
+		// A wait for a source that has resolved is forgotten, so that the
+		// wakes cannot make the group due again before the retry. The other
+		// waits are kept, so the retry records no event for them again.
+		_, _ = s.db.Exec(context.WithoutCancel(ctx), `UPDATE alert_groups SET notify_at = $2, waiting_for = `+WithoutResolvedSources+`
+			WHERE id = $1 AND notify_at IS NOT NULL`, failed, s.now().Add(retryDueGroupAfter), InhibitionKeyPrefix)
 	}
 	return found, err
 }
@@ -355,6 +356,18 @@ func (s *Store) WakeGroupsWaitingOnResolved(ctx context.Context, q postgres.Exec
 	}
 	return nil
 }
+
+// InhibitionKeyPrefix begins what a group or an escalation that an
+// inhibition holds back waits for, followed by the identifier of the source
+// alert (internal/inhibit).
+const InhibitionKeyPrefix = "inhibition:"
+
+// WithoutResolvedSources is the waiting_for of a row without the waits for
+// an inhibition whose source has resolved; $3 is InhibitionKeyPrefix. A row
+// whose attempt failed is left with it, so that the wakes do not make the
+// row due again before its retry, while what it still waits for is kept.
+const WithoutResolvedSources = `ARRAY(SELECT k FROM unnest(waiting_for) k WHERE NOT (starts_with(k, $3)
+	AND EXISTS (SELECT 1 FROM alerts a WHERE a.id::text = substr(k, length($3) + 1) AND a.status = 'resolved')))`
 
 func nonNilList(l []string) []string {
 	if l == nil {

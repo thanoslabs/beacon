@@ -11,6 +11,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/config"
 	"github.com/thanoslabs/beacon/internal/inhibit"
 	"github.com/thanoslabs/beacon/internal/notify"
+	"github.com/thanoslabs/beacon/internal/progress/progresstest"
 )
 
 // inhibitionFixture is an escalation fixture whose pipeline also follows an
@@ -263,4 +264,41 @@ func TestSourceResolvingPagesOnceAmongReplicas(t *testing.T) {
 			t.Errorf("after the host is back: pages of a group = %q, want the second step once", got)
 		}
 	}
+}
+
+// TestAFailedGroupKeepsItsRetry: once the source resolves, a group that it
+// held back is due; when telling about it fails, the group waits for its
+// retry, and the look for due groups does not make it due again every
+// second meanwhile.
+func TestAFailedGroupKeepsItsRetry(t *testing.T) {
+	f := newInhibitionFixture(t)
+	ctx := context.Background()
+	down := f.fire("HostDown", "db1")
+	disk := f.fire("DiskFull", "db1")
+	f.clock.Advance(30 * time.Second)
+	f.tick()
+	f.expect("held back", disk.GroupID, "")
+
+	breakIt, repair := progresstest.RefuseWrites("INSERT", "notifications")
+	if _, err := f.pool.Exec(ctx, breakIt); err != nil {
+		t.Fatal(err)
+	}
+	f.resolve(down)
+	if _, err := f.p.NotifyDueGroups(ctx); err == nil {
+		t.Fatal("NotifyDueGroups succeeded while notifications cannot be written")
+	}
+	var waiting []string
+	if err := f.pool.QueryRow(ctx, `SELECT waiting_for FROM alert_groups WHERE id = $1`, disk.GroupID).Scan(&waiting); err != nil || len(waiting) != 0 {
+		t.Errorf("waiting_for after the failure = %v, %v; want the resolved source forgotten", waiting, err)
+	}
+	f.clock.Advance(time.Second)
+	if n, _ := f.p.NotifyDueGroups(ctx); n != 0 {
+		t.Errorf("%d groups looked at a second after the failure, want none before the retry", n)
+	}
+	if _, err := f.pool.Exec(ctx, repair); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(30 * time.Second)
+	f.tick()
+	f.expect("the retry", disk.GroupID, "escalation_step")
 }

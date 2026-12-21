@@ -394,10 +394,11 @@ func (p *Pipeline) escalateOne(ctx context.Context) (found bool, err error) {
 		// Best effort: if this fails too, the escalation is simply tried
 		// again. Only a timer that is still due is moved: an
 		// acknowledgement that waited for the row has set one of its own.
-		// What it waited for is forgotten, so that a wake cannot make it
-		// due again before the retry.
-		_, _ = p.db.Exec(context.WithoutCancel(ctx), `UPDATE escalations SET next_step_at = $2, waiting_for = '{}' WHERE alert_group_id = $1 AND next_step_at <= $3`,
-			failed, p.now().Add(retryEscalationAfter), p.now())
+		// A wait for a source that has resolved is forgotten, so that the
+		// wakes cannot make it due again before the retry; the other waits
+		// are kept.
+		_, _ = p.db.Exec(context.WithoutCancel(ctx), `UPDATE escalations SET next_step_at = $2, waiting_for = `+alert.WithoutResolvedSources+`
+			WHERE alert_group_id = $1 AND next_step_at <= $4`, failed, p.now().Add(retryEscalationAfter), alert.InhibitionKeyPrefix, p.now())
 	}
 	return found, err
 }
