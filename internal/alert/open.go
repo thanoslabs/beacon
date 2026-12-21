@@ -13,34 +13,34 @@ type Reader interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
-// FirstOpen looks through the open alerts whose labels hold every pair of
-// contains, other than the alert except, oldest first, and returns the first
-// for which match is true. ok is false when there is none. Inhibition asks
-// it for a source: contains narrows the search in Postgres, and match
+// Open returns the open alerts whose labels hold every pair of contains
+// and for which match is true, oldest first. Inhibition asks it for the
+// sources of a rule: contains narrows the search in Postgres, and match
 // decides.
-func FirstOpen(ctx context.Context, q Reader, contains map[string]string, except string, match func(Alert) bool) (a Alert, ok bool, err error) {
+func Open(ctx context.Context, q Reader, contains map[string]string, match func(Alert) bool) ([]Alert, error) {
 	if contains == nil {
 		contains = map[string]string{}
 	}
 	labels, err := json.Marshal(contains)
 	if err != nil {
-		return Alert{}, false, fmt.Errorf("encode labels: %w", err)
+		return nil, fmt.Errorf("encode labels: %w", err)
 	}
 	rows, err := q.Query(ctx, `SELECT `+alertColumns+` FROM alerts
-		WHERE status <> 'resolved' AND labels @> $1 AND id::text <> $2
-		ORDER BY started_at, id`, labels, except)
+		WHERE status <> 'resolved' AND labels @> $1
+		ORDER BY started_at, id`, labels)
 	if err != nil {
-		return Alert{}, false, fmt.Errorf("read open alerts: %w", err)
+		return nil, fmt.Errorf("read open alerts: %w", err)
 	}
 	defer rows.Close()
+	var out []Alert
 	for rows.Next() {
 		a, err := scanAlert(rows)
 		if err != nil {
-			return Alert{}, false, err
+			return nil, err
 		}
 		if match(a) {
-			return a, true, nil
+			out = append(out, a)
 		}
 	}
-	return Alert{}, false, rows.Err()
+	return out, rows.Err()
 }

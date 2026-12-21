@@ -61,7 +61,7 @@ func (p *Pipeline) NotifyDueGroups(ctx context.Context) (n int, err error) {
 
 // notifyDueGroups tells worker what became of each group.
 func (p *Pipeline) notifyDueGroups(ctx context.Context, worker *progress.Worker) (n int, err error) {
-	if *p.inhibitor.Load() != nil {
+	if in := *p.inhibitor.Load(); in != nil && in.HasRules() {
 		if err := p.alerts.WakeGroupsWaitingOnResolved(ctx, p.db, inhibit.KeyPrefix); err != nil {
 			worker.Report(false, err)
 			return 0, err
@@ -100,6 +100,10 @@ type Inhibitor interface {
 	// Inhibited returns, for each of alerts that is inhibited, what
 	// inhibits it, read through q.
 	Inhibited(ctx context.Context, q alert.Reader, alerts []alert.Alert) (map[string]inhibit.Inhibition, error)
+	// HasRules reports whether any rule is in force. Without one nothing
+	// waits for an inhibition: the reload that removed the last rule woke
+	// whatever did.
+	HasRules() bool
 }
 
 // InhibitionRecheck is how long a group or an escalation that an inhibition

@@ -229,4 +229,38 @@ func TestSourceResolvingPagesOnceAmongReplicas(t *testing.T) {
 			t.Errorf("pages of a group = %q, want the first step once", got)
 		}
 	}
+
+	// The escalations: the host goes down again, which holds every second
+	// step back while replicas look for due steps at the same moment, and
+	// once it is back up each runs once.
+	down = f.fire("HostDown", "db1")
+	escalateAmongReplicas := func() {
+		var wg sync.WaitGroup
+		for range 6 {
+			p := f.replica()
+			p.SetInhibitor(f.inhibitor)
+			wg.Go(func() {
+				if _, err := p.EscalateDue(ctx); err != nil {
+					t.Errorf("EscalateDue: %v", err)
+				}
+			})
+		}
+		wg.Wait()
+		f.escalate()
+	}
+	f.clock.Advance(5 * time.Minute)
+	escalateAmongReplicas()
+	for _, g := range groups {
+		if got := f.pages(g); got != "#alerts" {
+			t.Errorf("while the host is down: pages of a group = %q, want the first step alone", got)
+		}
+	}
+	f.clock.Advance(time.Minute)
+	f.resolve(down)
+	escalateAmongReplicas()
+	for _, g := range groups {
+		if got := f.pages(g); got != "#alerts #team" {
+			t.Errorf("after the host is back: pages of a group = %q, want the second step once", got)
+		}
+	}
 }

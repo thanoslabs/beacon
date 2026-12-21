@@ -299,7 +299,9 @@ func (s *Store) NotifyDueGroup(ctx context.Context, notify func(ctx context.Cont
 	})
 	if failed != "" {
 		// Best effort: if this fails too, the group is simply tried again.
-		_, _ = s.db.Exec(context.WithoutCancel(ctx), `UPDATE alert_groups SET notify_at = $2 WHERE id = $1 AND notify_at IS NOT NULL`,
+		// What it waited for is forgotten, so that a wake cannot make it
+		// due again before the retry: the retry finds out afresh.
+		_, _ = s.db.Exec(context.WithoutCancel(ctx), `UPDATE alert_groups SET notify_at = $2, waiting_for = '{}' WHERE id = $1 AND notify_at IS NOT NULL`,
 			failed, s.now().Add(retryDueGroupAfter))
 	}
 	return found, err

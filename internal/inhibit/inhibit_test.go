@@ -146,3 +146,54 @@ func TestFindForTheAPI(t *testing.T) {
 		t.Errorf("ref = %+v", refs[0])
 	}
 }
+
+// rule is an inhibition rule from the alerts named source to those named
+// target, with the same dc.
+func rule(source, target string) config.InhibitionRule {
+	return config.InhibitionRule{
+		Name:   source + "-hides-" + target,
+		Source: config.LabelMatchers{Match: map[string]string{"alertname": source}},
+		Target: config.LabelMatchers{Match: map[string]string{"alertname": target}},
+		Equal:  []string{"dc"},
+	}
+}
+
+func TestRulesThatPointAtEachOtherHoldNothingBack(t *testing.T) {
+	f := newFixture(t, rule("NetDown", "DBDown"), rule("DBDown", "NetDown"))
+	net := f.fire("net", map[string]string{"alertname": "NetDown", "dc": "x"})
+	db := f.fire("db", map[string]string{"alertname": "DBDown", "dc": "x"})
+	if got := f.inhibitedBy(net, db); got[0] != "" || got[1] != "" {
+		t.Errorf("inhibited by %q; want neither to hold the other back", got)
+	}
+}
+
+func TestACircleOfThreeHoldsNothingBack(t *testing.T) {
+	f := newFixture(t, rule("A", "B"), rule("B", "C"), rule("C", "A"))
+	a := f.fire("a", map[string]string{"alertname": "A", "dc": "x"})
+	b := f.fire("b", map[string]string{"alertname": "B", "dc": "x"})
+	c := f.fire("c", map[string]string{"alertname": "C", "dc": "x"})
+	if got := f.inhibitedBy(a, b, c); got[0] != "" || got[1] != "" || got[2] != "" {
+		t.Errorf("inhibited by %q; want nobody in the circle held back", got)
+	}
+
+	// Outside the circle, its members still hold back what they cause.
+	d := f.fire("d", map[string]string{"alertname": "B", "dc": "y"})
+	if got := f.inhibitedBy(d); got[0] != "" {
+		t.Errorf("B in another dc inhibited by %q; want nothing", got)
+	}
+	f.fire("a-y", map[string]string{"alertname": "A", "dc": "y"})
+	if got := f.inhibitedBy(d); got[0] != "A-hides-B:a-y" {
+		t.Errorf("B in dc y inhibited by %q; want A of dc y, which nothing holds back", got)
+	}
+}
+
+func TestAChainIsNotACircle(t *testing.T) {
+	f := newFixture(t, rule("A", "B"), rule("B", "C"))
+	a := f.fire("a", map[string]string{"alertname": "A", "dc": "x"})
+	b := f.fire("b", map[string]string{"alertname": "B", "dc": "x"})
+	c := f.fire("c", map[string]string{"alertname": "C", "dc": "x"})
+	got := f.inhibitedBy(a, b, c)
+	if got[0] != "" || got[1] != "A-hides-B:a" || got[2] != "B-hides-C:b" {
+		t.Errorf("inhibited by %q; want B held back by A, and C by B", got)
+	}
+}

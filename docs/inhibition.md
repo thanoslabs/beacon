@@ -33,8 +33,9 @@ On each side, `match` takes exact values and `match_re` regular expressions anch
 
 ## What inhibits what
 
-- **A source inhibits while it is open**: firing, acknowledged or snoozed. Acknowledging the broad alert means somebody has the problem, and that is no reason to page for every alert beneath it. A source that is silenced or in maintenance still inhibits.
+- **A source inhibits while it is open**: firing, acknowledged or snoozed. Acknowledging the broad alert means somebody has the problem, and that is no reason to page for every alert beneath it. A source that is silenced or in maintenance still inhibits, so silencing the broad alert, or putting it in a maintenance window, also keeps every alert it holds back quiet for as long as it stays open. To let those page, end the silence or the window and resolve or narrow the broad alert, or leave the targets out of the rule.
 - **An alert never inhibits itself.** And when an alert matches both the source and the target of a rule, as a `critical` alert does in a rule from `critical` to `critical|warning`, only a source that does not match the target can hold it back. Two such alerts never hold each other back, so a pair of broad alerts still pages.
+- **Alerts never hold each other back in a circle.** With a rule from `NetDown` to `DBDown` and another from `DBDown` to `NetDown`, both with `equal: [dc]`, a `NetDown` and a `DBDown` of one data centre both page: a source that the alert itself holds back, directly or through other open alerts (`A` holds back `B`, `B` holds back `C`, `C` holds back `A`), does not count. Otherwise every alert of the circle would wait for another, and nobody would hear of any of them.
 - **Only open alerts are held back.** A resolved alert is never inhibited.
 - When several sources inhibit an alert, it waits for the oldest source of the first rule, in the order of the files, that holds it back. When that one resolves, the alert looks again, and waits for the next if there is one.
 

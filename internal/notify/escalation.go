@@ -345,7 +345,7 @@ func (p *Pipeline) EscalateDue(ctx context.Context) (n int, err error) {
 
 // escalateDue tells worker what became of each escalation.
 func (p *Pipeline) escalateDue(ctx context.Context, worker *progress.Worker) (n int, err error) {
-	if *p.inhibitor.Load() != nil {
+	if in := *p.inhibitor.Load(); in != nil && in.HasRules() {
 		if err := p.wakeEscalationsOfResolved(ctx); err != nil {
 			worker.Report(false, err)
 			return 0, err
@@ -394,7 +394,9 @@ func (p *Pipeline) escalateOne(ctx context.Context) (found bool, err error) {
 		// Best effort: if this fails too, the escalation is simply tried
 		// again. Only a timer that is still due is moved: an
 		// acknowledgement that waited for the row has set one of its own.
-		_, _ = p.db.Exec(context.WithoutCancel(ctx), `UPDATE escalations SET next_step_at = $2 WHERE alert_group_id = $1 AND next_step_at <= $3`,
+		// What it waited for is forgotten, so that a wake cannot make it
+		// due again before the retry.
+		_, _ = p.db.Exec(context.WithoutCancel(ctx), `UPDATE escalations SET next_step_at = $2, waiting_for = '{}' WHERE alert_group_id = $1 AND next_step_at <= $3`,
 			failed, p.now().Add(retryEscalationAfter), p.now())
 	}
 	return found, err
