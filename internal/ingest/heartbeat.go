@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -80,7 +81,7 @@ func (h *Handler) serveHeartbeat(w http.ResponseWriter, r *http.Request, src Sou
 		return
 	}
 	res := response{Result: resultCheckedIn}
-	err := h.heartbeats.CheckIn(ctx, src.heartbeat(), func(ctx context.Context, tx pgx.Tx, rec heartbeat.Recovery) error {
+	err := h.heartbeats.CheckIn(ctx, src.ID, func(ctx context.Context, tx pgx.Tx, rec heartbeat.Recovery) error {
 		err := alert.AppendEvent(ctx, tx, &alert.Event{AlertID: rec.AlertID, GroupID: rec.GroupID, Type: EventHeartbeatRecovered,
 			Actor: alert.Source(src.ID), OccurredAt: rec.CheckedInAt, Data: map[string]any{"last_check_in_at": stamp(rec.LastCheckIn)}})
 		if err != nil {
@@ -97,6 +98,14 @@ func (h *Handler) serveHeartbeat(w http.ResponseWriter, r *http.Request, src Sou
 		}
 		return nil
 	})
+	if errors.Is(err, heartbeat.ErrNotWatched) {
+		// This replica runs older files than were applied last, which no
+		// longer have the source as a heartbeat. Retrying would not help.
+		h.requested(src, resultIgnored)
+		h.logger.WarnContext(ctx, "check-in ignored: the configuration applied last has no such heartbeat", slog.String("source", src.Name))
+		h.write(w, r, http.StatusOK, response{Result: resultIgnored})
+		return
+	}
 	if err != nil {
 		h.failed(w, r, src, err)
 		return
