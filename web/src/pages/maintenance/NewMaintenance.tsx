@@ -53,6 +53,18 @@ export function NewMaintenance() {
 
   const matchers = matchersOf(rows);
 
+  // Going from once to repeating, or back, changes the zone the times are
+  // read in, so the times typed so far are cleared rather than taken to
+  // mean another moment.
+  function changeRepeat(next: typeof repeat) {
+    if ((next === "") !== (repeat === "")) {
+      setStarts("");
+      setEnds("");
+      setUntil("");
+    }
+    setRepeat(next);
+  }
+
   // A window that repeats keeps its time of day in its own zone, so the times
   // of the form are read on that zone's clocks; one that happens once on the
   // device's.
@@ -91,7 +103,7 @@ export function NewMaintenance() {
 
             <div className="field">
               <label htmlFor={ids.repeat}>Happens</label>
-              <select id={ids.repeat} className="input" value={repeat} onChange={(event) => setRepeat(event.target.value as typeof repeat)} aria-invalid={fault === "repeat"}>
+              <select id={ids.repeat} className="input" value={repeat} onChange={(event) => changeRepeat(event.target.value as typeof repeat)} aria-invalid={fault === "repeat"}>
                 {repeats.map((choice) => (
                   <option key={choice.value} value={choice.value}>
                     {choice.label}

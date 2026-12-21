@@ -307,6 +307,7 @@ func TestEveryWindowIsRemembered(t *testing.T) {
 func TestWindowEndPagesOnceAmongReplicas(t *testing.T) {
 	f := newMaintenanceFixture(t)
 	ctx := context.Background()
+	var all []string
 	for round, early := range []bool{false, true} {
 		w, err := f.windows.Create(ctx, maintenance.New{
 			Matchers: []silence.Matcher{{Label: "alertname", Operator: silence.Matches, Value: "A[0-9]+"}},
@@ -359,6 +360,56 @@ func TestWindowEndPagesOnceAmongReplicas(t *testing.T) {
 			if got := f.pages(g); got != "#alerts" {
 				t.Errorf("early %v: pages of a group = %q, want the first step once", early, got)
 			}
+		}
+		all = append(all, groups...)
+	}
+
+	// The escalations: a window that begins holds every second step back
+	// while replicas look for due steps at the same moment, and when it is
+	// ended each runs once.
+	w, err := f.windows.Create(ctx, maintenance.New{
+		Matchers: []silence.Matcher{{Label: "alertname", Operator: silence.Matches, Value: "A[0-9]+"}},
+		EndsAt:   f.clock.Now().Add(time.Hour), Reason: "patching",
+	}, f.author)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(10 * time.Minute)
+	escalateAmongReplicas := func() int {
+		var (
+			wg    sync.WaitGroup
+			mu    sync.Mutex
+			total int
+		)
+		for range 6 {
+			p := f.replica()
+			p.SetWindows(f.windows)
+			wg.Go(func() {
+				n, err := p.EscalateDue(ctx)
+				if err != nil {
+					t.Errorf("EscalateDue: %v", err)
+				}
+				mu.Lock()
+				total += n
+				mu.Unlock()
+			})
+		}
+		wg.Wait()
+		return total + f.escalate()
+	}
+	escalateAmongReplicas()
+	for _, g := range all {
+		if got := f.pages(g); got != "#alerts" {
+			t.Errorf("during the window: pages of a group = %q, want the first step alone", got)
+		}
+	}
+	if _, err := f.windows.End(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	escalateAmongReplicas()
+	for _, g := range all {
+		if got := f.pages(g); got != "#alerts #team" {
+			t.Errorf("after the window: pages of a group = %q, want the second step once", got)
 		}
 	}
 }

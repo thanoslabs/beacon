@@ -168,7 +168,11 @@ describe("a new maintenance window", () => {
     pages("/maintenance/new");
 
     await user.type(screen.getByLabelText("Value of matcher 1"), "BackupRunning");
+    // A time typed for a window that happens once is not taken to mean
+    // another moment when the window becomes one that repeats.
+    await user.type(screen.getByLabelText("Starts"), "2026-12-24T09:00");
     await user.selectOptions(screen.getByLabelText("Happens"), "daily");
+    expect(screen.getByLabelText("Starts")).toHaveValue("");
     const zone = screen.getByLabelText("Time zone of the occurrences");
     await user.clear(zone);
     await user.type(zone, "Europe/Berlin");
@@ -197,11 +201,13 @@ describe("a new maintenance window", () => {
     pages("/maintenance/new");
 
     await user.type(screen.getByLabelText("Value of matcher 1"), "BackupRunning");
-    await user.type(screen.getByLabelText("Starts"), "2026-12-24T22:00");
     await user.selectOptions(screen.getByLabelText("Happens"), "weekly");
     const zone = screen.getByLabelText("Time zone of the occurrences");
     await user.clear(zone);
     await user.type(zone, "Mars/Olympus");
+    // A zone the browser does not know: the time is read on the device's
+    // clock, and Beacon refuses the zone.
+    await user.type(screen.getByLabelText("Starts"), "2026-12-24T22:00");
     await user.type(screen.getByLabelText("Why"), "backups");
     await user.click(screen.getByRole("button", { name: "Create the window" }));
 

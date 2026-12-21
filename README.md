@@ -25,11 +25,11 @@ Open <http://localhost:8080>, sign in with the password `local-development-passw
 ## What Beacon does
 
 - **Ingestion**: alerts from Alertmanager, Grafana alerting and a generic JSON webhook, deduplicated by fingerprint and resolved when the source resolves them. [Heartbeats](docs/heartbeats.md) page when a job or a Prometheus stops checking in.
-- **Routing**: label-based rules that give an alert its team, service and escalation policy, with related alerts grouped into one notification, and [silences](docs/silences.md).
+- **Routing**: label-based rules that give an alert its team, service and escalation policy, with related alerts grouped into one notification, [silences](docs/silences.md) and [maintenance windows](docs/maintenance-windows.md).
 - **On-call schedules**: rotations with handoffs in the schedule's own time zone, layered overrides, [shift swaps](docs/shift-swaps.md) between colleagues, a record of every shift, a Slack [user group](docs/slack-user-groups.md) that follows who is on call, and a [preview](docs/schedules.md#preview-a-change) of what a change would move.
 - **Escalation**: multi-step policies with timeouts that page the person on call, teams and channels, and repeat until someone responds.
 - **Notifications**: Slack, Discord, email and signed outbound webhooks, with retries and a timeline of every attempt. Acknowledge, snooze and resolve from Slack and Discord. A recurring [summary](docs/summaries.md) lists what is still open.
-- **A web interface and an API**: alerts, who is on call, overrides, silences, and what the configuration defines; sign-in through any OpenID Connect provider, and [API tokens](docs/access.md#api-tokens). The API has an [OpenAPI description](docs/api-reference.md).
+- **A web interface and an API**: alerts, who is on call, overrides, silences, maintenance windows, and what the configuration defines; sign-in through any OpenID Connect provider, and [API tokens](docs/access.md#api-tokens). The API has an [OpenAPI description](docs/api-reference.md).
 - **Metrics**: a Prometheus [`/metrics`](docs/metrics.md) endpoint for how Beacon runs and how alerts are handled, with alerting rules and a Grafana dashboard to copy. A [dead man's switch](docs/dead-mans-switch.md) outside Beacon is pinged while Beacon is healthy.
 - **Configuration as code**: sources, routing, policies, teams and schedules are [YAML files](docs/configuration.md), checked by `beacon validate` and reloaded without a restart.
 
@@ -114,6 +114,7 @@ The server answers on these endpoints; the [API page](docs/api.md) describes how
 | `POST /api/v1/config/reload` | Reloads the configuration. Needs the admin role. |
 | `GET`, `POST /api/v1/tokens`, `DELETE /api/v1/tokens/<id>` | API tokens for automation. Needs the admin role. |
 | `GET`, `POST /api/v1/silences`, `POST /api/v1/silences/preview`, `GET`, `DELETE /api/v1/silences/<id>` | Silences, and which open alerts one would match. Needs a session or a token, with either role. See the [silences page](docs/silences.md). |
+| `GET`, `POST /api/v1/maintenance-windows`, `GET`, `DELETE /api/v1/maintenance-windows/<id>` | Maintenance windows, of the files and created through the API. Needs a session or a token, with either role. See the [maintenance windows page](docs/maintenance-windows.md). |
 | `GET /api/v1/schedules`, `GET /api/v1/schedules/<name>`, `GET /api/v1/schedules/<name>/shifts`, `GET /api/v1/teams/<name>/on-call` | Who is on call, now and over a period, for a schedule and for a team. Needs a session or a token, with either role. See the [schedules page](docs/schedules.md#who-is-on-call). |
 | `GET`, `POST /api/v1/schedules/<name>/overrides`, `DELETE /api/v1/schedules/<name>/overrides/<id>` | Overrides: someone covers a schedule for a period. Needs a session or a token, with either role. See the [schedules page](docs/schedules.md#overrides). |
 | `GET`, `POST /api/v1/schedules/<name>/swaps`, `POST .../swaps/<id>/accept`, `DELETE .../swaps/<id>` | Swaps: someone offers a shift and a colleague takes it. Needs a session or a token to read, and a session to change. See [shift swaps](docs/shift-swaps.md). |
