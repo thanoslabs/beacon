@@ -2478,6 +2478,8 @@ export interface components {
             result: string;
             alert_id?: string;
             status?: string;
+            /** @description Why a check-in was ignored, when the configuration applied last has no such heartbeat */
+            reason?: string;
             received?: number;
             created?: number;
             updated?: number;

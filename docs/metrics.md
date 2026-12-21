@@ -221,6 +221,7 @@ Every metric Beacon exposes under the prefix `beacon_`. This part of the page is
 | `beacon_routing_unmatched_alerts_total` | counter | `source` | replica | Alerts opened that matched no routing rule and took the routing default, by source. Repeated deliveries of an open alert are not counted. |
 | `beacon_heartbeat_check_ins_total` | counter | `source`, `result` | replica | Requests to the endpoint of a heartbeat source that carried its token, by source and result: accepted (a check-in), ignored (a notification that something was resolved, which is not a check-in), invalid (the body was too large) or error (the check-in could not be stored, and the sender is asked to send again). |
 | `beacon_heartbeats_missed_total` | counter | `source` | replica | Times a heartbeat source did not check in within its interval and grace, and an alert was opened for it. |
+| `beacon_heartbeat_watch_lapses_total` | counter | none | replica | Times this replica found that no replica had looked for missed heartbeats for 15 seconds, because Beacon was down or could not reach Postgres, and gave the heartbeats whose check-in was expected by then their interval and grace again. |
 
 ### Alert handling
 

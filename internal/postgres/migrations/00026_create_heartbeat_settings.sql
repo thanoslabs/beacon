@@ -10,15 +10,33 @@ CREATE TABLE heartbeat_settings (
     grace             interval NOT NULL
 );
 
--- When some replica last looked for missed heartbeats, by its clock. Every
--- look moves it. A look that finds it older than heartbeat.WatchLapse knows
--- that Beacon as a whole stopped watching for that long, and gives the
--- heartbeats whose check-in was expected by then their interval and grace
--- again. The first look writes the row.
+-- Filled from the sources as they were provisioned last, so that a check-in
+-- taken before the configuration is applied again is recorded. The
+-- durations are written as in the files ("1w2d3h"), which Postgres reads
+-- once each unit is followed by a space.
+INSERT INTO heartbeat_settings (source_id, check_in_interval, grace)
+SELECT id,
+    regexp_replace(spec->'heartbeat'->>'interval', '([a-z]+)', '\1 ', 'g')::interval,
+    regexp_replace(COALESCE(spec->'heartbeat'->>'grace', '0s'), '([a-z]+)', '\1 ', 'g')::interval
+FROM sources
+WHERE removed_at IS NULL AND spec->>'type' = 'heartbeat' AND spec->'heartbeat'->>'interval' IS NOT NULL;
+
+-- When some replica last looked for missed heartbeats, by Postgres's clock,
+-- so that replicas whose clocks disagree agree on it. Every look moves it. A
+-- look that finds it older than heartbeat.WatchLapse knows that Beacon as a
+-- whole stopped watching for that long, and gives the heartbeats whose
+-- check-in was expected by then their interval and grace again.
+--
+-- It is written now, so that the downtime of this upgrade counts. An install
+-- with no heartbeat sources does not look, so when it gets one, its first
+-- look sees a lapse; that is harmless, because no heartbeat of it has
+-- checked in yet.
 CREATE TABLE heartbeat_watch (
     only_row        boolean     PRIMARY KEY DEFAULT true CHECK (only_row),
     last_watched_at timestamptz NOT NULL
 );
+
+INSERT INTO heartbeat_watch (last_watched_at) VALUES (now());
 
 -- +goose Down
 DROP TABLE heartbeat_watch;

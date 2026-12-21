@@ -473,7 +473,7 @@ A unique index on (`source_id`, `fingerprint`) for rows whose status is not `res
 
 **`heartbeat_settings`**: `source_id` (primary key), `check_in_interval`, `grace`. The interval and grace of every heartbeat source of the configuration applied last, written when it is applied, so that replicas that run different files during a rollout measure check-ins alike (issue 151). A check-in sets `due_at` from this row and holds it with `FOR SHARE` until it commits; without a row the check-in is ignored. It is a copy of what `sources.spec` says, typed as `interval`, because the durations of the files do not all parse as Postgres intervals.
 
-**`heartbeat_watch`**: one row, `last_watched_at`: when some replica last looked for missed heartbeats. A look that finds it older than 15 seconds gives every heartbeat whose check-in was expected by then its interval and grace again, because a check-in sent while nobody watched was lost (issue 151).
+**`heartbeat_watch`**: one row, `last_watched_at`: when some replica last looked for missed heartbeats, by Postgres's clock (`now()`), so that replicas whose clocks disagree agree on it. A look that finds it older than 15 seconds gives every heartbeat whose check-in was expected by then its interval and grace again, because a check-in sent while nobody watched was lost (issue 151). The migration that adds it writes the row, so the downtime of that upgrade counts, and fills `heartbeat_settings` from the provisioned sources.
 
 **`silences`**: `id`, `matchers` (`jsonb`: list of label, operator, value), `starts_at`, `ends_at`, `created_by`, `created_by_token`, `comment`, `created_at`. Expiring a silence early sets `ends_at` to now, and `starts_at` too when the silence had not begun.
 

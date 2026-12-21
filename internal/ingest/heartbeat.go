@@ -42,6 +42,10 @@ const (
 	resultIgnored   = "ignored"
 )
 
+// reasonNotWatched is why a check-in that a replica with older files took is
+// ignored.
+const reasonNotWatched = "not a heartbeat in the configuration applied last"
+
 // TxAlerts is what heartbeats need from the alert store: to open and resolve
 // an alert in the transaction that changes the heartbeat.
 type TxAlerts interface {
@@ -53,6 +57,11 @@ type TxAlerts interface {
 // Call it before the handler is used.
 func (h *Handler) SetHeartbeats(store *heartbeat.Store, alerts TxAlerts) {
 	h.heartbeats, h.txAlerts = store, alerts
+	store.OnLapse(func() {
+		h.lapses.Inc()
+		h.logger.Warn("no replica looked for missed heartbeats for a while: heartbeats whose check-in was expected get their interval and grace again",
+			slog.Duration("lapse", heartbeat.WatchLapse))
+	})
 }
 
 func (s Source) heartbeat() heartbeat.Heartbeat {
@@ -103,7 +112,7 @@ func (h *Handler) serveHeartbeat(w http.ResponseWriter, r *http.Request, src Sou
 		// longer have the source as a heartbeat. Retrying would not help.
 		h.requested(src, resultIgnored)
 		h.logger.WarnContext(ctx, "check-in ignored: the configuration applied last has no such heartbeat", slog.String("source", src.Name))
-		h.write(w, r, http.StatusOK, response{Result: resultIgnored})
+		h.write(w, r, http.StatusOK, response{Result: resultIgnored, Reason: reasonNotWatched})
 		return
 	}
 	if err != nil {

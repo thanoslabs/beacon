@@ -26,12 +26,17 @@ const DefaultPollInterval = time.Second
 const retryAfter = 30 * time.Second
 
 // WatchLapse is how long Beacon may go without looking for missed
-// heartbeats before it takes itself to have been down. A look after such a
-// lapse gives every heartbeat whose check-in was expected by then its
-// interval and grace again, because its sender may have tried while nobody
-// was there to take it. Replicas look once a second, so while one of
-// several is running, a restart of another lapses nothing.
+// heartbeats, by Postgres's clock, before it takes itself to have been down.
+// A look after such a lapse gives every heartbeat whose check-in was
+// expected by then its interval and grace again, because its sender may
+// have tried while nobody was there to take it. Replicas look once a second,
+// and every watchEvery during a long pass, so while one of several is
+// running, a restart of another lapses nothing.
 const WatchLapse = 15 * time.Second
+
+// watchEvery is how often a pass that takes long records that it is still
+// looking.
+const watchEvery = WatchLapse / 3
 
 // ErrNotWatched is returned by CheckIn for a source that the configuration
 // applied last does not have as a heartbeat. A replica that runs older
@@ -72,20 +77,21 @@ type Recovery struct {
 
 // Store keeps the state of heartbeats in Postgres.
 type Store struct {
-	db    *pgxpool.Pool
-	now   func() time.Time
-	lapse time.Duration
+	db     *pgxpool.Pool
+	now    func() time.Time
+	lapsed func()
 }
 
 // NewStore returns a store that uses db.
-func NewStore(db *pgxpool.Pool) *Store { return &Store{db: db, now: time.Now, lapse: WatchLapse} }
+func NewStore(db *pgxpool.Pool) *Store { return &Store{db: db, now: time.Now, lapsed: func() {}} }
 
-// SetClock replaces the clock, so tests can move time.
+// SetClock replaces the clock, so tests can move time. Whether Beacon
+// watched throughout is judged by Postgres's clock, which it does not move.
 func (s *Store) SetClock(now func() time.Time) { s.now = now }
 
-// SetLapse replaces WatchLapse. A test that moves the clock in jumps, as if
-// Beacon had watched throughout, makes it longer than any jump.
-func (s *Store) SetLapse(d time.Duration) { s.lapse = d }
+// OnLapse calls f after each look that found that nobody had looked for
+// WatchLapse, once its transaction has committed.
+func (s *Store) OnLapse(f func()) { s.lapsed = f }
 
 // micros reads an interval column as a whole number of microseconds.
 func micros(column string) string {
@@ -97,8 +103,8 @@ func micros(column string) string {
 // check-ins by, whatever files it runs. A heartbeat whose window changed and
 // that is waiting for its next check-in is measured by the new one at once.
 // A source that is no longer a heartbeat is forgotten: if it returns, it
-// waits for its first check-in like a new one, even if a replica with older
-// files recorded one meanwhile.
+// waits for its first check-in like a new one: a replica with older files
+// records none meanwhile, because CheckIn finds no settings.
 //
 // One that is missed at the moment keeps its row, because its alert is still
 // open. If the source returns, its next check-in ends that miss. Without the
@@ -144,15 +150,17 @@ func (s *Store) Apply(ctx context.Context, heartbeats []Heartbeat) error {
 				return fmt.Errorf("store the settings of a heartbeat: %w", err)
 			}
 			if !known {
-				// What is there was recorded by a replica with older files
-				// after the source had left the configuration.
-				if _, err := tx.Exec(ctx, `DELETE FROM heartbeats WHERE source_id = $1 AND missed_alert_id IS NULL`, h.SourceID); err != nil {
-					return fmt.Errorf("forget a stale check-in: %w", err)
-				}
+				// A heartbeat without settings has no row unless it was
+				// stored before this table existed, and then it keeps its
+				// timer.
 				continue
 			}
-			_, err = tx.Exec(ctx, `UPDATE heartbeats SET due_at = last_check_in_at + $2::interval + $3::interval
-				WHERE source_id = $1 AND due_at IS NOT NULL`, h.SourceID, h.Interval, h.Grace)
+			// The wait began at the last check-in, or later when a look
+			// after a lapse gave the heartbeat its time again; it lasts the
+			// new window from then.
+			_, err = tx.Exec(ctx, `UPDATE heartbeats SET due_at = GREATEST(last_check_in_at, due_at - $2::interval) + $3::interval
+				WHERE source_id = $1 AND due_at IS NOT NULL`,
+				h.SourceID, time.Duration(was.interval+was.grace)*time.Microsecond, h.Interval+h.Grace)
 			if err != nil {
 				return fmt.Errorf("set the timer of a heartbeat: %w", err)
 			}
@@ -222,26 +230,25 @@ func (s *Store) CheckIn(ctx context.Context, sourceID string, recovered func(ctx
 }
 
 // watch records that this process looks for missed heartbeats now. When
-// nobody has looked for longer than the lapse, Beacon was down, or could not
-// reach Postgres, and a check-in sent in that time was lost: every heartbeat
-// whose check-in was expected by now and that is not missed yet then gets
-// its interval and grace from now. The first look ever only writes the row.
+// nobody has looked for longer than WatchLapse by Postgres's clock, Beacon
+// was down, or could not reach Postgres, and a check-in sent in that time
+// was lost: every heartbeat whose check-in was expected by now and that is
+// not missed yet then gets its interval and grace from now.
 func (s *Store) watch(ctx context.Context) error {
-	return postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error {
+	lapsed := false
+	err := postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error {
 		now := s.now()
-		var last time.Time
-		err := tx.QueryRow(ctx, `SELECT last_watched_at FROM heartbeat_watch FOR UPDATE`).Scan(&last)
+		err := tx.QueryRow(ctx, `SELECT last_watched_at < now() - $1::interval FROM heartbeat_watch FOR UPDATE`, WatchLapse).Scan(&lapsed)
 		if errors.Is(err, pgx.ErrNoRows) {
-			// Two first looks at once: the second waits here and writes
-			// the same.
-			_, err := tx.Exec(ctx, `INSERT INTO heartbeat_watch (last_watched_at) VALUES ($1)
-				ON CONFLICT (only_row) DO UPDATE SET last_watched_at = EXCLUDED.last_watched_at`, now)
+			// The migration writes the row; this is only in case it is gone.
+			_, err := tx.Exec(ctx, `INSERT INTO heartbeat_watch (last_watched_at) VALUES (now())
+				ON CONFLICT (only_row) DO UPDATE SET last_watched_at = EXCLUDED.last_watched_at`)
 			return err
 		}
 		if err != nil {
 			return fmt.Errorf("read when heartbeats were last watched: %w", err)
 		}
-		if now.Sub(last) > s.lapse {
+		if lapsed {
 			// In the order of their keys, as Apply locks them.
 			_, err := tx.Exec(ctx, `WITH lapsed AS (
 					SELECT h.source_id, $1::timestamptz + s.check_in_interval + s.grace AS due_at
@@ -253,9 +260,13 @@ func (s *Store) watch(ctx context.Context) error {
 				return fmt.Errorf("give heartbeats their time after a lapse: %w", err)
 			}
 		}
-		_, err = tx.Exec(ctx, `UPDATE heartbeat_watch SET last_watched_at = $1`, now)
+		_, err = tx.Exec(ctx, `UPDATE heartbeat_watch SET last_watched_at = now()`)
 		return err
 	})
+	if err == nil && lapsed {
+		s.lapsed()
+	}
+	return err
 }
 
 // MissDue deals with every one of the heartbeats whose time has run out, and
@@ -282,8 +293,18 @@ func (s *Store) MissDue(ctx context.Context, heartbeats []Heartbeat, worker *pro
 		worker.Report(false, err)
 		return 0, err
 	}
+	watched := time.Now()
 	var failures []error
 	for ctx.Err() == nil {
+		// A long pass says that it is still looking, so that other replicas,
+		// or this one's next pass, do not take it for a lapse.
+		if time.Since(watched) >= watchEvery {
+			if err := s.watch(ctx); err != nil {
+				worker.Report(false, err)
+				return n, errors.Join(append(failures, err)...)
+			}
+			watched = time.Now()
+		}
 		found, err := s.missOne(ctx, ids, missed)
 		worker.Report(found, err)
 		if !found {
