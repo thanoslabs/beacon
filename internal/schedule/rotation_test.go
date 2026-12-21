@@ -243,15 +243,55 @@ func TestHandoffsNeverDriftOrOverlap(t *testing.T) {
 	}
 }
 
+// maxOffsetChange returns the largest change of a zone's offset from UTC
+// between two moments.
+func maxOffsetChange(loc *time.Location, from, to time.Time) time.Duration {
+	var largest time.Duration
+	_, before := from.In(loc).Zone()
+	for at := from; at.Before(to); at = at.Add(time.Hour) {
+		_, offset := at.In(loc).Zone()
+		largest = max(largest, time.Duration(abs(offset-before))*time.Second)
+		before = offset
+	}
+	return largest
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
 // TestNoHandoffIsSkippedNearMidnight tries every half hour of the day as the
 // handoff time in zones whose clocks change at or close to midnight, north
-// and south, and walks a daily and a weekly rotation through a year and a
-// half. Every day has its handoff, and every week its own: no shift is
-// longer or shorter than its length by more than the clock change.
+// and south, and in zones that skipped a whole day, and walks a daily and a
+// weekly rotation through a year and a half from before the change. Every
+// day has its handoff, and every week its own: no shift is longer or shorter
+// than its length by more than the zone's clocks changed.
 func TestNoHandoffIsSkippedNearMidnight(t *testing.T) {
-	zones := []string{"America/Nuuk", "America/Santiago", "America/Havana", "Africa/Cairo", "Asia/Beirut", "America/Asuncion", "Pacific/Apia", "Australia/Lord_Howe"}
-	start := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
-	for _, zone := range zones {
+	soon := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
+	zones := []struct {
+		zone  string
+		start time.Time
+	}{
+		{"America/Nuuk", soon}, {"America/Scoresbysund", soon}, {"America/Santiago", soon}, {"America/Havana", soon},
+		{"Africa/Cairo", soon}, {"Asia/Beirut", soon}, {"Asia/Gaza", soon}, {"Australia/Lord_Howe", soon},
+		// Samoa skipped 30 December 2011, the Marshall Islands 21 August
+		// 1993 and Kiribati's Line Islands 31 December 1994. Paraguay's
+		// clocks went forward at midnight for the last time in October
+		// 2024.
+		{"Pacific/Apia", time.Date(2011, 9, 1, 0, 0, 0, 0, time.UTC)},
+		{"Pacific/Kwajalein", time.Date(1993, 7, 1, 0, 0, 0, 0, time.UTC)},
+		{"Pacific/Kiritimati", time.Date(1994, 11, 1, 0, 0, 0, 0, time.UTC)},
+		{"America/Asuncion", time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)},
+	}
+	for _, z := range zones {
+		zone, start := z.zone, z.start
+		tolerance := maxOffsetChange(mustLoad(t, zone), start, start.Add(560*24*time.Hour))
+		if tolerance == 0 {
+			t.Fatalf("%s: the clocks do not change from %s on", zone, start.Format(time.DateOnly))
+		}
 		for minutes := 0; minutes < 24*60; minutes += 30 {
 			at := fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
 			for _, def := range []Definition{daily(zone, at, "a"), weekly(zone, "saturday", at, "a")} {
@@ -265,7 +305,7 @@ func TestNoHandoffIsSkippedNearMidnight(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if length := next.NextHandoff.Sub(s.NextHandoff); length < want-time.Hour || length > want+time.Hour {
+					if length := next.NextHandoff.Sub(s.NextHandoff); length < want-tolerance || length > want+tolerance {
 						loc := mustLoad(t, zone)
 						t.Fatalf("%s, %d days at %s: the shift from %s to %s lasts %s", zone, def.ShiftDays, at,
 							s.NextHandoff.In(loc).Format("Mon Jan 2 15:04 MST"), next.NextHandoff.In(loc).Format("Mon Jan 2 15:04 MST"), length)
