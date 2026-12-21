@@ -163,7 +163,7 @@ Beacon separates what is provisioned from what happens at runtime. Provisioned o
 | Stateless server process, so more replicas can be added later | MVP |
 | Frontend assets embedded in the binary for releases, so an install is still one binary | MVP |
 | Self-monitoring dead man's switch: pings an outside service while Beacon is healthy ([[dead-mans-switch]]) | MVP |
-| High availability with multiple replicas | Later |
+| High availability with multiple replicas ([[replicas]]) | MVP |
 
 ## Metrics and insight
 
