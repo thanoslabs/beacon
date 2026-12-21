@@ -268,8 +268,14 @@ func (s *Store) NotifyDueGroup(ctx context.Context, notify func(ctx context.Cont
 	var failed string
 	err = postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error {
 		now := s.now()
+		// NO KEY UPDATE hands the group to one caller, keeps alerts from
+		// joining or resolving meanwhile, which lock the row the same way,
+		// and lets others write rows that refer to the group. An observer
+		// does, while it holds the waiting notifications that notify locks
+		// next, and so does an escalation step: with a full lock either
+		// deadlocks with this.
 		g, err := scanGroup(tx.QueryRow(ctx, `SELECT `+groupColumns+` FROM alert_groups
-			WHERE notify_at <= $1 ORDER BY notify_at LIMIT 1 FOR UPDATE SKIP LOCKED`, now))
+			WHERE notify_at <= $1 ORDER BY notify_at LIMIT 1 FOR NO KEY UPDATE SKIP LOCKED`, now))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
