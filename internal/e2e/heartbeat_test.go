@@ -29,10 +29,22 @@ func TestHeartbeat(t *testing.T) {
 		t.Fatalf("the check-in after the miss = %d %v, want the alert resolved", code, res)
 	}
 	b.message("the recovery in Slack", contains("*Resolved*", "Resolved by the source"))
-	got := strings.Join(b.timeline(res["alert_id"], 7), ", ")
-	for _, want := range []string{"fired by source, heartbeat_missed by system", "heartbeat_recovered by source, resolved by source"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("timeline = %s, want %s in it", got, want)
+	// Other events of the group, such as a notification or a step of its
+	// policy, are written by other transactions and may fall between these,
+	// so only their order is checked.
+	got := b.timeline(res["alert_id"], 4)
+	if !inOrder(got, "fired by source", "heartbeat_missed by system", "heartbeat_recovered by source", "resolved by source") {
+		t.Errorf("timeline = %s, want fired, heartbeat_missed, heartbeat_recovered and resolved in that order", strings.Join(got, ", "))
+	}
+}
+
+// inOrder reports whether every one of want is among events, in the order
+// given, whatever else lies between them.
+func inOrder(events []string, want ...string) bool {
+	for _, e := range events {
+		if len(want) > 0 && e == want[0] {
+			want = want[1:]
 		}
 	}
+	return len(want) == 0
 }
