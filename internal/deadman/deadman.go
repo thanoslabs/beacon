@@ -33,6 +33,9 @@ const (
 	startingFor = 30 * time.Second
 	// databaseTimeout bounds the question to Postgres.
 	databaseTimeout = 5 * time.Second
+	// reportEvery is how often a healthy replica tells the others, however
+	// long the interval of the pings. It is well under StaleAfter.
+	reportEvery = 10 * time.Second
 )
 
 // Values of the result label.
@@ -53,12 +56,15 @@ type Workers interface {
 }
 
 // Switch pings. Every healthy replica pings on its own: a ping says that
-// somebody is there, so more of them do no harm, and none has to know
-// whether another is running.
+// somebody is there, so more of them do no harm, and none has to be chosen.
+// But a replica pings only while the others that run are healthy too, which
+// it learns from Peers, so that one broken replica among healthy ones stops
+// the pings.
 type Switch struct {
 	logger  *slog.Logger
 	db      Database
 	workers Workers
+	peers   Peers
 	http    *http.Client
 	pings   *prometheus.CounterVec
 
@@ -71,9 +77,11 @@ type Switch struct {
 	// replica that has been healthy.
 	warnFrom time.Time
 	// silent is whether the log already says that pings are withheld, and
-	// failing whether it says that they fail. Only Run's goroutine uses
-	// these and warnFrom.
+	// failing whether it says that they fail. nextPing is when the next ping
+	// is due; zero means as soon as all is healthy. Only Run's goroutine
+	// uses these and warnFrom.
 	silent, failing bool
+	nextPing        time.Time
 }
 
 // New returns a switch that pings nothing until Configure is called.
@@ -83,6 +91,10 @@ func New(logger *slog.Logger, db Database, workers Workers) *Switch {
 		pings: metrics.NewCounterVec(metrics.DeadMansSwitchPings), changed: make(chan struct{}, 1),
 	}
 }
+
+// SetPeers makes the switch reflect every replica that reports to peers.
+// Without it, the switch knows of this replica alone. Call it before Run.
+func (s *Switch) SetPeers(peers Peers) { s.peers = peers }
 
 // RegisterMetrics registers the metrics of the switch on reg.
 func (s *Switch) RegisterMetrics(reg prometheus.Registerer) { reg.MustRegister(s.pings) }
@@ -102,8 +114,17 @@ func (s *Switch) Configure(cfg *config.DeadMansSwitch) {
 
 // Run pings until ctx is cancelled: at once when this replica is healthy,
 // and then every interval.
+//
+// When it returns, the replica removes its record from the peers, so that
+// it holds back nobody's pings.
 func (s *Switch) Run(ctx context.Context) {
 	s.warnFrom = time.Now().Add(startingFor)
+	reporting := false
+	defer func() {
+		if reporting {
+			s.leave(ctx)
+		}
+	}()
 	for {
 		// What was configured until now is what is about to be read.
 		select {
@@ -114,32 +135,69 @@ func (s *Switch) Run(ctx context.Context) {
 		// to do until the configuration changes.
 		var next <-chan time.Time
 		if cfg := s.active.Load(); cfg != nil {
-			next = time.After(s.beat(ctx, cfg))
+			next, reporting = time.After(s.beat(ctx, cfg)), s.peers != nil
+		} else if reporting {
+			// A replica without a switch tells nobody, so it must not be
+			// taken for one that stopped.
+			s.leave(ctx)
+			reporting = false
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-next:
 		case <-s.changed:
+			// A new address is pinged at once.
+			s.nextPing = time.Time{}
 		}
 	}
 }
 
-// beat pings once if this replica is healthy, and returns when to do it
-// again.
+// leave removes this replica's record, so that it holds back nobody's pings.
+func (s *Switch) leave(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), databaseTimeout)
+	defer cancel()
+	if err := s.peers.Leave(ctx); err != nil {
+		s.logger.WarnContext(ctx, "the other replicas will take this one for stopped and not ping for a while", slog.Any("error", err))
+	}
+}
+
+// beat tells the other replicas whether this one is healthy, pings if all
+// are and a ping is due, and returns when to do it again.
 func (s *Switch) beat(ctx context.Context, cfg *config.DeadMansSwitch) time.Duration {
 	interval := time.Duration(cfg.Interval)
-	if reason := s.unhealthy(ctx); reason != "" {
+	reason, own := s.unhealthy(ctx), true
+	if s.peers != nil {
+		other, err := s.peers.Report(ctx, reason)
+		switch {
+		case reason != "":
+		case err != nil:
+			// The database answered a moment ago; whatever failed, this
+			// replica cannot tell that the others are healthy.
+			reason = "the health of the other replicas could not be read"
+		case other != "":
+			reason, own = other, false
+		}
+	}
+	if reason != "" {
 		if !s.silent && ctx.Err() == nil && !time.Now().Before(s.warnFrom) {
-			s.logger.WarnContext(ctx, "not pinging the dead man's switch: this replica is not healthy", slog.String("reason", reason))
+			msg := "not pinging the dead man's switch: this replica is not healthy"
+			if !own {
+				msg = "not pinging the dead man's switch: another replica is not healthy"
+			}
+			s.logger.WarnContext(ctx, msg, slog.String("reason", reason))
 			s.silent = true
 		}
+		s.nextPing = time.Time{}
 		return min(interval, recheckAfter)
 	}
 	s.warnFrom = time.Time{}
 	if s.silent {
-		s.logger.InfoContext(ctx, "pinging the dead man's switch again: this replica is healthy")
+		s.logger.InfoContext(ctx, "pinging the dead man's switch again: every replica is healthy")
 		s.silent = false
+	}
+	if wait := time.Until(s.nextPing); wait > 0 {
+		return min(wait, s.reportEvery(interval))
 	}
 	if err := s.ping(ctx, cfg.URL.Reveal()); err != nil {
 		if ctx.Err() != nil {
@@ -151,14 +209,25 @@ func (s *Switch) beat(ctx context.Context, cfg *config.DeadMansSwitch) time.Dura
 			s.logger.ErrorContext(ctx, "ping the dead man's switch", slog.Any("error", err))
 			s.failing = true
 		}
-		return min(interval, retryAfter)
+		s.nextPing = time.Now().Add(min(interval, retryAfter))
+		return min(interval, retryAfter, s.reportEvery(interval))
 	}
 	s.pings.WithLabelValues(resultSuccess).Inc()
 	if s.failing {
 		s.logger.InfoContext(ctx, "the dead man's switch takes pings again")
 		s.failing = false
 	}
-	return interval
+	s.nextPing = time.Now().Add(interval)
+	return min(interval, s.reportEvery(interval))
+}
+
+// reportEvery is how long a healthy replica may wait before it tells the
+// others again: no limit when there are none to tell.
+func (s *Switch) reportEvery(interval time.Duration) time.Duration {
+	if s.peers == nil {
+		return interval
+	}
+	return reportEvery
 }
 
 // unhealthy says why this replica must not ping, or nothing.

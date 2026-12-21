@@ -5,6 +5,7 @@ package outbound
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net"
@@ -68,11 +69,14 @@ func NewClient() *http.Client {
 // repeat it. What is not recognised is therefore said in general terms.
 func Cause(err error) error {
 	var (
-		dns     *net.DNSError
-		timeout net.Error
-		cert    *tls.CertificateVerificationError
-		record  tls.RecordHeaderError
-		alert   tls.AlertError
+		dns       *net.DNSError
+		timeout   net.Error
+		cert      *tls.CertificateVerificationError
+		authority x509.UnknownAuthorityError
+		hostname  x509.HostnameError
+		invalid   x509.CertificateInvalidError
+		record    tls.RecordHeaderError
+		alert     tls.AlertError
 	)
 	switch {
 	case errors.Is(err, ErrBlockedAddress):
@@ -83,10 +87,20 @@ func Cause(err error) error {
 		return errors.New("the name of the host could not be resolved")
 	case errors.As(err, &timeout) && timeout.Timeout():
 		return errors.New("the request timed out")
+	case errors.As(err, &cert) && errors.As(err, &authority):
+		return errors.New("the TLS certificate of the host is not signed by an authority that is trusted")
+	case errors.As(err, &cert) && errors.As(err, &hostname):
+		return errors.New("the TLS certificate of the host is not valid for its name")
+	case errors.As(err, &cert) && errors.As(err, &invalid) && invalid.Reason == x509.Expired:
+		return errors.New("the TLS certificate of the host has expired, or is not valid yet")
 	case errors.As(err, &cert):
-		return errors.New("the TLS certificate of the host is not trusted")
-	case errors.As(err, &record), errors.As(err, &alert), errors.Is(err, http.ErrSchemeMismatch):
-		return errors.New("the TLS handshake failed")
+		return errors.New("the TLS certificate of the host could not be verified")
+	case errors.As(err, &record), errors.Is(err, http.ErrSchemeMismatch):
+		return errors.New("the host did not answer with TLS")
+	case errors.As(err, &alert):
+		// The other end ended the handshake: it wants a client
+		// certificate, or shares no version or cipher with Beacon.
+		return errors.New("the host refused the TLS handshake")
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return errors.New("the connection was refused")
 	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
