@@ -1,10 +1,13 @@
 package alert
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -233,6 +236,12 @@ func (s *Store) ApplyToGroup(ctx context.Context, groupID string, action Action,
 // ExpireSnoozes returns every alert whose snooze has run out to firing, and
 // reports how many it moved. It is safe to call from several replicas at once:
 // rows another caller is working on are skipped.
+//
+// The alerts are changed group by group, in the order of the groups'
+// identifiers. The observers of each change lock what belongs to its group,
+// such as the escalation, so two replicas that took alerts of the same
+// groups take those locks in the same order and wait for each other instead
+// of deadlocking.
 func (s *Store) ExpireSnoozes(ctx context.Context) (n int, err error) {
 	err = postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error {
 		due, err := collectAlerts(tx.Query(ctx, `SELECT `+alertColumns+` FROM alerts
@@ -241,6 +250,9 @@ func (s *Store) ExpireSnoozes(ctx context.Context) (n int, err error) {
 		if err != nil {
 			return err
 		}
+		slices.SortFunc(due, func(a, b Alert) int {
+			return cmp.Or(strings.Compare(a.GroupID, b.GroupID), strings.Compare(a.ID, b.ID))
+		})
 		for _, a := range due {
 			if _, err := s.transition(ctx, tx, a, ActionEndSnooze, System(), Options{}); err != nil {
 				return err
