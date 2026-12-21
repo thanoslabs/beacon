@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -364,13 +365,13 @@ func migrateOnStart(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool
 	return nil
 }
 
-// replicaName names this replica among the others: its host and the address
-// it listens on, which a container keeps when its process restarts and two
-// processes on one host cannot share.
+// replicaName names this process among the replicas: its host and the
+// address it listens on, which say where to look, and a random part, because
+// replicas can share both (Compose's hostname with several replicas).
 func replicaName(addr string) string {
 	host, err := os.Hostname()
 	if err != nil || host == "" {
 		host = "unknown"
 	}
-	return host + " " + addr
+	return host + " " + addr + " " + rand.Text()[:8]
 }

@@ -109,6 +109,25 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	}
 }
 
+// TestCauseNamesARefusedHandshake: a real server that wants a client
+// certificate ends the handshake with an alert, and that is not a host that
+// does not speak TLS.
+func TestCauseNamesARefusedHandshake(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.TLS = &tls.Config{ClientAuth: tls.RequireAndVerifyClientCert}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	client := srv.Client()
+	resp, err := client.Get(srv.URL + "/" + token)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("the request succeeded without a client certificate")
+	}
+	if got, want := outbound.Cause(err).Error(), "the host refused the TLS handshake"; got != want {
+		t.Errorf("Cause(%v) = %q, want %q", err, got, want)
+	}
+}
+
 // TestCauseTellsTLSFailuresApart: a certificate that is not trusted, one for
 // another name and one that has expired need different fixes, and a host
 // that refuses the handshake is not one that does not speak TLS.
@@ -125,7 +144,6 @@ func TestCauseTellsTLSFailuresApart(t *testing.T) {
 		{"another name", verification(x509.HostnameError{Certificate: &x509.Certificate{}, Host: token}), "the TLS certificate of the host is not valid for its name"},
 		{"expired", verification(x509.CertificateInvalidError{Reason: x509.Expired, Detail: token}), "the TLS certificate of the host has expired, or is not valid yet"},
 		{"another fault of the certificate", verification(x509.CertificateInvalidError{Reason: x509.IncompatibleUsage}), "the TLS certificate of the host could not be verified"},
-		{"a handshake that the host refused", &url.Error{Op: "Get", URL: "https://" + token, Err: tls.AlertError(40)}, "the host refused the TLS handshake"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got := outbound.Cause(tt.err).Error()

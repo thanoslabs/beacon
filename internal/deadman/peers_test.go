@@ -3,6 +3,7 @@ package deadman_test
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,9 +20,12 @@ import (
 // runWithPeers starts a replica called name that tells the others through
 // pool, and returns it with a function that stops it as a clean shutdown
 // does.
-func runWithPeers(t *testing.T, pool *pgxpool.Pool, name string, cfg *config.DeadMansSwitch) (*replica, func()) {
+func runWithPeers(t *testing.T, pool *pgxpool.Pool, name string, cfg *config.DeadMansSwitch, before ...func(*replica)) (*replica, func()) {
 	t.Helper()
 	r := &replica{reg: prometheus.NewRegistry()}
+	for _, f := range before {
+		f(r)
+	}
 	r.Switch = deadman.New(slog.New(slog.NewTextHandler(&r.log, nil)), r, r)
 	r.SetPeers(deadman.NewPeerStore(pool, name))
 	r.RegisterMetrics(r.reg)
@@ -72,47 +76,59 @@ func TestAReplicaThatLeavesCleanlyDoesNotBlock(t *testing.T) {
 	s.more(t, "pings of the replica that stayed")
 }
 
-// TestAReplicaThatStoppedIsNotHealthy: a replica that has said nothing for a
-// while has stopped without a goodbye, or cannot reach Postgres. Its last
-// word does not count: it holds back the pings until it is forgotten, or
-// until it is back under the same name, as a restarted process is.
-func TestAReplicaThatStoppedIsNotHealthy(t *testing.T) {
+// TestAStartingReplicaDoesNotStopThePings: a replica that has just started
+// and is not healthy yet, as when it waits for its workers' first pass,
+// tells the others nothing, so a rollout does not silence the switch.
+func TestAStartingReplicaDoesNotStopThePings(t *testing.T) {
+	pool := postgrestest.NewMigrated(t)
+	s := newService(t)
+	runWithPeers(t, pool, "a :8080", s.config())
+	s.more(t, "pings of the running replica")
+	runWithPeers(t, pool, "b :8080", s.config(), func(r *replica) { r.stalled.Store(true) })
+	s.more(t, "pings while another replica starts")
+	var rows int
+	if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM replica_health WHERE replica = 'b :8080'`).Scan(&rows); err != nil || rows != 0 {
+		t.Errorf("records of the starting replica = %d, %v; want none", rows, err)
+	}
+}
+
+// TestAReplicaThatStoppedDoesNotBlock: a replica that has said nothing for a
+// while has stopped without a goodbye, or cannot reach Postgres. It gets no
+// traffic and claims no work, so what it said last no longer counts, even
+// that it was unhealthy; it is named, and its record is removed later.
+func TestAReplicaThatStoppedDoesNotBlock(t *testing.T) {
 	pool := postgrestest.NewMigrated(t)
 	ctx := context.Background()
-	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	clock := func() time.Time { return now }
 	a, b := deadman.NewPeerStore(pool, "a :8080"), deadman.NewPeerStore(pool, "b :8080")
-	a.SetClock(clock)
-	b.SetClock(clock)
-	report := func(p *deadman.PeerStore) string {
+	report := func(p *deadman.PeerStore, reason string) deadman.Others {
 		t.Helper()
-		other, err := p.Report(ctx, "")
+		others, err := p.Report(ctx, reason)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return other
+		return others
 	}
-	report(b)
-	if got := report(a); got != "" {
-		t.Errorf("with both healthy: %q", got)
+	backdate := func(by time.Duration) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `UPDATE replica_health SET seen_at = now() - $1::interval WHERE replica = 'b :8080'`, by); err != nil {
+			t.Fatal(err)
+		}
 	}
-	now = now.Add(deadman.StaleAfter - time.Second)
-	if got := report(a); got != "" {
-		t.Errorf("before the other is stale: %q", got)
+	report(b, "no progress by: escalation steps")
+	if got, want := report(a, ""), "replica b :8080 is not healthy: no progress by: escalation steps"; got.Unhealthy != want || len(got.Stale) != 0 {
+		t.Errorf("with the other unhealthy: %+v, want %q", got, want)
 	}
-	now = now.Add(2 * time.Second)
-	if got, want := report(a), "replica b :8080 has not said for 1m1s whether it is healthy"; got != want {
-		t.Errorf("once the other is stale: %q, want %q", got, want)
+	backdate(deadman.StaleAfter - 5*time.Second)
+	if got := report(a, ""); got.Unhealthy == "" {
+		t.Errorf("before the other is stale: %+v, want it unhealthy", got)
 	}
-	// It is back, as a restarted process is.
-	report(b)
-	if got := report(a); got != "" {
-		t.Errorf("once the other is back: %q", got)
+	backdate(deadman.StaleAfter + time.Second)
+	if got := report(a, ""); got.Unhealthy != "" || !slices.Equal(got.Stale, []string{"b :8080"}) {
+		t.Errorf("once the other is stale: %+v, want it named and not counted", got)
 	}
-	now = now.Add(deadman.ForgetAfter + time.Second)
-	report(a)
-	if got := report(a); got != "" {
-		t.Errorf("once the other is forgotten: %q", got)
+	backdate(deadman.ForgetAfter + time.Second)
+	if got := report(a, ""); got.Unhealthy != "" || len(got.Stale) != 0 {
+		t.Errorf("once the other is forgotten: %+v", got)
 	}
 	var left int
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM replica_health WHERE replica = 'b :8080'`).Scan(&left); err != nil || left != 0 {

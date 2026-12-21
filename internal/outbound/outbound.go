@@ -76,7 +76,7 @@ func Cause(err error) error {
 		hostname  x509.HostnameError
 		invalid   x509.CertificateInvalidError
 		record    tls.RecordHeaderError
-		alert     tls.AlertError
+		op        *net.OpError
 	)
 	switch {
 	case errors.Is(err, ErrBlockedAddress):
@@ -97,9 +97,10 @@ func Cause(err error) error {
 		return errors.New("the TLS certificate of the host could not be verified")
 	case errors.As(err, &record), errors.Is(err, http.ErrSchemeMismatch):
 		return errors.New("the host did not answer with TLS")
-	case errors.As(err, &alert):
-		// The other end ended the handshake: it wants a client
-		// certificate, or shares no version or cipher with Beacon.
+	case errors.As(err, &op) && op.Op == "remote error":
+		// The other end sent a TLS alert, which crypto/tls reports this way
+		// over TCP: it wants a client certificate, or shares no version or
+		// cipher with Beacon.
 		return errors.New("the host refused the TLS handshake")
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return errors.New("the connection was refused")

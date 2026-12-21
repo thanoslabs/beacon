@@ -82,6 +82,8 @@ type Switch struct {
 	// uses these and warnFrom.
 	silent, failing bool
 	nextPing        time.Time
+	// stale is the replicas that the log last said have stopped reporting.
+	stale string
 }
 
 // New returns a switch that pings nothing until Configure is called.
@@ -167,16 +169,22 @@ func (s *Switch) leave(ctx context.Context) {
 func (s *Switch) beat(ctx context.Context, cfg *config.DeadMansSwitch) time.Duration {
 	interval := time.Duration(cfg.Interval)
 	reason, own := s.unhealthy(ctx), true
-	if s.peers != nil {
-		other, err := s.peers.Report(ctx, reason)
+	// A replica that is starting tells the others nothing until it is
+	// healthy or has had its time, so that a rollout stops no pings.
+	starting := reason != "" && time.Now().Before(s.warnFrom)
+	if s.peers != nil && !starting {
+		others, err := s.peers.Report(ctx, reason)
+		if err == nil {
+			s.noteStale(ctx, others.Stale)
+		}
 		switch {
 		case reason != "":
 		case err != nil:
 			// The database answered a moment ago; whatever failed, this
 			// replica cannot tell that the others are healthy.
 			reason = "the health of the other replicas could not be read"
-		case other != "":
-			reason, own = other, false
+		case others.Unhealthy != "":
+			reason, own = others.Unhealthy, false
 		}
 	}
 	if reason != "" {
@@ -219,6 +227,21 @@ func (s *Switch) beat(ctx context.Context, cfg *config.DeadMansSwitch) time.Dura
 	}
 	s.nextPing = time.Now().Add(interval)
 	return min(interval, s.reportEvery(interval))
+}
+
+// noteStale logs the replicas that have stopped reporting, when they change.
+// They do not hold back the pings: such a replica gets no traffic and
+// claims no work.
+func (s *Switch) noteStale(ctx context.Context, replicas []string) {
+	names := strings.Join(replicas, ", ")
+	if names == s.stale {
+		return
+	}
+	s.stale = names
+	if names != "" {
+		s.logger.InfoContext(ctx, "replicas have not said for a minute whether they are healthy, and are taken to have stopped",
+			slog.String("replicas", names))
+	}
 }
 
 // reportEvery is how long a healthy replica may wait before it tells the
