@@ -1,6 +1,14 @@
 testdata/invalid/calendar-feeds.yaml:2: calendar_feeds: ahead: is required, and must be between 1d and 52w
 testdata/invalid/dead-mans-switch.yaml:2: dead_mans_switch: url: must be an http or https URL
 testdata/invalid/dead-mans-switch.yaml:3: dead_mans_switch: interval: is required, and must be at least 10s
+testdata/invalid/inhibition-rules.yaml:2: inhibition rule "Cluster-down": name: must be lowercase letters, digits and hyphens, start with a letter and be at most 63 characters
+testdata/invalid/inhibition-rules.yaml:5: inhibition rule "Cluster-down": target: needs match, match_re or both
+testdata/invalid/inhibition-rules.yaml:6: inhibition rule "Cluster-down": equal: "1bad" is not a label name
+testdata/invalid/inhibition-rules.yaml:6: inhibition rule "Cluster-down": equal: "cluster" is named twice
+testdata/invalid/inhibition-rules.yaml:9: inhibition rule "empty-source": source.match.team: the label is in match and in match_re; use one of them
+testdata/invalid/inhibition-rules.yaml:10: inhibition rule "empty-source": source.match_re.host: is not a regular expression: missing closing ): `^(?:()$`
+testdata/invalid/inhibition-rules.yaml:11: inhibition rule "empty-source": target: at least one matcher must not match an empty value; otherwise it covers alerts that lack every label it names
+testdata/invalid/inhibition-rules.yaml:19: inhibition rule "cluster-down": name: the name is used twice; first at testdata/invalid/inhibition-rules.yaml:13
 testdata/invalid/integrations.yaml:2: integration "slack": slack: the settings are missing: an integration of type slack needs a slack block
 testdata/invalid/integrations.yaml:6: integration "chat": slack.signing_secret: is required
 testdata/invalid/integrations.yaml:7: integration "chat": email: does not belong in an integration of type slack

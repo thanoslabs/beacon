@@ -107,6 +107,7 @@ All routes of alerts are open to members: seeing alerts and responding to them i
   "snoozed_until": null,
   "resolved_at": null,
   "maintenance": null,
+  "inhibited_by": null,
   "actions": ["acknowledge", "snooze", "resolve"]
 }
 ```
@@ -121,6 +122,7 @@ All routes of alerts are open to members: seeing alerts and responding to them i
 | `team`, `service`, `routing_rule` | What routing assigned when the alert opened ([[configuration#How an alert is routed]]), each `null` when nothing was |
 | `last_received_at` | When the source last reported the alert as firing |
 | `maintenance` | The maintenance window that keeps the alert quiet now, `{"id", "name", "reason", "ends_at"}`, or `null` ([[maintenance-windows#On an alert]]). A window of the files has a `name` and no `id`; one of the API the other way round. |
+| `inhibited_by` | What inhibits the alert now, `{"alert_id", "alertname", "rule"}`, or `null` ([[inhibition#On an alert]]) |
 | `actions` | What can be done to the alert in its state. An action that is not listed answers `409`. |
 
 ### List

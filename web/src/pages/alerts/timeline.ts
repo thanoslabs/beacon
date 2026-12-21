@@ -159,6 +159,15 @@ export function describeEvent(event: AlertEvent, zone: ZoneOptions = {}): Descri
         tone: "plain",
       };
     }
+    case "notification_inhibited": {
+      const source = text(data.source_alertname);
+      const rule = text(data.rule);
+      return {
+        title: `Held back by ${source !== undefined ? `the alert ${source}` : "a broader alert"}, which inhibits it`,
+        details: rule !== undefined ? [`Inhibition rule ${rule}. It pages if it still fires when that alert resolves.`] : [],
+        tone: "plain",
+      };
+    }
     case "notification_sent": {
       const what = reasons[text(data.reason) ?? ""] ?? "a notification";
       return { title: `Delivered ${what} to ${text(data.destination) ?? "its destination"}`, details: [], tone: "plain" };

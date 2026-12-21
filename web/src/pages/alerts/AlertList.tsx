@@ -1,7 +1,7 @@
 import { Link, useSearchParams } from "react-router";
 import { Empty, ErrorNotice, Loading, PageHead, RelativeTime, useTitle } from "../../app/ui";
 import { AlertActions } from "./AlertActions";
-import { MaintenanceBadge, SeverityBadge, StatusBadge } from "./Badges";
+import { InhibitedBadge, MaintenanceBadge, SeverityBadge, StatusBadge } from "./Badges";
 import { useAlerts, useTeams, type AlertFilters, type SeverityFilter, type StatusFilter } from "./queries";
 import { alertSummary, alertTitle, type Alert } from "./text";
 
@@ -146,6 +146,7 @@ function AlertRow({ alert }: { alert: Alert }) {
           <StatusBadge status={alert.status} />
           <SeverityBadge severity={alert.severity} />
           <MaintenanceBadge alert={alert} />
+          <InhibitedBadge alert={alert} />
           <span>
             Started <RelativeTime value={alert.started_at} />
           </span>

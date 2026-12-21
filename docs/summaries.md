@@ -53,7 +53,7 @@ Still firing, oldest first
 
 - **Fired** and **resolved** count what happened in the period. An alert that did both counts in both. Repeated deliveries of an open alert do not count.
 - **Still firing** is every alert that is not resolved when the summary is sent, however long ago it began. An alert that someone acknowledged or snoozed is included and says so: its source still reports it, and it is the easiest one to forget.
-- **A silenced alert is listed too**, and marked. A silence stops notifications about an alert ([[silences]]); the alert is still open. So is an alert that a maintenance window keeps quiet, marked `in maintenance` ([[maintenance-windows]]).
+- **A silenced alert is listed too**, and marked. A silence stops notifications about an alert ([[silences]]); the alert is still open. So is an alert that a maintenance window keeps quiet, marked `in maintenance` ([[maintenance-windows]]), and an alert that a broader one inhibits, marked `inhibited` ([[inhibition]]).
 - Twenty alerts are listed, and the rest are counted. With `auth.public_url` set, a link leads to the list in the web interface.
 
 A quiet period gets a summary as well. "0 fired" is an answer, and no message could also mean that something is broken.

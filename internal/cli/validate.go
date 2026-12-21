@@ -89,6 +89,9 @@ func objectCounts(cfg config.Config) string {
 	if n := len(cfg.MaintenanceWindows); n > 0 {
 		counts = append(counts, plural(n, "maintenance window"))
 	}
+	if n := len(cfg.InhibitionRules); n > 0 {
+		counts = append(counts, plural(n, "inhibition rule"))
+	}
 	return strings.Join(counts, ", ")
 }
 

@@ -119,6 +119,21 @@ describe("the page of an alert", () => {
     expect(await screen.findByText(/Kept quiet by the maintenance window weekly-backups/)).toBeInTheDocument();
   });
 
+  it("says which alert inhibits it, with a link to it", async () => {
+    const alert = alertOf({ inhibited_by: { alert_id: "20000000-0000-4000-8000-000000000009", alertname: "HostDown", rule: "host-down" } });
+    fakeApi({
+      [`GET /api/v1/alerts/${alert.id}`]: alert,
+      [`GET /api/v1/alert-groups/${alert.group_id}`]: groupOf([alert]),
+      [`GET /api/v1/alerts/${alert.id}/timeline`]: { events: [eventOf("notification_inhibited", { data: { rule: "host-down", source_alert_id: "20000000-0000-4000-8000-000000000009", source_alertname: "HostDown" } })] },
+    });
+    detail(alert.id);
+
+    expect(await screen.findByText("Inhibited", { selector: ".badge" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "The alert HostDown" })).toHaveAttribute("href", "/alerts/20000000-0000-4000-8000-000000000009");
+    expect(screen.getByText(/by the inhibition rule host-down/)).toBeInTheDocument();
+    expect(await screen.findByText(/Held back by the alert HostDown, which inhibits it/)).toBeInTheDocument();
+  });
+
   it("never turns what an alert says into markup or into a link that runs a script", async () => {
     const alert = alertOf({
       labels: { alertname: "<svg onload=alert(1)>", "<b>key</b>": '"><img src=x onerror=alert(1)>' },

@@ -13,6 +13,7 @@ import (
 
 	"github.com/thanoslabs/beacon/internal/alert"
 	"github.com/thanoslabs/beacon/internal/config"
+	"github.com/thanoslabs/beacon/internal/inhibit"
 	"github.com/thanoslabs/beacon/internal/metrics"
 	"github.com/thanoslabs/beacon/internal/postgres"
 	"github.com/thanoslabs/beacon/internal/progress"
@@ -344,6 +345,12 @@ func (p *Pipeline) EscalateDue(ctx context.Context) (n int, err error) {
 
 // escalateDue tells worker what became of each escalation.
 func (p *Pipeline) escalateDue(ctx context.Context, worker *progress.Worker) (n int, err error) {
+	if *p.inhibitor.Load() != nil {
+		if err := p.wakeEscalationsOfResolved(ctx); err != nil {
+			worker.Report(false, err)
+			return 0, err
+		}
+	}
 	for ctx.Err() == nil {
 		found, err := p.escalateOne(ctx)
 		worker.Report(found, err)
@@ -469,7 +476,7 @@ func (p *Pipeline) waitForQuiet(ctx context.Context, tx pgx.Tx, esc escalation, 
 		return true, err
 	}
 	_, err = tx.Exec(ctx, `UPDATE escalations SET next_step_at = $2, silence_id = $3, waiting_for = $5, updated_at = $4 WHERE alert_group_id = $1`,
-		esc.groupID, wait.until(), nullable(wait.silenceID()), now, wait.keys())
+		esc.groupID, wait.until(now), nullable(wait.silenceID()), now, wait.keys())
 	return true, err
 }
 
@@ -832,6 +839,21 @@ func (p *Pipeline) WakeEscalationsWaitingFor(ctx context.Context, tx pgx.Tx, sil
 	_, err := tx.Exec(ctx, `UPDATE escalations SET next_step_at = $2, updated_at = $2 WHERE silence_id = $1 AND next_step_at > $2`, silenceID, now)
 	if err != nil {
 		return fmt.Errorf("wake the escalations that wait for silence %s: %w", silenceID, err)
+	}
+	return nil
+}
+
+// wakeEscalationsOfResolved makes due every escalation that an inhibition
+// held back and whose source has resolved since, as
+// alert.Store.WakeGroupsWaitingOnResolved does for groups.
+func (p *Pipeline) wakeEscalationsOfResolved(ctx context.Context) error {
+	now := p.now()
+	_, err := p.db.Exec(ctx, `UPDATE escalations e SET next_step_at = $2, updated_at = $2
+		WHERE e.waiting_for <> '{}' AND e.next_step_at > $2
+			AND EXISTS (SELECT 1 FROM unnest(e.waiting_for) k JOIN alerts a ON a.id::text = substr(k, length($1) + 1)
+				WHERE starts_with(k, $1) AND a.status = 'resolved')`, inhibit.KeyPrefix, now)
+	if err != nil {
+		return fmt.Errorf("wake the escalations that wait for a resolved alert: %w", err)
 	}
 	return nil
 }

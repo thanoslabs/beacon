@@ -64,8 +64,10 @@ type Store struct {
 	silences notify.Silences
 	// windows says which alerts are in maintenance. It may be nil.
 	windows notify.Windows
-	sender  Sender
-	now     func() time.Time
+	// inhibitor says which alerts a broader one inhibits. It may be nil.
+	inhibitor notify.Inhibitor
+	sender    Sender
+	now       func() time.Time
 	// publicURL is where people reach Beacon, or empty. It follows the
 	// configuration.
 	publicURL atomic.Pointer[string]
@@ -74,6 +76,10 @@ type Store struct {
 // SetWindows makes the summaries say which of the alerts they list are in
 // maintenance. Call it before the store is used.
 func (s *Store) SetWindows(w notify.Windows) { s.windows = w }
+
+// SetInhibitor makes summaries mark the alerts that a broader one inhibits.
+// Call it before the store is used.
+func (s *Store) SetInhibitor(i notify.Inhibitor) { s.inhibitor = i }
 
 // NewStore returns a store that reads alerts and silences and sends through
 // sender. silences may be nil.
@@ -361,7 +367,7 @@ func (s *Store) attempt(ctx context.Context, d due, last bool) error {
 	}
 	out := notify.Summary{
 		ID: "summary-" + d.id + "-" + d.end.UTC().Format("20060102T1504"), Destination: d.destination, Policy: d.policy,
-		From: d.start, To: d.end, At: now, Overview: overview, Silenced: map[string]bool{}, InMaintenance: map[string]bool{},
+		From: d.start, To: d.end, At: now, Overview: overview, Silenced: map[string]bool{}, InMaintenance: map[string]bool{}, Inhibited: map[string]bool{},
 	}
 	if out.Location, err = time.LoadLocation(d.recurrence.TimeZone); err != nil {
 		return err
@@ -395,6 +401,15 @@ func (s *Store) attempt(ctx context.Context, d due, last bool) error {
 					break
 				}
 			}
+		}
+	}
+	if s.inhibitor != nil && len(overview.Oldest) > 0 {
+		inhibited, err := s.inhibitor.Inhibited(ctx, s.db, overview.Oldest)
+		if err != nil {
+			return err
+		}
+		for id := range inhibited {
+			out.Inhibited[id] = true
 		}
 	}
 	return s.sender.SendSummary(ctx, d.integrationID, out, last)

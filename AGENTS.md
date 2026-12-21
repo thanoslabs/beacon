@@ -71,6 +71,7 @@ Tooling:
 │   ├── heartbeat/            # When each heartbeat source last checked in, and the timer that notices when one stops
 │   ├── identity/             # Which Slack or Discord account belongs to which user: lookup by email, link codes
 │   ├── ingest/               # Receivers for Alertmanager, Grafana and the generic webhook: POST /api/v1/ingest/<source>
+│   ├── inhibit/              # Inhibition rules: which open alert holds back which
 │   ├── logging/              # slog setup; request identifiers in log records
 │   ├── maintenance/          # Maintenance windows: occurrences in a zone, the store, the API and the windows of the files
 │   ├── metrics/              # The catalogue of Beacon's own metrics, the allow-list of their labels, and the collector of what is read from Postgres
@@ -332,6 +333,12 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 - An occurrence is found from calendar dates in the window's zone (`Window.Next`), never by adding hours: it begins and ends at the times of day the first did. A change to that arithmetic needs cases in `TestDaylightSaving` for both directions in a northern and a southern zone.
 - A window acts where a silence does, through `Pipeline.quiet`, and nowhere else: nothing is written on an alert. What a group or an escalation waits for besides a silence is its `waiting_for`, by key (`Window.Key`); that is what writes each `notification_in_maintenance` event once and what `Store.OnEnd` wakes (`alert.Store.WakeGroupsWaitingOn`, `Pipeline.WakeEscalationsWaitingOn`) when a window is ended or a reload changes the windows of the files. Wherever `silence_id` is cleared, clear `waiting_for` with it.
 - The API answers on each open alert the window that keeps it quiet (`maintenance`), asked of the same store that the pipeline asks.
+
+### Inhibition
+
+- `internal/inhibit` turns the `inhibition_rules` of the files into rules (`Rules`) and answers which open alert holds back which (`Inhibitor.Inhibited`); `docs/inhibition.md` is the contract. Nothing is stored: it asks the open alerts (`alert.FirstOpen`) when a notification or a step is decided, through `Pipeline.quiet`, like silences and windows, and the API asks it for `inhibited_by`.
+- An alert never inhibits itself, and for an alert that matches both sides of a rule only a source that does not match the target counts; keep both, or two broad alerts hold each other back and nobody is paged.
+- What waits for an inhibition remembers `inhibition:<source id>` in `waiting_for`. Waking it does not happen in the transaction that resolves the source, which would lock the rows of other groups: every look for due groups and due steps first wakes what waits for a resolved source (`alert.Store.WakeGroupsWaitingOnResolved`, `Pipeline.wakeEscalationsOfResolved`), and `InhibitionRecheck` is a safety net. A reload wakes everything that an inhibition held back (`Inhibitor.Wake`).
 
 ### Notifications
 

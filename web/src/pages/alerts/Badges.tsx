@@ -19,3 +19,15 @@ export function MaintenanceBadge({ alert }: { alert: Alert }) {
     </span>
   );
 }
+
+/** "Inhibited", for an alert that a broader open alert holds back, or nothing. */
+export function InhibitedBadge({ alert }: { alert: Alert }) {
+  if (alert.inhibited_by === null) {
+    return null;
+  }
+  return (
+    <span className="badge status-snoozed" title={`Held back by the inhibition rule ${alert.inhibited_by.rule}`}>
+      Inhibited
+    </span>
+  );
+}

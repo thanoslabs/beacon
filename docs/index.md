@@ -34,6 +34,7 @@ Link between pages with Obsidian-style `[[wikilinks]]`.
 - [[escalation]]: how a policy pages people step by step until someone responds
 - [[summaries]]: a recurring message with what fired and what is still open
 - [[silences]]: keep Beacon quiet about matching alerts for a period
+- [[inhibition]]: hold back the narrower alerts that a broad one causes
 - [[maintenance-windows]]: planned quiet, once or every day or week, shown on every alert it covers
 - [[notifications]]: how notifications are queued, retried and recorded
 - [[web]]: the web interface: what it shows, what the browser is given, and how to work on it

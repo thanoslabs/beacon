@@ -338,6 +338,22 @@ func (s *Store) WakeGroupsWaitingOn(ctx context.Context, q postgres.Execer, pref
 	return nil
 }
 
+// WakeGroupsWaitingOnResolved makes due every group that waits for a key
+// made of prefix and the identifier of an alert that has resolved since: the
+// groups that an inhibition held back, whose source is gone. It takes no
+// lock on the alerts, and only on the groups it changes.
+func (s *Store) WakeGroupsWaitingOnResolved(ctx context.Context, q postgres.Execer, prefix string) error {
+	now := s.now()
+	_, err := q.Exec(ctx, `UPDATE alert_groups g SET notify_at = $2
+		WHERE g.waiting_for <> '{}' AND (g.notify_at IS NULL OR g.notify_at > $2) AND g.status = 'open'
+			AND EXISTS (SELECT 1 FROM unnest(g.waiting_for) k JOIN alerts a ON a.id::text = substr(k, length($1) + 1)
+				WHERE starts_with(k, $1) AND a.status = 'resolved')`, prefix, now)
+	if err != nil {
+		return fmt.Errorf("wake the groups that wait for a resolved alert: %w", err)
+	}
+	return nil
+}
+
 func nonNilList(l []string) []string {
 	if l == nil {
 		return []string{}

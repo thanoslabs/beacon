@@ -1,0 +1,148 @@
+package inhibit_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/thanoslabs/beacon/internal/alert"
+	"github.com/thanoslabs/beacon/internal/config"
+	"github.com/thanoslabs/beacon/internal/inhibit"
+	"github.com/thanoslabs/beacon/internal/postgres/postgrestest"
+	"github.com/thanoslabs/beacon/internal/provision"
+	"github.com/thanoslabs/beacon/internal/provision/provisiontest"
+)
+
+type fixture struct {
+	t         *testing.T
+	pool      *pgxpool.Pool
+	alerts    *alert.Store
+	inhibitor *inhibit.Inhibitor
+	sourceID  string
+	policyID  string
+}
+
+func newFixture(t *testing.T, rules ...config.InhibitionRule) *fixture {
+	t.Helper()
+	pool := postgrestest.NewMigrated(t)
+	f := &fixture{t: t, pool: pool, alerts: alert.NewStore(pool), inhibitor: inhibit.New(pool)}
+	f.sourceID = provisiontest.Row(t, pool, provision.Sources, "test")
+	f.policyID = provisiontest.Row(t, pool, provision.EscalationPolicies, "default")
+	compiled, err := inhibit.Rules(rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.inhibitor.SetRules(compiled)
+	return f
+}
+
+func (f *fixture) fire(fingerprint string, labels map[string]string) alert.Alert {
+	f.t.Helper()
+	a, _, err := f.alerts.Fire(context.Background(), alert.Firing{
+		SourceID: f.sourceID, Fingerprint: fingerprint, Severity: alert.SeverityWarning, Labels: labels,
+		Group: alert.Grouping{Key: fingerprint, EscalationPolicyID: f.policyID},
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return a
+}
+
+// inhibitedBy returns the fingerprint of what inhibits each alert, or "".
+func (f *fixture) inhibitedBy(alerts ...alert.Alert) []string {
+	f.t.Helper()
+	found, err := f.inhibitor.Inhibited(context.Background(), f.pool, alerts)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	out := make([]string, len(alerts))
+	for i, a := range alerts {
+		if in, ok := found[a.ID]; ok {
+			out[i] = in.Rule + ":" + in.Source.Fingerprint
+		}
+	}
+	return out
+}
+
+var clusterDown = config.InhibitionRule{
+	Name:   "cluster-down",
+	Source: config.LabelMatchers{Match: map[string]string{"alertname": "ClusterDown"}},
+	Target: config.LabelMatchers{MatchRE: map[string]string{"severity": "warning|critical"}},
+	Equal:  []string{"cluster"},
+}
+
+func TestEqualLabels(t *testing.T) {
+	f := newFixture(t, clusterDown)
+	f.fire("down-a", map[string]string{"alertname": "ClusterDown", "cluster": "a"})
+	sameCluster := f.fire("disk-a", map[string]string{"alertname": "DiskFull", "cluster": "a", "severity": "warning"})
+	otherCluster := f.fire("disk-b", map[string]string{"alertname": "DiskFull", "cluster": "b", "severity": "warning"})
+	noCluster := f.fire("disk", map[string]string{"alertname": "DiskFull", "severity": "warning"})
+	notTarget := f.fire("info-a", map[string]string{"alertname": "Info", "cluster": "a", "severity": "info"})
+	got := f.inhibitedBy(sameCluster, otherCluster, noCluster, notTarget)
+	want := []string{"cluster-down:down-a", "", "", ""}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("alert %d: inhibited by %q, want %q", i, got[i], want[i])
+		}
+	}
+
+	// A label that both lack counts as equal.
+	f.fire("down", map[string]string{"alertname": "ClusterDown"})
+	if got := f.inhibitedBy(noCluster); got[0] != "cluster-down:down" {
+		t.Errorf("without the label: inhibited by %q", got[0])
+	}
+}
+
+// TestTwoSided: an alert never inhibits itself, and two alerts that each
+// match both sides do not hold each other back; a source that matches only
+// the source side still holds such an alert back.
+func TestTwoSided(t *testing.T) {
+	f := newFixture(t, config.InhibitionRule{
+		Name:   "critical-over-warning",
+		Source: config.LabelMatchers{MatchRE: map[string]string{"severity": "critical"}},
+		Target: config.LabelMatchers{MatchRE: map[string]string{"severity": "warning|critical"}},
+		Equal:  []string{"host"},
+	})
+	one := f.fire("one", map[string]string{"alertname": "A", "host": "db1", "severity": "critical"})
+	two := f.fire("two", map[string]string{"alertname": "B", "host": "db1", "severity": "critical"})
+	if got := f.inhibitedBy(one, two); got[0] != "" || got[1] != "" {
+		t.Errorf("alerts that match both sides = %q, want neither inhibited", got)
+	}
+	warning := f.fire("warn", map[string]string{"alertname": "C", "host": "db1", "severity": "warning"})
+	if got := f.inhibitedBy(warning); got[0] != "critical-over-warning:one" {
+		t.Errorf("a warning = %q, want it held back by the oldest critical", got)
+	}
+}
+
+func TestResolvedSourceDoesNotInhibit(t *testing.T) {
+	f := newFixture(t, clusterDown)
+	f.fire("down-a", map[string]string{"alertname": "ClusterDown", "cluster": "a"})
+	disk := f.fire("disk-a", map[string]string{"alertname": "DiskFull", "cluster": "a", "severity": "warning"})
+	if _, _, err := f.alerts.ResolveFromSource(context.Background(), f.sourceID, "down-a", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.inhibitedBy(disk); got[0] != "" {
+		t.Errorf("inhibited by %q after the source resolved", got[0])
+	}
+	// A resolved target is never inhibited either.
+	f.fire("down-a2", map[string]string{"alertname": "ClusterDown", "cluster": "a"})
+	disk.Status = alert.StatusResolved
+	if got := f.inhibitedBy(disk); got[0] != "" {
+		t.Errorf("a resolved alert is inhibited by %q", got[0])
+	}
+}
+
+func TestFindForTheAPI(t *testing.T) {
+	f := newFixture(t, clusterDown)
+	down := f.fire("down-a", map[string]string{"alertname": "ClusterDown", "cluster": "a"})
+	disk := f.fire("disk-a", map[string]string{"alertname": "DiskFull", "cluster": "a", "severity": "warning"})
+	refs, err := f.inhibitor.Find(context.Background(), []alert.Alert{disk, down})
+	if err != nil || len(refs) != 2 || refs[1] != nil || refs[0] == nil {
+		t.Fatalf("Find = %v, %v", refs, err)
+	}
+	if refs[0].AlertID != down.ID || refs[0].Rule != "cluster-down" || refs[0].Alertname == nil || *refs[0].Alertname != "ClusterDown" {
+		t.Errorf("ref = %+v", refs[0])
+	}
+}

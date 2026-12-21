@@ -25,7 +25,7 @@ Open <http://localhost:8080>, sign in with the password `local-development-passw
 ## What Beacon does
 
 - **Ingestion**: alerts from Alertmanager, Grafana alerting and a generic JSON webhook, deduplicated by fingerprint and resolved when the source resolves them. [Heartbeats](docs/heartbeats.md) page when a job or a Prometheus stops checking in.
-- **Routing**: label-based rules that give an alert its team, service and escalation policy, with related alerts grouped into one notification, [silences](docs/silences.md) and [maintenance windows](docs/maintenance-windows.md).
+- **Routing**: label-based rules that give an alert its team, service and escalation policy, with related alerts grouped into one notification, [silences](docs/silences.md), [maintenance windows](docs/maintenance-windows.md) and [inhibition](docs/inhibition.md).
 - **On-call schedules**: rotations with handoffs in the schedule's own time zone, layered overrides, [shift swaps](docs/shift-swaps.md) between colleagues, a record of every shift, a Slack [user group](docs/slack-user-groups.md) that follows who is on call, and a [preview](docs/schedules.md#preview-a-change) of what a change would move.
 - **Escalation**: multi-step policies with timeouts that page the person on call, teams and channels, and repeat until someone responds.
 - **Notifications**: Slack, Discord, email and signed outbound webhooks, with retries and a timeline of every attempt. Acknowledge, snooze and resolve from Slack and Discord. A recurring [summary](docs/summaries.md) lists what is still open.

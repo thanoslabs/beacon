@@ -74,6 +74,11 @@ routing:
       match_re: {severity: "critical|page"}
       service: postgres
       escalation_policy: default
+inhibition_rules:
+  - name: host-down
+    source: {match: {alertname: HostDown}}
+    target: {match: {alertname: DiskFull}}
+    equal: [host]
 auth:
   public_url: http://127.0.0.1:18080
   bootstrap_admin: {password_hash: {env: BEACON_BOOTSTRAP_ADMIN_PASSWORD_HASH}}
@@ -298,6 +303,14 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 	code, body = call("POST", "/api/v1/silences/preview", member, `{`+matchers+`}`)
 	if alerts, _ := want("preview in maintenance", code, body, http.StatusOK)["alerts"].([]any); len(alerts) == 0 || alerts[0].(map[string]any)["maintenance"] == nil {
 		t.Errorf("the preview does not say that the alert is in maintenance: %v", body)
+	}
+	// An alert that a broader one inhibits.
+	code, body = call("POST", "/api/v1/ingest/default", sourceToken, `{"labels": {"alertname": "HostDown", "host": "db8", "severity": "critical"}}`)
+	want("fire a host that is down", code, body, http.StatusCreated)
+	inhibited := fire("db8")
+	code, body = call("GET", "/api/v1/alerts/"+inhibited, member, "")
+	if want("an inhibited alert", code, body, http.StatusOK)["inhibited_by"] == nil {
+		t.Errorf("the alert does not say what inhibits it: %v", body)
 	}
 	code, body = call("DELETE", "/api/v1/maintenance-windows/"+window, member, "")
 	want("end a maintenance window", code, body, http.StatusNoContent)

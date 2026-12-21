@@ -2,7 +2,7 @@ import { Link, useParams } from "react-router";
 import { ApiError } from "../../api/client";
 import { ErrorNotice, Loading, PageHead, RelativeTime, Time, useTitle } from "../../app/ui";
 import { AlertActions } from "./AlertActions";
-import { MaintenanceBadge, SeverityBadge, StatusBadge } from "./Badges";
+import { InhibitedBadge, MaintenanceBadge, SeverityBadge, StatusBadge } from "./Badges";
 import { useAlert, useAlertGroup, useTimeline } from "./queries";
 import { alertSummary, alertTitle, linkName, safeHref, type Alert } from "./text";
 import { describeEvent } from "./timeline";
@@ -47,6 +47,7 @@ function Detail({ alert, stale }: { alert: Alert; stale: boolean }) {
         <StatusBadge status={alert.status} />
         <SeverityBadge severity={alert.severity} />
         <MaintenanceBadge alert={alert} />
+        <InhibitedBadge alert={alert} />
       </PageHead>
       {summary !== undefined && <p className="lead">{summary}</p>}
       {alert.maintenance !== null && (
@@ -54,6 +55,11 @@ function Detail({ alert, stale }: { alert: Alert; stale: boolean }) {
           A maintenance window keeps this alert quiet until <Time value={alert.maintenance.ends_at} />: it pages nobody until then, and pages if it still fires when the window ends.{" "}
           {alert.maintenance.name !== null ? `The window ${alert.maintenance.name}: ` : ""}
           {alert.maintenance.reason} <Link to="/maintenance">Maintenance windows</Link>
+        </p>
+      )}
+      {alert.inhibited_by !== null && (
+        <p className="notice">
+          <Link to={`/alerts/${alert.inhibited_by.alert_id}`}>{alert.inhibited_by.alertname !== null ? `The alert ${alert.inhibited_by.alertname}` : "A broader alert"}</Link> inhibits this one, by the inhibition rule {alert.inhibited_by.rule}: it pages nobody while that alert is open, and pages if it still fires when that alert resolves.
         </p>
       )}
       {stale && (

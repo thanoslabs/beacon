@@ -115,6 +115,8 @@ Members and admins alike create and expire silences, including ones that someone
 
 **End** ends a window created in the app or the API now, with every occurrence it had to come, after asking: the alerts it was keeping quiet that still fire page at once.
 
+An alert that a broader one inhibits ([[inhibition]]) is marked **Inhibited** in the list and on its page, which links to the alert that inhibits it and names the rule.
+
 An alert that a window keeps quiet is marked **In maintenance** in the list of alerts and on its page, which also says which window, why, and until when. Its timeline says when a notification or a step waited for the window.
 
 ## What the configuration defines

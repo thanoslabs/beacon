@@ -32,6 +32,9 @@ type Summary struct {
 	// InMaintenance are the identifiers of the listed alerts that a
 	// maintenance window in force matches.
 	InMaintenance map[string]bool
+	// Inhibited are the identifiers of the listed alerts that a broader
+	// open alert inhibits.
+	Inhibited map[string]bool
 	// URL is where Beacon lists its alerts, or empty.
 	URL string
 }
@@ -142,6 +145,9 @@ func (s Summary) Notes(a alert.Alert) string {
 	}
 	if s.InMaintenance[a.ID] {
 		out += ", in maintenance"
+	}
+	if s.Inhibited[a.ID] {
+		out += ", inhibited"
 	}
 	return out
 }

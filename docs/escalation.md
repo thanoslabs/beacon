@@ -117,6 +117,8 @@ A silence keeps Beacon from telling people about an alert, and that includes tel
 
 A maintenance window does the same ([[maintenance-windows]]): when every firing alert of the group is silenced or in maintenance, the step waits until the earliest moment at which one of them is neither, and runs at once when a window it waits for is ended. The timeline gets a `notification_in_maintenance` event. A re-page waits in the same way.
 
+So does an inhibition ([[inhibition]]): while every firing alert of the group is held back by a broader open alert, the step waits, and runs within a second of that alert resolving. The timeline gets a `notification_inhibited` event.
+
 ## Timers
 
 The position of a group in its policy is a row in the database: the policy, the step that ran last, the pass, and when the next step is due.
@@ -135,6 +137,7 @@ The position of a group in its policy is a row in the database: the policy, the 
 | `escalation_exhausted` | Every step ran, as often as the policy repeats, and an alert is still firing; or the policy left the configuration |
 | `repaged` | The group was still not resolved `repage_after` after its escalation stopped, and is paged again. The event holds the policy, the interval (`repage_after`), how many times the group has been paged again (`repage`) and what the escalation had become (`was`: `acknowledged` or `exhausted`). |
 | `notification_silenced` | A step or a re-page waited for a silence. The event holds the silence and when it ends. |
+| `notification_inhibited` | A step or a re-page waited for an inhibition. The event holds the rule and the source alert. |
 | `notification_in_maintenance` | A step or a re-page waited for a maintenance window. The event holds the window, its reason and when the occurrence ends. |
 | `not_notified` | The group has no policy to run: the configuration had no `routing` block when it opened, or its policy has left the configuration |
 

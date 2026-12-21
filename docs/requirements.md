@@ -37,7 +37,7 @@ Each requirement is marked **MVP** (needed for the first usable release) or **La
 | Label-based routing to a team or service | MVP |
 | Severity levels | MVP |
 | Manual silences | MVP |
-| Inhibition | Later |
+| Inhibition ([[inhibition]]) | MVP |
 | Scheduled maintenance windows ([[maintenance-windows]]) | MVP |
 | Flap detection | Later |
 | Correlation of related alerts | Later |

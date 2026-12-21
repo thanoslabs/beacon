@@ -945,7 +945,7 @@ components:
     Alert:
       type: object
       additionalProperties: false
-      required: [id, group_id, source, fingerprint, status, severity, labels, annotations, links, team, service, routing_rule, started_at, last_received_at, acknowledged_at, snoozed_until, resolved_at, actions, maintenance]
+      required: [id, group_id, source, fingerprint, status, severity, labels, annotations, links, team, service, routing_rule, started_at, last_received_at, acknowledged_at, snoozed_until, resolved_at, actions, maintenance, inhibited_by]
       properties:
         id: {type: string}
         group_id: {type: string}
@@ -976,6 +976,16 @@ components:
             name: {type: string, nullable: true, description: The name of a window of the configuration files}
             reason: {type: string}
             ends_at: {type: string, format: date-time, description: When the occurrence in force ends}
+        inhibited_by:
+          type: object
+          nullable: true
+          description: "The open alert that inhibits this one now, by an inhibition rule of the configuration; null when none does. A resolved alert is never inhibited."
+          additionalProperties: false
+          required: [alert_id, alertname, rule]
+          properties:
+            alert_id: {type: string, description: The identifier of the alert that inhibits it}
+            alertname: {type: string, nullable: true, description: "Its alertname label, or null"}
+            rule: {type: string, description: The name of the inhibition rule}
     AlertGroup:
       type: object
       additionalProperties: false

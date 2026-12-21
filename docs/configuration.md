@@ -4,7 +4,7 @@ tags: [configuration, reference]
 date: 2026-11-17
 ---
 
-Beacon's provisioned objects are defined in YAML files that live in version control: sources, integrations, teams, schedules, escalation policies, routing and maintenance windows. So is how people sign in. This page is the reference for those files. Why they look the way they do is in [[configuration-and-data-model]].
+Beacon's provisioned objects are defined in YAML files that live in version control: sources, integrations, teams, schedules, escalation policies, routing, maintenance windows and inhibition rules. So is how people sign in. This page is the reference for those files. Why they look the way they do is in [[configuration-and-data-model]].
 
 > [!warning] Loaded and checked, not all acted on yet
 > Beacon reads and validates every kind described here. What it does with them is still growing: every type of source, routing, grouping, Slack integrations, schedules and escalation work today. The other integration types arrive with later releases, so people are reached through Slack only. Each section says what is in use.
@@ -260,6 +260,29 @@ maintenance_windows:
 | `time_zone` | no | Zone of a repeating window's time of day; `UTC` when left out |
 
 A window of the files has no row in the database: Beacon reads it from the active configuration, so a reload changes or ends it at once. People can create further windows in the web interface or through the API; those are runtime state.
+
+## Inhibition rules
+
+`inhibition_rules` hold back the narrower alerts that a broad one causes: while an alert that matches `source` is open, an alert that matches `target`, and has the same values for the labels of `equal`, pages nobody; it pages if it still fires when the source resolves. [[inhibition]] describes what they do.
+
+```yaml
+inhibition_rules:
+  - name: host-down
+    source:
+      match: {alertname: HostDown}
+    target:
+      match_re: {severity: "critical|warning"}
+    equal: [host]
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `name` | yes | Identity |
+| `source` | yes | `match` (label to exact value) and `match_re` (label to regular expression), one or both, as in a routing rule. At least one matcher must not match an empty value. |
+| `target` | yes | The same, for the alerts that a source holds back |
+| `equal` | no | Labels whose values source and target must share, at most 20. A label that both lack counts as shared. |
+
+The rules are not stored in the database: Beacon reads them from the active configuration, so a reload changes them at once.
 
 ## Sign-in
 

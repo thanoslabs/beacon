@@ -173,7 +173,7 @@ Beacon does alerting and paging. These are planned and not built; the [[requirem
 - **SMS, voice calls and a mobile app.** Pages go to Slack, Discord, email and outbound webhooks.
 - **Teams and Telegram.**
 - **A direct Prometheus endpoint**, email ingestion and the Datadog, CloudWatch and Sentry integrations. Alerts come from Alertmanager, Grafana alerting, the JSON webhook and missed heartbeats.
-- **Inhibition and flap detection.** There are silences and maintenance windows.
+- **Flap detection.** There are silences, maintenance windows and inhibition.
 - **Layered and follow-the-sun schedules.** There are rotations, overrides, shift swaps and calendar feeds.
 - **Round-robin and conditional escalation steps.**
 - **Local users with passwords, SCIM, fine-grained roles, an audit log and multi-tenancy.** People sign in through an OpenID Connect provider and are admins or members.

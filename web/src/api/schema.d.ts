@@ -2773,6 +2773,15 @@ export interface components {
                  */
                 ends_at: string;
             } | null;
+            /** @description The open alert that inhibits this one now, by an inhibition rule of the configuration; null when none does. A resolved alert is never inhibited. */
+            inhibited_by: {
+                /** @description The identifier of the alert that inhibits it */
+                alert_id: string;
+                /** @description Its alertname label, or null */
+                alertname: string | null;
+                /** @description The name of the inhibition rule */
+                rule: string;
+            } | null;
         };
         AlertGroup: {
             id: string;
