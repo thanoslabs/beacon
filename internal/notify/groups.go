@@ -492,6 +492,9 @@ type Editor interface {
 // state.
 func (p *Pipeline) enqueueEdit(ctx context.Context, tx pgx.Tx, groupID string) error {
 	editors := []string{}
+	// The interface is asked of the registered channel itself: a channel
+	// wrapped in another type (for metrics, say) loses its in-place edits
+	// unless the wrapper implements Editor too.
 	for id, ch := range *p.channels.Load() {
 		if e, ok := ch.(Editor); ok && e.EditsInPlace() {
 			editors = append(editors, id)

@@ -20,7 +20,7 @@ A note is 1 to 2000 characters; the space around it is dropped. A note can be wr
 
 **Who may change one.** Only its author edits it: the same user, from the web interface, the API or chat, or the same API token. Its author or an admin deletes it; anybody else gets `403`. Every note in an answer lists the `actions` the person who asks may take: `edit` for the author, `delete` for the author and admins, `purge` for admins.
 
-**Purging.** Deleting a note takes it off the alert and out of the messages, but the timeline keeps what it said (below), so that a note cannot be quietly rewritten. For a secret that was pasted into a note, or for abuse, an admin **purges** it: the note and every earlier text of it on the timeline are erased, deleted notes included, and the timeline records who purged it (`POST /api/v1/notes/{id}/purge`, or **Purge** on the alert's page).
+**Purging.** Deleting a note takes it off the alert and out of the messages, but the timeline keeps what it said (below), so that a note cannot be quietly rewritten. For a secret that was pasted into a note, or for abuse, an admin **purges** it: the note and every earlier text of it on the timeline are erased, deleted notes included, and the timeline records who purged it (`POST /api/v1/notes/{id}/purge`, or **Purge** on the alert's page). A purge cannot recall copies that already left Beacon: emails, outbound webhook deliveries, summaries that were posted, Slack or Discord exports and database backups keep what they received. Rotate a pasted secret anyway.
 
 ## On the timeline
 
