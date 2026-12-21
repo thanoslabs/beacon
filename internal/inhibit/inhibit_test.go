@@ -238,4 +238,39 @@ func TestCirclesAreFoundOncePerCall(t *testing.T) {
 	if steps := g.inhibitor.Steps(); steps > 2*inhibit.MaxLinks {
 		t.Errorf("%d pairs of alerts compared, want at most %d", steps, 2*inhibit.MaxLinks)
 	}
+
+	// The shape the docs recommend: a critical alert holds back the
+	// critical and warning alerts of its cluster, and ClusterDown holds
+	// back both. Two criticals do not hold each other back, so those pairs
+	// are never compared, and a storm in one cluster stays far from the
+	// bound: ClusterDown holds back every critical, and the criticals every
+	// warning.
+	h := newFixture(t, config.InhibitionRule{
+		Name:   "critical-first",
+		Source: config.LabelMatchers{Match: map[string]string{"severity": "critical"}},
+		Target: config.LabelMatchers{MatchRE: map[string]string{"severity": "critical|warning"}},
+		Equal:  []string{"cluster"},
+	}, clusterDown)
+	h.fire("down", map[string]string{"alertname": "ClusterDown", "cluster": "a"})
+	var criticals, warnings []alert.Alert
+	for i := range pairs {
+		criticals = append(criticals, h.fire(fmt.Sprintf("crit-%d", i), map[string]string{"alertname": fmt.Sprintf("Crit%d", i), "cluster": "a", "severity": "critical"}))
+		warnings = append(warnings, h.fire(fmt.Sprintf("warn-%d", i), map[string]string{"alertname": fmt.Sprintf("Warn%d", i), "cluster": "a", "severity": "warning"}))
+	}
+	for i, by := range h.inhibitedBy(criticals...) {
+		if by != "cluster-down:down" {
+			t.Fatalf("critical %d inhibited by %q; want ClusterDown", i, by)
+		}
+	}
+	if steps := h.inhibitor.Steps(); steps > 10*pairs {
+		t.Errorf("%d pairs of alerts compared for %d criticals, want at most %d", steps, pairs, 10*pairs)
+	}
+	for i, by := range h.inhibitedBy(warnings...) {
+		if by != "critical-first:crit-0" {
+			t.Fatalf("warning %d inhibited by %q; want the oldest critical", i, by)
+		}
+	}
+	if steps := h.inhibitor.Steps(); steps > 10*pairs {
+		t.Errorf("%d pairs of alerts compared for %d warnings, want at most %d", steps, pairs, 10*pairs)
+	}
 }

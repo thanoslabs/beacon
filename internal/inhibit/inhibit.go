@@ -108,7 +108,8 @@ type Inhibitor struct {
 	// for the API's marks, and how Wake writes.
 	db *pgxpool.Pool
 	// steps is how many pairs of alerts the last call of Inhibited
-	// compared, for the tests.
+	// compared. It holds the count of the last call alone, and is a hook
+	// for the tests, not a metric.
 	steps atomic.Int64
 	// onChange is called by Wake with KeyPrefix.
 	onChange []func(ctx context.Context, q postgres.Execer, prefix string) error
@@ -259,9 +260,12 @@ type graph struct {
 	q     alert.Reader
 	rules []Rule
 	// sources holds the sources of each rule once read, oldest first, and
-	// byKey the same by their equalKey under the rule.
+	// byKey the same by their equalKey under the rule. strict holds, the
+	// same way, only the sources that do not match the rule's target: the
+	// only ones that can hold back an alert that matches both sides.
 	sources [][]alert.Alert
 	byKey   []map[string][]alert.Alert
+	strict  []map[string][]alert.Alert
 	loaded  []bool
 	// component maps each source of every rule to its strongly connected
 	// component, once found: two alerts hold each other back, directly or
@@ -274,7 +278,7 @@ type graph struct {
 }
 
 func newGraph(ctx context.Context, q alert.Reader, rules []Rule) *graph {
-	return &graph{ctx: ctx, q: q, rules: rules, sources: make([][]alert.Alert, len(rules)), byKey: make([]map[string][]alert.Alert, len(rules)), loaded: make([]bool, len(rules))}
+	return &graph{ctx: ctx, q: q, rules: rules, sources: make([][]alert.Alert, len(rules)), byKey: make([]map[string][]alert.Alert, len(rules)), strict: make([]map[string][]alert.Alert, len(rules)), loaded: make([]bool, len(rules))}
 }
 
 func (g *graph) load(k int) error {
@@ -289,20 +293,30 @@ func (g *graph) load(k int) error {
 	g.loaded[k] = true
 	g.sources[k] = found
 	g.byKey[k] = map[string][]alert.Alert{}
+	g.strict[k] = map[string][]alert.Alert{}
 	for _, s := range found {
 		key := r.equalKey(s.Labels)
 		g.byKey[k][key] = append(g.byKey[k][key], s)
+		if !silence.MatchAll(r.Target, s.Labels) {
+			g.strict[k][key] = append(g.strict[k][key], s)
+		}
 	}
 	return nil
 }
 
 // sourcesLike returns the sources of rule k that share the equal labels of
-// a, oldest first.
+// a, oldest first. For an alert that matches both sides of the rule, they
+// are only those that do not match its target, which are all that can hold
+// it back.
 func (g *graph) sourcesLike(k int, a alert.Alert) ([]alert.Alert, error) {
 	if err := g.load(k); err != nil {
 		return nil, err
 	}
-	return g.byKey[k][g.rules[k].equalKey(a.Labels)], nil
+	r := g.rules[k]
+	if silence.MatchAll(r.Source, a.Labels) {
+		return g.strict[k][r.equalKey(a.Labels)], nil
+	}
+	return g.byKey[k][r.equalKey(a.Labels)], nil
 }
 
 // circle reports whether the source with the identifier s, which holds t
@@ -349,14 +363,22 @@ func (g *graph) components() error {
 		}
 	}
 	// targets holds, for each rule, the sources that match its target, by
-	// their equalKey: where a link under the rule can lead.
+	// their equalKey: where a link under the rule can lead. strict holds
+	// those of them that do not match the rule's source: where a link can
+	// lead from an alert that matches both sides, since two such alerts do
+	// not hold each other back. Pairs that the rule excludes so are never
+	// compared, and do not count towards maxLinks.
 	targets := make([]map[string][]int, len(g.rules))
+	strict := make([]map[string][]int, len(g.rules))
 	for k, r := range g.rules {
-		targets[k] = map[string][]int{}
+		targets[k], strict[k] = map[string][]int{}, map[string][]int{}
 		for n, s := range nodes {
 			if silence.MatchAll(r.Target, s.Labels) {
 				key := r.equalKey(s.Labels)
 				targets[k][key] = append(targets[k][key], n)
+				if !silence.MatchAll(r.Source, s.Labels) {
+					strict[k][key] = append(strict[k][key], n)
+				}
 			}
 		}
 	}
@@ -368,7 +390,11 @@ func (g *graph) components() error {
 			if !silence.MatchAll(r.Source, x.Labels) {
 				continue
 			}
-			for _, w := range targets[k][r.equalKey(x.Labels)] {
+			into := targets[k]
+			if silence.MatchAll(r.Target, x.Labels) {
+				into = strict[k]
+			}
+			for _, w := range into[r.equalKey(x.Labels)] {
 				links++
 				g.steps++
 				if r.inhibits(x, nodes[w]) {
