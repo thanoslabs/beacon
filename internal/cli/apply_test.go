@@ -17,17 +17,24 @@ import (
 	"github.com/thanoslabs/beacon/internal/identity"
 	"github.com/thanoslabs/beacon/internal/postgres"
 	"github.com/thanoslabs/beacon/internal/postgres/postgrestest"
+	"github.com/thanoslabs/beacon/internal/provision"
 	"github.com/thanoslabs/beacon/internal/schedule"
 	"github.com/thanoslabs/beacon/internal/summary"
 	"github.com/thanoslabs/beacon/internal/usergroup"
 )
 
 // rollout is a configuration with schedules in the order given, each with
-// shifts of the length given. Two replicas in the middle of a rollout run two
-// of these.
-func rollout(t *testing.T, shift string, names []string) config.Config {
+// shifts of the length given, and a heartbeat expected at the interval
+// given. Two replicas in the middle of a rollout run two of these.
+func rollout(t *testing.T, shift, every string, names []string) config.Config {
 	t.Helper()
 	var b strings.Builder
+	fmt.Fprintf(&b, `sources:
+  - name: backup
+    type: heartbeat
+    token: {env: BACKUP_TOKEN}
+    heartbeat: {interval: %s, grace: 1m}
+`, every)
 	b.WriteString("teams:\n  - name: platform\n    members: [ada@example.com]\nschedules:\n")
 	for _, n := range names {
 		fmt.Fprintf(&b, `  - name: %s
@@ -39,7 +46,8 @@ func rollout(t *testing.T, shift string, names []string) config.Config {
       handoff: {time: "09:00"}
 `, n, shift)
 	}
-	cfg, err := config.Read(writeConfig(t, b.String()), config.LoadOptions{})
+	getenv := func(string) string { return "backup-token-0123456789abcdef0123" }
+	cfg, err := config.Read(writeConfig(t, b.String()), config.LoadOptions{Getenv: getenv})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,9 +82,15 @@ func TestReplicasApplyDifferentConfigurations(t *testing.T) {
 	}
 	reversed := slices.Clone(names)
 	slices.Reverse(reversed)
-	old, next := rollout(t, "1d", names), rollout(t, "2d", reversed)
+	old, next := rollout(t, "1d", "1h", names), rollout(t, "2d", "2h", reversed)
 	first, second := replica(pool), replica(pool)
-	if _, err := first.storeInTurn(ctx, old); err != nil {
+	st, err := first.storeInTurn(ctx, old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The heartbeat has checked in, so it has a timer for the files to set.
+	backup := heartbeat.Heartbeat{SourceID: st.rows.IDs[provision.Sources]["backup"], Interval: time.Hour, Grace: time.Minute}
+	if err := first.heartbeats.CheckIn(ctx, backup, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -95,11 +109,12 @@ func TestReplicasApplyDifferentConfigurations(t *testing.T) {
 
 	t.Run("the last one wins", func(t *testing.T) {
 		// The applications are held at the lock, the old one first, and
-		// let go together.
+		// let go together. Postgres grants an advisory lock to those who
+		// wait for it in the order they asked, so the new one is last.
 		release, held := make(chan struct{}), make(chan struct{})
 		holding := make(chan error, 1)
 		go func() {
-			holding <- postgres.WithLock(ctx, pool, applyLockKey, func(context.Context) error {
+			holding <- postgres.WithLock(ctx, pool, postgres.Lock{Key: applyLockKey}, func(context.Context) error {
 				close(held)
 				<-release
 				return nil
@@ -138,6 +153,16 @@ func TestReplicasApplyDifferentConfigurations(t *testing.T) {
 			if !same {
 				t.Errorf("schedule %s does not follow the configuration that was applied last", s.Name)
 			}
+		}
+		var interval string
+		var window time.Duration
+		err := pool.QueryRow(ctx, `SELECT s.spec->'heartbeat'->>'interval', (EXTRACT(EPOCH FROM h.due_at - h.last_check_in_at) * 1000000)::bigint * 1000
+			FROM heartbeats h JOIN sources s ON s.id = h.source_id WHERE s.name = 'backup' AND s.removed_at IS NULL`).Scan(&interval, &window)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if interval != "2h" || window != 2*time.Hour+time.Minute {
+			t.Errorf("the heartbeat is expected every %s, and due %s after its check-in; want the files applied last, 2h and 2h1m0s", interval, window)
 		}
 	})
 }

@@ -300,9 +300,18 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 // provision.Reconcile, which is taken while this one is held.
 const applyLockKey = "beacon: apply configuration"
 
+// applyLockTimeout bounds the wait for another replica to apply its
+// configuration. An application takes seconds; a holder that takes longer
+// is stuck, and failing says so instead of hanging every replica that
+// starts. A holder that died lets go within about a minute.
+const applyLockTimeout = 2 * time.Minute
+
 // storeInTurn is store, while no other replica stores a configuration.
 func (p *provisioner) storeInTurn(ctx context.Context, cfg config.Config) (st stored, err error) {
-	err = postgres.WithLock(ctx, p.pool, applyLockKey, func(ctx context.Context) (err error) {
+	lock := postgres.Lock{Key: applyLockKey, Timeout: applyLockTimeout, Notice: 5 * time.Second, Waiting: func() {
+		p.logger.InfoContext(ctx, "waiting for another replica to apply its configuration", slog.Duration("timeout", applyLockTimeout))
+	}}
+	err = postgres.WithLock(ctx, p.pool, lock, func(ctx context.Context) (err error) {
 		st, err = p.store(ctx, cfg)
 		return err
 	})
