@@ -13,11 +13,13 @@ CREATE TABLE heartbeat_settings (
 -- Filled from the sources as they were provisioned last, so that a check-in
 -- taken before the configuration is applied again is recorded. The
 -- durations are written as in the files ("1w2d3h"), which Postgres reads
--- once each unit is followed by a space.
+-- once each unit is followed by a space. They are stored as seconds, as
+-- Beacon writes them: an interval of days would be a calendar day, which is
+-- an hour off across a change of clocks when the session's zone has one.
 INSERT INTO heartbeat_settings (source_id, check_in_interval, grace)
 SELECT id,
-    regexp_replace(spec->'heartbeat'->>'interval', '([a-z]+)', '\1 ', 'g')::interval,
-    regexp_replace(COALESCE(spec->'heartbeat'->>'grace', '0s'), '([a-z]+)', '\1 ', 'g')::interval
+    make_interval(secs => EXTRACT(EPOCH FROM regexp_replace(spec->'heartbeat'->>'interval', '([a-z]+)', '\1 ', 'g')::interval)),
+    make_interval(secs => EXTRACT(EPOCH FROM regexp_replace(COALESCE(spec->'heartbeat'->>'grace', '0s'), '([a-z]+)', '\1 ', 'g')::interval))
 FROM sources
 WHERE removed_at IS NULL AND spec->>'type' = 'heartbeat' AND spec->'heartbeat'->>'interval' IS NOT NULL;
 

@@ -238,10 +238,12 @@ func (s *Store) watch(ctx context.Context) error {
 	lapsed := false
 	err := postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error {
 		now := s.now()
-		err := tx.QueryRow(ctx, `SELECT last_watched_at < now() - $1::interval FROM heartbeat_watch FOR UPDATE`, WatchLapse).Scan(&lapsed)
+		// clock_timestamp, not now: a look that waited for the row must
+		// compare with the time it got it, and never write an earlier one.
+		err := tx.QueryRow(ctx, `SELECT last_watched_at < clock_timestamp() - $1::interval FROM heartbeat_watch FOR UPDATE`, WatchLapse).Scan(&lapsed)
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The migration writes the row; this is only in case it is gone.
-			_, err := tx.Exec(ctx, `INSERT INTO heartbeat_watch (last_watched_at) VALUES (now())
+			_, err := tx.Exec(ctx, `INSERT INTO heartbeat_watch (last_watched_at) VALUES (clock_timestamp())
 				ON CONFLICT (only_row) DO UPDATE SET last_watched_at = EXCLUDED.last_watched_at`)
 			return err
 		}
@@ -260,7 +262,7 @@ func (s *Store) watch(ctx context.Context) error {
 				return fmt.Errorf("give heartbeats their time after a lapse: %w", err)
 			}
 		}
-		_, err = tx.Exec(ctx, `UPDATE heartbeat_watch SET last_watched_at = now()`)
+		_, err = tx.Exec(ctx, `UPDATE heartbeat_watch SET last_watched_at = GREATEST(last_watched_at, clock_timestamp())`)
 		return err
 	})
 	if err == nil && lapsed {
@@ -293,6 +295,8 @@ func (s *Store) MissDue(ctx context.Context, heartbeats []Heartbeat, worker *pro
 		worker.Report(false, err)
 		return 0, err
 	}
+	// time.Now and not s.now on purpose: this is how long the pass has
+	// taken, which a test that moves the clock of the store does not change.
 	watched := time.Now()
 	var failures []error
 	for ctx.Err() == nil {

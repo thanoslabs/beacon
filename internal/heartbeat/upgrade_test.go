@@ -86,6 +86,12 @@ func TestAnUpgradeForgetsNoHeartbeat(t *testing.T) {
 	if err != nil || time.Duration(gotInterval)*time.Second != interval || time.Duration(gotGrace)*time.Second != grace {
 		t.Errorf("settings of the backup after the upgrade = %vs and %vs, %v; want %s and %s", gotInterval, gotGrace, err, interval, grace)
 	}
+	// Seconds, not calendar days, which would be an hour off across a
+	// change of clocks.
+	var days int
+	if err := pool.QueryRow(ctx, `SELECT EXTRACT(DAY FROM check_in_interval)::int FROM heartbeat_settings WHERE source_id = $1`, ids["backup"]).Scan(&days); err != nil || days != 0 {
+		t.Errorf("the interval of the backup has %d calendar days, %v; want it in seconds", days, err)
+	}
 
 	// Whatever the migration filled in, a heartbeat without settings keeps
 	// its row and its timer when the configuration is applied.
