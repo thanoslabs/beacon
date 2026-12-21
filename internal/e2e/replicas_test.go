@@ -164,12 +164,33 @@ func alertPayload(name, summary string) string {
 	return `{"labels": {"alertname": "` + name + `", "severity": "critical"}, "annotations": {"summary": "` + summary + `"}}`
 }
 
+// reloadAll gives every replica in turn the files, as a rolling change does,
+// and checks that each applied them.
+func (in *install) reload(i int, yaml string, n int) {
+	in.t.Helper()
+	logs := in.replicas[i].reload(yaml, n)
+	if got := strings.Count(logs, `"msg":"configuration reloaded"`); got != n || strings.Contains(logs, `"msg":"configuration reload failed`) {
+		in.t.Fatalf("replica %d did not apply the files: %d reloads, want %d, and no failure:\n%s", i, got, n, logs)
+	}
+}
+
+// eventTime returns when the first event of a type happened in a group.
+func (in *install) eventTime(groupID, typ string) time.Time {
+	in.t.Helper()
+	var at time.Time
+	err := in.replicas[0].db.QueryRow(context.Background(), `SELECT occurred_at FROM alert_events WHERE alert_group_id = $1 AND type = $2 ORDER BY id LIMIT 1`, groupID, typ).Scan(&at)
+	if err != nil {
+		in.t.Fatalf("read the %s event: %v", typ, err)
+	}
+	return at
+}
+
 // TestSeveralReplicas runs three replicas on one database, as an install for
 // high availability does, and uses them from outside as their users would:
-// each alert is paged once and escalated once, a re-page happens once,
-// snoozes and heartbeats work whichever replica took them, replicas that
-// stop take nothing with them, and a rolling change of the files loses
-// nothing.
+// each alert is paged once and escalated once, a re-page happens once, what
+// one replica stored is acted on by the others when it is killed, a send
+// that a killed replica left unfinished is made by another once its claim
+// runs out, and a rolling change of the files loses nothing.
 func TestSeveralReplicas(t *testing.T) {
 	in := newInstall(t, 3)
 	r := func(i int) *beacon { return in.replicas[i] }
@@ -181,14 +202,9 @@ func TestSeveralReplicas(t *testing.T) {
 	r(0).find("the second step", inChannel("C0SECOND", "*Firing*", "Disk is full on db1"))
 	r(0).waitFor("the second step to be recorded", func() bool { return in.events(disk, "escalated") == 2 })
 
-	// 2. Someone acknowledges it at another replica: the escalation stops,
-	// and a re-page is due a minute later.
-	in.act(2, diskID, "acknowledge", "")
-	acknowledged := time.Now()
-	r(0).find("the acknowledgement", inChannel("C0FIRST", "*Acknowledged*", "Disk is full on db1"))
-
-	// 3. Another alert is snoozed for five seconds at a replica that is
-	// killed at once. When the snooze ends, the others page again, once.
+	// 2. Another alert is snoozed for five seconds at a replica that is
+	// killed once the snooze is stored. When it ends, the others page again,
+	// once.
 	loadID, load := in.fire(0, alertPayload("HighLoad", "Load is high on db2"))
 	r(0).find("the page of the second alert", inChannel("C0FIRST", "*Firing*", "Load is high on db2"))
 	r(0).waitFor("the first step of the second alert to be recorded", func() bool { return in.events(load, "escalated") >= 1 })
@@ -197,17 +213,18 @@ func TestSeveralReplicas(t *testing.T) {
 	r(0).waitFor("the snooze to end", func() bool { return in.events(load, "snooze_ended") == 1 })
 	r(0).waitFor("the page after the snooze", func() bool { return in.pages(load, "C0FIRST") == 2 })
 
-	// 4. A heartbeat checks in at a replica that is killed at once, and
-	// stops. Another replica notices, once.
+	// 3. A heartbeat checks in at a replica that is killed once the check-in
+	// is stored, and stops. Another replica notices, once.
 	if code, res := r(2).webhookTo("backup", ""); code != http.StatusOK || res["result"] != "checked_in" {
 		t.Fatalf("check-in = %d %v", code, res)
 	}
 	r(2).kill()
 	r(0).find("the missed heartbeat", inChannel("C0FIRST", "*Firing*", "backup has not checked in since"))
 
-	// 5. An alert at a replica that stops cleanly at once: the one left pages.
+	// 4. An alert at a replica that stops cleanly at once is paged, by it
+	// before it stops or by the other.
 	in.restart(1)
-	_, lost := in.fire(1, alertPayload("Unreachable", "db3 is unreachable"))
+	_, stopped := in.fire(1, alertPayload("Unreachable", "db3 is unreachable"))
 	if code := r(1).terminate(); code != 0 {
 		t.Errorf("exit code after SIGTERM = %d", code)
 	}
@@ -215,33 +232,79 @@ func TestSeveralReplicas(t *testing.T) {
 	in.restart(1)
 	in.restart(2)
 
+	// 5. Someone acknowledges the first alert: the escalation stops, and a
+	// re-page is due a minute later.
+	in.act(2, diskID, "acknowledge", "")
+	r(0).find("the acknowledgement", inChannel("C0FIRST", "*Acknowledged*", "Disk is full on db1"))
+
 	// 6. A rolling change of the files: the first step tells C0NEW from now
 	// on. An alert in the middle of it is paged once, wherever the files of
 	// the replica that runs its step send it, and one after it goes to
 	// C0NEW.
 	changed := strings.Replace(replicasConfiguration, "channel: C0FIRST", "channel: C0NEW", 1)
-	r(0).reload(changed, 1)
+	in.reload(0, changed, 1)
 	_, during := in.fire(2, alertPayload("Latency", "Latency is high"))
 	r(0).waitFor("the page of the alert during the rollout", func() bool { return in.events(during, "escalated") >= 1 })
-	r(1).reload(changed, 1)
-	r(2).reload(changed, 1)
+	in.reload(1, changed, 1)
+	in.reload(2, changed, 1)
 	_, after := in.fire(1, alertPayload("Errors", "Errors are high"))
 	r(0).find("the page after the rollout", inChannel("C0NEW", "*Firing*", "Errors are high"))
+	if n := in.events(disk, "repaged"); n != 0 {
+		t.Fatalf("the first alert was re-paged before the rollout ended: the steps took longer than repage_after")
+	}
 
-	// 7. The re-page of the acknowledged alert, a minute after the
+	// 7. A replica is killed while Slack holds its request. Its claim on the
+	// notification runs out (the send timeout and a margin, about 45
+	// seconds), and another replica sends it, once. The replica that holds
+	// the request is the only one running when the alert comes.
+	if code := r(1).terminate(); code != 0 {
+		t.Errorf("exit code after SIGTERM = %d", code)
+	}
+	if code := r(2).terminate(); code != 0 {
+		t.Errorf("exit code after SIGTERM = %d", code)
+	}
+	arrived, release := in.slack.Hold("chat.postMessage", "The queue is stuck")
+	defer release()
+	_, stuck := in.fire(0, alertPayload("Stuck", "The queue is stuck"))
+	select {
+	case <-arrived:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the page of the stuck queue never reached Slack")
+	}
+	in.restart(1)
+	in.restart(2)
+	r(0).kill()
+	sent := time.Now()
+	for deadline := sent.Add(90 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if in.count(`SELECT count(*) FROM notifications WHERE alert_group_id = $1 AND reason = 'escalation_step' AND status = 'sent'`, stuck) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no replica sent the page that the killed replica left unfinished")
+		}
+	}
+	in.restart(0)
+
+	// 8. The re-page of the acknowledged alert, a minute after the
 	// acknowledgement, happens once: the first step again, by the files
 	// applied now.
-	for deadline := acknowledged.Add(time.Minute + 30*time.Second); in.events(disk, "repaged") == 0; time.Sleep(100 * time.Millisecond) {
+	for deadline := time.Now().Add(90 * time.Second); in.events(disk, "repaged") == 0; time.Sleep(100 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("timed out waiting for the re-page")
 		}
 	}
-	if since := time.Since(acknowledged); since < time.Minute {
-		t.Errorf("re-paged %s after the acknowledgement, want a minute", since)
+	if gap := in.eventTime(disk, "repaged").Sub(in.eventTime(disk, "acknowledged")); gap < time.Minute {
+		t.Errorf("re-paged %s after the acknowledgement, want a minute", gap)
 	}
 	r(0).waitFor("the step of the re-page to be recorded", func() bool { return in.events(disk, "escalated") == 3 })
 
 	// Nothing was done twice.
+	stuckMessages := 0
+	for _, m := range in.slack.Messages() {
+		if m.Channel == "C0NEW" && strings.Contains(m.JSON(), "The queue is stuck") {
+			stuckMessages++
+		}
+	}
 	for _, c := range []struct {
 		what      string
 		got, want int
@@ -258,9 +321,10 @@ func TestSeveralReplicas(t *testing.T) {
 		{"alerts of the heartbeat", in.count(`SELECT count(*) FROM alerts a JOIN sources s ON s.id = a.source_id WHERE s.name = 'backup'`), 1},
 		{"misses of the heartbeat", in.count(`SELECT count(*) FROM alert_events e JOIN alerts a ON a.id = e.alert_id JOIN sources s ON s.id = a.source_id
 			WHERE s.name = 'backup' AND e.type = 'heartbeat_missed'`), 1},
-		{"pages of the alert taken by the replica that stopped", in.pages(lost, "C0FIRST"), 1},
+		{"pages of the alert taken by the replica that stopped", in.pages(stopped, "C0FIRST"), 1},
 		{"first pages of the alert during the rollout", in.count(`SELECT count(*) FROM alert_events WHERE alert_group_id = $1 AND type = 'escalated' AND data->>'step' = '1' AND data->>'pass' = '1'`, during), 1},
 		{"pages of the alert after the rollout to C0FIRST", in.pages(after, "C0FIRST"), 0},
+		{"messages in C0NEW for the page that the killed replica left unfinished", stuckMessages, 1},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s: %d, want %d", c.what, c.got, c.want)
