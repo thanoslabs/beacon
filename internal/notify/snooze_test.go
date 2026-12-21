@@ -152,3 +152,130 @@ func TestReplicasEndSnoozesTogetherWithoutDeadlock(t *testing.T) {
 		}
 	}
 }
+
+// TestReplicasEndTheSameSnoozesOnce: several replicas start at the same
+// moment on the same due snoozes, with nothing to keep them apart. All
+// complete, and each snooze ends once.
+func TestReplicasEndTheSameSnoozesOnce(t *testing.T) {
+	f := newEscalationFixture(t)
+	ctx := context.Background()
+	var alerts []alert.Alert
+	for _, name := range []string{"DiskFull", "CPUHigh"} {
+		for _, host := range []string{"db1", "db2"} {
+			alerts = append(alerts, f.fireAs(name, host))
+		}
+	}
+	f.clock.Advance(30 * time.Second)
+	if n := f.tick(); n != 2 {
+		t.Fatalf("%d groups notified, want 2", n)
+	}
+	for round := range 10 {
+		for _, a := range alerts {
+			if _, err := f.alerts.Apply(ctx, a.ID, alert.ActionSnooze, alert.System(), alert.Options{SnoozeUntil: f.clock.Now().Add(time.Minute)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.clock.Advance(time.Minute)
+		start := make(chan struct{})
+		errs := make(chan error, 4)
+		for range 4 {
+			go func() {
+				<-start
+				_, err := f.alerts.ExpireSnoozes(ctx)
+				errs <- err
+			}()
+		}
+		close(start)
+		for range 4 {
+			if err := <-errs; err != nil {
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
+		var ended int
+		if err := f.pool.QueryRow(ctx, `SELECT count(*) FROM alert_events WHERE type = 'snooze_ended'`).Scan(&ended); err != nil {
+			t.Fatal(err)
+		}
+		if want := 4 * (round + 1); ended != want {
+			t.Fatalf("round %d: %d snoozes ended in all, want %d", round, ended, want)
+		}
+	}
+}
+
+// TestASilenceThatEndsDuringSnoozeExpiryDoesNotDeadlock: two groups wait for
+// the end of one silence, and an alert of each has a snooze that has run
+// out. The silence is ended early while the snoozes end. Expiry locks the
+// escalations in the order of their groups; ending the silence must too.
+func TestASilenceThatEndsDuringSnoozeExpiryDoesNotDeadlock(t *testing.T) {
+	f := newEscalationFixture(t)
+	ctx := context.Background()
+	f.alerts.Observe(pauseObserver)
+	disk, cpu := f.fireAs("DiskFull", "db1"), f.fireAs("CPUHigh", "db1")
+	f.fireAs("DiskFull", "db2")
+	f.fireAs("CPUHigh", "db2")
+	f.clock.Advance(30 * time.Second)
+	if n := f.tick(); n != 2 {
+		t.Fatalf("%d groups notified, want 2", n)
+	}
+	first, second := disk, cpu
+	if second.GroupID < first.GroupID {
+		first, second = second, first
+	}
+	s := f.silence("db2", time.Hour)
+	// Both wait for the silence, as a step does when every alert that fires
+	// is silenced. The escalation of the first group is written again, so
+	// that an update that scans the table finds the second group's first.
+	_, err := f.pool.Exec(ctx, `UPDATE escalations SET silence_id = $1, next_step_at = $2 WHERE alert_group_id = ANY($3::uuid[])`,
+		s.ID, f.clock.Now().Add(time.Hour), []string{first.GroupID, second.GroupID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(ctx, `UPDATE escalations SET updated_at = updated_at WHERE alert_group_id = $1`, first.GroupID); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range []alert.Alert{first, second} {
+		if _, err := f.alerts.Apply(ctx, a.ID, alert.ActionSnooze, alert.System(), alert.Options{SnoozeUntil: f.clock.Now().Add(time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.clock.Advance(time.Minute)
+
+	// Expiry is held once it has locked the first group's escalation.
+	held := newPause()
+	expired, ended := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := f.alerts.ExpireSnoozes(context.WithValue(ctx, pauseKey{}, held))
+		expired <- err
+	}()
+	select {
+	case <-held.reached:
+	case err := <-expired:
+		t.Fatalf("expiry ended before it was held: %v", err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("expiry was never held")
+	}
+	go func() {
+		_, err := f.silences.Expire(ctx, s.ID)
+		ended <- err
+	}()
+	f.waitForLocks(1, ended)
+	close(held.release)
+	for name, done := range map[string]chan error{"expiry": expired, "the end of the silence": ended} {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatalf("%s never ended", name)
+		}
+	}
+	for _, g := range []string{first.GroupID, second.GroupID} {
+		var due bool
+		if err := f.pool.QueryRow(ctx, `SELECT next_step_at <= $2 FROM escalations WHERE alert_group_id = $1`, g, f.clock.Now()).Scan(&due); err != nil {
+			t.Fatal(err)
+		}
+		if !due {
+			t.Errorf("the escalation of group %s still waits for the silence that ended", g)
+		}
+	}
+}

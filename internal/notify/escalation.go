@@ -823,8 +823,16 @@ func (p *Pipeline) observeEscalation(ctx context.Context, tx pgx.Tx, ev alert.Ev
 // WakeEscalationsWaitingFor makes the next step of every escalation that
 // waits for the end of a silence due now. Call it through the transaction
 // that ends the silence early.
+//
+// The escalations are locked in the order of their groups first, as every
+// transaction that locks the escalations of several groups does (see
+// alert.Store.ExpireSnoozes); an update alone locks them in whatever order
+// it finds them.
 func (p *Pipeline) WakeEscalationsWaitingFor(ctx context.Context, tx pgx.Tx, silenceID string) error {
 	now := p.now()
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM escalations WHERE silence_id = $1 AND next_step_at > $2 ORDER BY alert_group_id FOR UPDATE`, silenceID, now); err != nil {
+		return fmt.Errorf("lock the escalations that wait for silence %s: %w", silenceID, err)
+	}
 	_, err := tx.Exec(ctx, `UPDATE escalations SET next_step_at = $2, updated_at = $2 WHERE silence_id = $1 AND next_step_at > $2`, silenceID, now)
 	if err != nil {
 		return fmt.Errorf("wake the escalations that wait for silence %s: %w", silenceID, err)

@@ -241,7 +241,10 @@ func (s *Store) ApplyToGroup(ctx context.Context, groupID string, action Action,
 // identifiers. The observers of each change lock what belongs to its group,
 // such as the escalation, so two replicas that took alerts of the same
 // groups take those locks in the same order and wait for each other instead
-// of deadlocking.
+// of deadlocking. The query still picks the snoozes that ended first: with
+// SKIP LOCKED it never waits, so its order decides only which alerts a run
+// takes when more than a batch are due, not the order of any lock that
+// waits.
 func (s *Store) ExpireSnoozes(ctx context.Context) (n int, err error) {
 	err = postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error {
 		due, err := collectAlerts(tx.Query(ctx, `SELECT `+alertColumns+` FROM alerts
