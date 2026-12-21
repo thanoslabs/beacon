@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -33,18 +34,20 @@ func TestHeartbeat(t *testing.T) {
 	// policy, are written by other transactions and may fall between these,
 	// so only their order is checked.
 	got := b.timeline(res["alert_id"], 4)
-	if !inOrder(got, "fired by source", "heartbeat_missed by system", "heartbeat_recovered by source", "resolved by source") {
-		t.Errorf("timeline = %s, want fired, heartbeat_missed, heartbeat_recovered and resolved in that order", strings.Join(got, ", "))
+	if !onceInOrder(got, "fired by source", "heartbeat_missed by system", "heartbeat_recovered by source", "resolved by source") {
+		t.Errorf("timeline = %s, want fired, heartbeat_missed, heartbeat_recovered and resolved once each, in that order", strings.Join(got, ", "))
 	}
 }
 
-// inOrder reports whether every one of want is among events, in the order
-// given, whatever else lies between them.
-func inOrder(events []string, want ...string) bool {
-	for _, e := range events {
-		if len(want) > 0 && e == want[0] {
-			want = want[1:]
+// onceInOrder reports whether each of want is among events exactly once,
+// and in the order given, whatever else lies between them.
+func onceInOrder(events []string, want ...string) bool {
+	at := make([]int, len(want))
+	for i, w := range want {
+		at[i] = slices.Index(events, w)
+		if at[i] < 0 || slices.Index(events[at[i]+1:], w) >= 0 || (i > 0 && at[i] < at[i-1]) {
+			return false
 		}
 	}
-	return len(want) == 0
+	return true
 }
