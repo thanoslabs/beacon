@@ -154,8 +154,9 @@ func (h *Handler) missHeartbeats(ctx context.Context, worker *progress.Worker) (
 
 // missed opens the alert of a heartbeat that did not check in.
 func (h *Handler) missed(ctx context.Context, tx pgx.Tx, src Source, m heartbeat.Miss) (alertID string, err error) {
-	hb := src.Heartbeat
-	due := m.LastCheckIn.Add(time.Duration(hb.Interval) + time.Duration(hb.Grace))
+	// What the miss was judged by is that of the configuration applied
+	// last, which may not be this process's during a rollout.
+	interval, grace, due := config.Duration(m.Interval), config.Duration(m.Grace), m.DueAt
 	firing, matched := h.firing(src, delivery{
 		Fingerprint: heartbeatFingerprint,
 		// The name keeps heartbeats apart when alerts are grouped by name,
@@ -165,7 +166,7 @@ func (h *Handler) missed(ctx context.Context, tx pgx.Tx, src Source, m heartbeat
 		Annotations: map[string]string{
 			"summary": fmt.Sprintf("%s has not checked in since %s", src.Name, stamp(m.LastCheckIn)),
 			"description": fmt.Sprintf("A check-in is expected every %s, with %s of grace. The alert resolves itself at the next one.",
-				hb.Interval, hb.Grace),
+				interval, grace),
 		},
 		StartsAt: due,
 	})
@@ -174,7 +175,7 @@ func (h *Handler) missed(ctx context.Context, tx pgx.Tx, src Source, m heartbeat
 		return "", fmt.Errorf("open the alert of heartbeat %s: %w", src.Name, err)
 	}
 	err = alert.AppendEvent(ctx, tx, &alert.Event{AlertID: a.ID, GroupID: a.GroupID, Type: EventHeartbeatMissed, Actor: alert.System(), OccurredAt: a.LastReceivedAt,
-		Data: map[string]any{"last_check_in_at": stamp(m.LastCheckIn), "due_at": stamp(due), "interval": hb.Interval.String(), "grace": hb.Grace.String()}})
+		Data: map[string]any{"last_check_in_at": stamp(m.LastCheckIn), "due_at": stamp(due), "interval": interval.String(), "grace": grace.String()}})
 	if err != nil {
 		return "", err
 	}

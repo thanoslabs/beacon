@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,6 +38,8 @@ type heartbeats struct {
 	router  *routing.Router
 	sources []ingest.Source
 	reg     *prometheus.Registry
+	// cfg is the configuration the sources come from.
+	cfg config.Config
 }
 
 func (f *heartbeats) clock() time.Time { return f.now }
@@ -59,6 +62,7 @@ func newHeartbeats(t *testing.T) *heartbeats {
 			{Name: "database", Match: map[string]string{"team": "dba"}, Team: "dba", EscalationPolicy: "default"},
 		}},
 	}
+	f.cfg = cfg
 	rows, err := provision.Reconcile(context.Background(), f.pool, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -491,4 +495,143 @@ func TestMissesThatAlwaysFailStallTheWorker(t *testing.T) {
 	progresstest.StallsWhileWorkFails(t, f.pool, clock, breakIt, repair, func(ctx context.Context, w *progress.Worker) {
 		f.handler.RunHeartbeats(ctx, 2*time.Millisecond, w)
 	})
+}
+
+// process is a replica with files and a start of its own.
+type process struct {
+	f       *heartbeats
+	handler *ingest.Handler
+	beats   *heartbeat.Store
+	mux     *http.ServeMux
+}
+
+// start starts a process now, with these sources, as a replica that runs
+// these files: their rows are reconciled first.
+func (f *heartbeats) start(sources []config.Source) *process {
+	f.t.Helper()
+	cfg := f.cfg
+	cfg.Sources = sources
+	rows, err := provision.Reconcile(context.Background(), f.pool, cfg)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var running []ingest.Source
+	for _, s := range sources {
+		running = append(running, ingest.Source{ID: rows.IDs[provision.Sources][s.Name], Source: s})
+	}
+	p := &process{f: f, beats: heartbeat.NewStore(f.pool), mux: http.NewServeMux()}
+	p.beats.SetClock(f.clock)
+	p.beats.SetStarted(f.now)
+	if err := p.beats.Apply(context.Background(), ingest.Heartbeats(running)); err != nil {
+		f.t.Fatal(err)
+	}
+	p.handler = ingest.New(slog.New(slog.DiscardHandler), f.store, running)
+	p.handler.SetRouter(f.router)
+	p.handler.SetHeartbeats(p.beats, f.store)
+	p.handler.Register(p.mux)
+	return p
+}
+
+func (p *process) checkIn(source string) {
+	p.f.t.Helper()
+	mux := p.f.mux
+	defer func() { p.f.mux = mux }()
+	p.f.mux = p.mux
+	p.f.checkIn(source)
+}
+
+func (p *process) misses() int {
+	p.f.t.Helper()
+	n, err := p.handler.MissHeartbeats(context.Background())
+	if err != nil {
+		p.f.t.Fatalf("MissHeartbeats: %v", err)
+	}
+	return n
+}
+
+// withHeartbeat returns the sources of the fixture with the heartbeat of
+// one changed, and without the ones named in leave.
+func (f *heartbeats) withHeartbeat(name string, interval, grace time.Duration, leave ...string) []config.Source {
+	var out []config.Source
+	for _, s := range f.cfg.Sources {
+		if slices.Contains(leave, s.Name) {
+			continue
+		}
+		if s.Name == name {
+			s.Heartbeat = &config.HeartbeatSource{Interval: config.Duration(interval), Grace: config.Duration(grace)}
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// TestHeartbeatsWaitAfterAStart: Beacon was down, and every replica starts
+// again. A heartbeat that was due during the outage is not missed until its
+// sender has had its interval and grace to check in, and not at all if it
+// does. A replica that watched throughout judges at once.
+func TestHeartbeatsWaitAfterAStart(t *testing.T) {
+	f := newHeartbeats(t)
+	f.checkIn("watchdog")
+	f.checkIn("backup")
+	watching := f.start(f.cfg.Sources)
+	f.now = f.now.Add(time.Hour)
+
+	restarted := f.start(f.cfg.Sources)
+	if n := restarted.misses(); n != 0 {
+		t.Errorf("%d heartbeats missed at the start, want none", n)
+	}
+	f.now = f.now.Add(6*time.Minute - time.Second)
+	if n := restarted.misses(); n != 0 {
+		t.Errorf("%d heartbeats missed before the watchdog had its interval and grace since the start", n)
+	}
+	f.checkIn("backup")
+	f.now = f.now.Add(time.Second)
+	if n := restarted.misses(); n != 1 || len(f.alertsOf("watchdog")) != 1 {
+		t.Errorf("%d missed once the watchdog had its interval and grace, want the watchdog", n)
+	}
+	if len(f.alertsOf("backup")) != 0 {
+		t.Error("the backup, which checked in after the start, was missed")
+	}
+
+	// A replica that watched while the others were down does not wait.
+	f.checkIn("watchdog")
+	f.now = f.now.Add(6 * time.Minute)
+	if n := watching.misses(); n != 1 {
+		t.Errorf("the replica that watched throughout missed %d, want the watchdog at once", n)
+	}
+}
+
+// TestHeartbeatsDuringARollout: a rollout changes the interval of the
+// backup and removes the watchdog. The old replica keeps running beside the
+// new one, and takes check-ins for both. Each is judged by the files that
+// were applied last: the backup by its new interval, and the watchdog not
+// at all.
+func TestHeartbeatsDuringARollout(t *testing.T) {
+	f := newHeartbeats(t)
+	old := f.start(f.cfg.Sources)
+	old.checkIn("backup")
+	old.checkIn("watchdog")
+	next := f.start(f.withHeartbeat("backup", 48*time.Hour, 2*time.Hour, "watchdog"))
+
+	// The old replica takes the next check-ins. It would expect the backup
+	// a day later, and the watchdog five minutes later.
+	f.now = f.now.Add(time.Hour)
+	old.checkIn("backup")
+	old.checkIn("watchdog")
+	f.now = f.now.Add(27 * time.Hour)
+	for name, p := range map[string]*process{"old": old, "new": next} {
+		if n := p.misses(); n != 0 {
+			t.Errorf("the %s replica missed %d heartbeats, want none", name, n)
+		}
+	}
+	f.now = f.now.Add(23 * time.Hour)
+	if n := old.misses() + next.misses(); n != 1 || len(f.alertsOf("backup")) != 1 {
+		t.Fatalf("%d missed after the new interval and grace, want the backup", n)
+	}
+	if len(f.alertsOf("watchdog")) != 0 {
+		t.Error("the watchdog, which the rollout removed, was missed")
+	}
+	if got := f.timeline(f.alertsOf("backup")[0].ID); !strings.Contains(got, `"grace":"2h","interval":"2d"`) {
+		t.Errorf("timeline:\n%s\nwant the miss judged by the new interval", got)
+	}
 }

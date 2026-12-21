@@ -41,6 +41,11 @@ func (h Heartbeat) window() time.Duration { return h.Interval + h.Grace }
 type Miss struct {
 	SourceID    string
 	LastCheckIn time.Time
+	// DueAt is when the next check-in was due, and Interval and Grace what
+	// it was judged by: those of the configuration applied last.
+	DueAt    time.Time
+	Interval time.Duration
+	Grace    time.Duration
 }
 
 // Recovery is the check-in that ends a miss.
@@ -58,18 +63,29 @@ type Recovery struct {
 type Store struct {
 	db  *pgxpool.Pool
 	now func() time.Time
+	// started is when this process began to watch. Until a heartbeat has
+	// had its interval and grace since then, this process does not judge it
+	// missed: its sender may have tried to check in while Beacon was down.
+	started time.Time
 }
 
-// NewStore returns a store that uses db.
-func NewStore(db *pgxpool.Pool) *Store { return &Store{db: db, now: time.Now} }
+// NewStore returns a store that uses db, and takes now as the start of the
+// process.
+func NewStore(db *pgxpool.Pool) *Store { return &Store{db: db, now: time.Now, started: time.Now()} }
 
-// SetClock replaces the clock, so tests can move time.
-func (s *Store) SetClock(now func() time.Time) { s.now = now }
+// SetClock replaces the clock, so tests can move time. The process is then
+// taken to have watched for ever, until SetStarted says otherwise.
+func (s *Store) SetClock(now func() time.Time) { s.now, s.started = now, time.Time{} }
+
+// SetStarted says when the process started, so tests can model a restart.
+func (s *Store) SetStarted(at time.Time) { s.started = at }
 
 // Apply makes the timers follow the configuration. A heartbeat that is
-// waiting for its next check-in is measured by its new interval and grace. A
-// source that is no longer a heartbeat is forgotten: if it returns, it waits
-// for its first check-in like a new one.
+// waiting for its next check-in is measured by its new interval and grace,
+// which are stored with it, so that every replica measures the check-ins
+// that follow by them whatever files it runs. A source that is no longer a
+// heartbeat is forgotten: if it returns, it waits for its first check-in
+// like a new one.
 //
 // One that is missed at the moment keeps its row, because its alert is still
 // open. If the source returns, its next check-in ends that miss. Without the
@@ -81,8 +97,9 @@ func (s *Store) Apply(ctx context.Context, heartbeats []Heartbeat) error {
 		ids := make([]string, 0, len(heartbeats))
 		for _, h := range heartbeats {
 			ids = append(ids, h.SourceID)
-			_, err := tx.Exec(ctx, `UPDATE heartbeats SET due_at = last_check_in_at + $2::interval WHERE source_id = $1 AND due_at IS NOT NULL`,
-				h.SourceID, h.window())
+			_, err := tx.Exec(ctx, `UPDATE heartbeats SET check_in_interval = $2::interval, grace = $3::interval,
+				due_at = CASE WHEN due_at IS NULL THEN NULL ELSE last_check_in_at + $2::interval + $3::interval END
+				WHERE source_id = $1`, h.SourceID, h.Interval, h.Grace)
 			if err != nil {
 				return fmt.Errorf("set the timer of a heartbeat: %w", err)
 			}
@@ -94,14 +111,17 @@ func (s *Store) Apply(ctx context.Context, heartbeats []Heartbeat) error {
 	})
 }
 
-// CheckIn records that h checked in now and starts its timer again. When the
-// heartbeat had been missed, recovered is called in the same transaction.
+// CheckIn records that h checked in now and starts its timer again. The
+// timer is measured by the interval and grace stored with the heartbeat,
+// which are those of the configuration applied last; h's own are used only
+// for the first check-in. When the heartbeat had been missed, recovered is
+// called in the same transaction.
 func (s *Store) CheckIn(ctx context.Context, h Heartbeat, recovered func(ctx context.Context, tx pgx.Tx, r Recovery) error) error {
 	return postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error {
 		now := s.now()
 		// The first check-in creates the row. Two at once take turns here.
-		made, err := tx.Exec(ctx, `INSERT INTO heartbeats (source_id, last_check_in_at, due_at) VALUES ($1, $2, $3) ON CONFLICT (source_id) DO NOTHING`,
-			h.SourceID, now, now.Add(h.window()))
+		made, err := tx.Exec(ctx, `INSERT INTO heartbeats (source_id, last_check_in_at, due_at, check_in_interval, grace) VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (source_id) DO NOTHING`, h.SourceID, now, now.Add(h.window()), h.Interval, h.Grace)
 		if err != nil {
 			return fmt.Errorf("record the first check-in: %w", err)
 		}
@@ -117,8 +137,10 @@ func (s *Store) CheckIn(ctx context.Context, h Heartbeat, recovered func(ctx con
 		if err != nil {
 			return fmt.Errorf("read heartbeat: %w", err)
 		}
-		_, err = tx.Exec(ctx, `UPDATE heartbeats SET last_check_in_at = $2, due_at = $3, missed_alert_id = NULL WHERE source_id = $1`,
-			h.SourceID, now, now.Add(h.window()))
+		_, err = tx.Exec(ctx, `UPDATE heartbeats SET last_check_in_at = $2, missed_alert_id = NULL,
+			check_in_interval = COALESCE(check_in_interval, $3::interval), grace = COALESCE(grace, $4::interval),
+			due_at = $2::timestamptz + COALESCE(check_in_interval, $3::interval) + COALESCE(grace, $4::interval)
+			WHERE source_id = $1`, h.SourceID, now, h.Interval, h.Grace)
 		if err != nil {
 			return fmt.Errorf("record check-in: %w", err)
 		}
@@ -140,8 +162,14 @@ func (s *Store) CheckIn(ctx context.Context, h Heartbeat, recovered func(ctx con
 // time, and a process that dies in the middle leaves it due.
 //
 // Only the sources in heartbeats are looked at: a replica that has not
-// loaded a new source yet leaves it to the others. worker is told what became
-// of each.
+// loaded a new source yet leaves it to the others. Nor is a heartbeat that
+// the provisioned rows no longer have, as when a replica with older files
+// took a check-in for a source that the configuration applied last has
+// removed. Nor does a process judge
+// a heartbeat before it has had its interval and grace since the process
+// started: a replica that has watched longer will, and when every replica
+// has just started, as after an outage, the sender gets a full interval and
+// grace to check in. worker is told what became of each.
 func (s *Store) MissDue(ctx context.Context, heartbeats []Heartbeat, worker *progress.Worker, missed func(ctx context.Context, tx pgx.Tx, m Miss) (alertID string, err error)) (n int, err error) {
 	if len(heartbeats) == 0 {
 		worker.Report(false, nil)
@@ -171,9 +199,16 @@ func (s *Store) MissDue(ctx context.Context, heartbeats []Heartbeat, worker *pro
 func (s *Store) missOne(ctx context.Context, ids []string, missed func(ctx context.Context, tx pgx.Tx, m Miss) (string, error)) (found bool, err error) {
 	var m Miss
 	err = postgres.InTx(ctx, s.db, func(ctx context.Context, tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `SELECT source_id::text, last_check_in_at FROM heartbeats
+		var interval, grace int64
+		now := s.now()
+		err := tx.QueryRow(ctx, `SELECT source_id::text, last_check_in_at, due_at,
+				(EXTRACT(EPOCH FROM COALESCE(check_in_interval, '0')) * 1000000)::bigint,
+				(EXTRACT(EPOCH FROM COALESCE(grace, '0')) * 1000000)::bigint
+			FROM heartbeats
 			WHERE due_at <= $1 AND source_id = ANY($2::uuid[])
-			ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED`, s.now(), ids).Scan(&m.SourceID, &m.LastCheckIn)
+				AND $3::timestamptz + COALESCE(check_in_interval, '0') + COALESCE(grace, '0') <= $1
+				AND EXISTS (SELECT 1 FROM sources s WHERE s.id = source_id AND s.removed_at IS NULL AND s.spec->>'type' = 'heartbeat')
+			ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED`, now, ids, s.started).Scan(&m.SourceID, &m.LastCheckIn, &m.DueAt, &interval, &grace)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -181,6 +216,7 @@ func (s *Store) missOne(ctx context.Context, ids []string, missed func(ctx conte
 			return fmt.Errorf("read missed heartbeat: %w", err)
 		}
 		found = true
+		m.Interval, m.Grace = time.Duration(interval)*time.Microsecond, time.Duration(grace)*time.Microsecond
 		alertID, err := missed(ctx, tx, m)
 		if err != nil {
 			return err
