@@ -305,7 +305,7 @@ func (s *Store) WakeGroupsWaitingFor(ctx context.Context, tx pgx.Tx, silenceID s
 	now := s.now()
 	// Locked in the order of the groups first, like the escalations of
 	// several groups (see ExpireSnoozes).
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM alert_groups WHERE silence_id = $1 AND notify_at > $2 ORDER BY id FOR UPDATE`, silenceID, now); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT 1 FROM alert_groups WHERE silence_id = $1 AND notify_at > $2 ORDER BY id FOR NO KEY UPDATE`, silenceID, now); err != nil {
 		return fmt.Errorf("lock the groups that wait for silence %s: %w", silenceID, err)
 	}
 	_, err := tx.Exec(ctx, `UPDATE alert_groups SET notify_at = $2 WHERE silence_id = $1 AND notify_at > $2`, silenceID, now)
