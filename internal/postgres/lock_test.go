@@ -44,10 +44,11 @@ func TestLockWaitIsBounded(t *testing.T) {
 	if err := <-holding; err != nil {
 		t.Errorf("the holder: %v", err)
 	}
-	// Once it is free, it is granted at once, with nothing said.
+	// Once it is free, it is granted at once, with nothing said, however
+	// long the work then takes.
 	waited.Store(false)
-	err = postgres.WithLock(ctx, pool, postgres.Lock{Key: "test", Timeout: time.Second, Notice: 500 * time.Millisecond, Waiting: func() { waited.Store(true) }},
-		func(context.Context) error { return nil })
+	err = postgres.WithLock(ctx, pool, postgres.Lock{Key: "test", Timeout: time.Second, Notice: 50 * time.Millisecond, Waiting: func() { waited.Store(true) }},
+		func(context.Context) error { time.Sleep(200 * time.Millisecond); return nil })
 	if err != nil || waited.Load() {
 		t.Errorf("a free lock: err %v, said it waited %v", err, waited.Load())
 	}

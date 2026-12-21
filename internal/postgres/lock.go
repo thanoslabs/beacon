@@ -44,7 +44,9 @@ var ErrLockLost = errors.New("the advisory lock was lost while it was held")
 // that f can use every connection of the pool however small it is. If that
 // connection is lost the lock is let go with it; the connection uses TCP
 // keepalives on both ends, so a holder that died or was cut off lets go in
-// about a minute rather than when the operating system gives up.
+// about a minute rather than when the operating system gives up. That holds
+// for a direct connection: through a proxy, Postgres sees the proxy's
+// connection, and lets go when the proxy notices that the holder is gone.
 //
 // When the wait exceeds l.Timeout, WithLock fails without calling f. When
 // the lock was lost while f ran, it returns ErrLockLost, unless f failed.
@@ -53,8 +55,12 @@ var ErrLockLost = errors.New("the advisory lock was lost while it was held")
 // takes, or f waits for itself.
 func WithLock(ctx context.Context, db *pgxpool.Pool, l Lock, f func(ctx context.Context) error) (err error) {
 	cfg := db.Config().ConnConfig.Copy()
+	dialTimeout := cfg.ConnectTimeout
+	if dialTimeout <= 0 {
+		dialTimeout = 10 * time.Second
+	}
 	cfg.DialFunc = (&net.Dialer{
-		Timeout:         10 * time.Second,
+		Timeout:         dialTimeout,
 		KeepAliveConfig: net.KeepAliveConfig{Enable: true, Idle: keepAlive, Interval: keepAlive, Count: 3},
 	}).DialContext
 	conn, err := pgx.ConnectConfig(ctx, cfg)
@@ -81,11 +87,13 @@ func WithLock(ctx context.Context, db *pgxpool.Pool, l Lock, f func(ctx context.
 			return fmt.Errorf("prepare the connection for the lock %q: %w", l.Key, err)
 		}
 	}
+	stopNotice := func() bool { return false }
 	if l.Waiting != nil && l.Notice > 0 {
-		notice := time.AfterFunc(l.Notice, l.Waiting)
-		defer notice.Stop()
+		stopNotice = time.AfterFunc(l.Notice, l.Waiting).Stop
 	}
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, l.Key); err != nil {
+	_, err = conn.Exec(ctx, `SELECT pg_advisory_lock(hashtextextended($1, 0))`, l.Key)
+	stopNotice()
+	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "55P03" {
 			return fmt.Errorf("the lock %q was not granted within %s: another process holds it", l.Key, l.Timeout)

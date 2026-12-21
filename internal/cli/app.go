@@ -307,14 +307,26 @@ const applyLockKey = "beacon: apply configuration"
 const applyLockTimeout = 2 * time.Minute
 
 // storeInTurn is store, while no other replica stores a configuration.
+//
+// When the lock was lost while store ran, another replica may have applied
+// its files at the same time, so store runs once more under a fresh lock.
+// The database then holds these files whole, and only a second failure
+// fails the application.
 func (p *provisioner) storeInTurn(ctx context.Context, cfg config.Config) (st stored, err error) {
 	lock := postgres.Lock{Key: applyLockKey, Timeout: applyLockTimeout, Notice: 5 * time.Second, Waiting: func() {
-		p.logger.InfoContext(ctx, "waiting for another replica to apply its configuration", slog.Duration("timeout", applyLockTimeout))
+		p.logger.WarnContext(ctx, "waiting for another replica to apply its configuration", slog.Duration("timeout", applyLockTimeout))
 	}}
-	err = postgres.WithLock(ctx, p.pool, lock, func(ctx context.Context) (err error) {
-		st, err = p.store(ctx, cfg)
-		return err
-	})
+	inTurn := func() error {
+		return postgres.WithLock(ctx, p.pool, lock, func(ctx context.Context) (err error) {
+			st, err = p.store(ctx, cfg)
+			return err
+		})
+	}
+	err = inTurn()
+	if errors.Is(err, postgres.ErrLockLost) {
+		p.logger.WarnContext(ctx, "the lock was lost while the configuration was applied; applying it again", slog.Any("error", err))
+		err = inTurn()
+	}
 	return st, err
 }
 
