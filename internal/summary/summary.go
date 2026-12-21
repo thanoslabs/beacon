@@ -62,12 +62,18 @@ type Store struct {
 	logger   *slog.Logger
 	alerts   *alert.Store
 	silences notify.Silences
-	sender   Sender
-	now      func() time.Time
+	// windows says which alerts are in maintenance. It may be nil.
+	windows notify.Windows
+	sender  Sender
+	now     func() time.Time
 	// publicURL is where people reach Beacon, or empty. It follows the
 	// configuration.
 	publicURL atomic.Pointer[string]
 }
+
+// SetWindows makes the summaries say which of the alerts they list are in
+// maintenance. Call it before the store is used.
+func (s *Store) SetWindows(w notify.Windows) { s.windows = w }
 
 // NewStore returns a store that reads alerts and silences and sends through
 // sender. silences may be nil.
@@ -355,7 +361,7 @@ func (s *Store) attempt(ctx context.Context, d due, last bool) error {
 	}
 	out := notify.Summary{
 		ID: "summary-" + d.id + "-" + d.end.UTC().Format("20060102T1504"), Destination: d.destination, Policy: d.policy,
-		From: d.start, To: d.end, At: now, Overview: overview, Silenced: map[string]bool{},
+		From: d.start, To: d.end, At: now, Overview: overview, Silenced: map[string]bool{}, InMaintenance: map[string]bool{},
 	}
 	if out.Location, err = time.LoadLocation(d.recurrence.TimeZone); err != nil {
 		return err
@@ -372,6 +378,20 @@ func (s *Store) attempt(ctx context.Context, d due, last bool) error {
 			for i := range active {
 				if active[i].Silences(a.Labels) {
 					out.Silenced[a.ID] = true
+					break
+				}
+			}
+		}
+	}
+	if s.windows != nil && len(overview.Oldest) > 0 {
+		active, err := s.windows.Active(ctx, s.db, now)
+		if err != nil {
+			return err
+		}
+		for _, a := range overview.Oldest {
+			for i := range active {
+				if active[i].Window.Matches(a.Labels) {
+					out.InMaintenance[a.ID] = true
 					break
 				}
 			}

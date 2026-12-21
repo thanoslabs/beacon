@@ -13,6 +13,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/auth"
 	"github.com/thanoslabs/beacon/internal/calendar"
 	"github.com/thanoslabs/beacon/internal/identity"
+	"github.com/thanoslabs/beacon/internal/maintenance"
 	"github.com/thanoslabs/beacon/internal/postgres/postgrestest"
 	"github.com/thanoslabs/beacon/internal/schedule"
 	"github.com/thanoslabs/beacon/internal/server"
@@ -94,6 +95,10 @@ var wantRoutes = []string{
 	"member POST /api/v1/silences/preview",
 	"member GET /api/v1/silences/{id}",
 	"member DELETE /api/v1/silences/{id}",
+	"member GET /api/v1/maintenance-windows",
+	"member POST /api/v1/maintenance-windows",
+	"member GET /api/v1/maintenance-windows/{id}",
+	"member DELETE /api/v1/maintenance-windows/{id}",
 	"member GET /api/v1/schedules",
 	"member GET /api/v1/schedules/{name}",
 	"member GET /api/v1/schedules/{name}/shifts",
@@ -124,7 +129,7 @@ func TestRoutes(t *testing.T) {
 	// The routes, registered as beacon serve registers them.
 	logger := slog.New(slog.DiscardHandler)
 	srv := server.New(server.Config{}, logger, nil, server.NewRegistry())
-	for _, route := range (&provisioner{auth: auth.NewHandler(logger, nil), alertsAPI: api.NewAlerts(logger, nil), provisionedAPI: api.NewProvisioned(logger, nil), silences: silence.NewHandler(logger, nil), scheduleAPI: schedule.NewHandler(logger, nil),
+	for _, route := range (&provisioner{auth: auth.NewHandler(logger, nil), alertsAPI: api.NewAlerts(logger, nil), provisionedAPI: api.NewProvisioned(logger, nil), silences: silence.NewHandler(logger, nil), maintenanceAPI: maintenance.NewHandler(logger, nil), scheduleAPI: schedule.NewHandler(logger, nil),
 		identityAPI: identity.NewHandler(logger, nil, nil), calendars: calendar.NewHandler(logger, nil, nil), web: http.NotFoundHandler()}).routes() {
 		srv.Handle(route)
 	}
@@ -203,8 +208,8 @@ func TestRoutes(t *testing.T) {
 			closed++
 		}
 	}
-	if closed != 47 {
-		t.Errorf("%d routes refused a stranger, want 47", closed)
+	if closed != 51 {
+		t.Errorf("%d routes refused a stranger, want 51", closed)
 	}
 	for _, probe := range []string{"PUT /api/v1/alerts", "DELETE /api/v1/alerts/x", "GET /api/v1/alert-groups", "POST /api/v1/alerts/x/delete", "POST /api/v1/teams", "DELETE /api/v1/teams/x", "PUT /api/v1/sources/x", "POST /api/v1/integrations", "DELETE /api/v1/escalation-policies/x", "PUT /api/v1/routing", "POST /api/v1/users", "POST /api/v1/schedules", "DELETE /api/v1/schedules/x", "GET /api/v1/schedules/x/overrides/y", "PUT /api/v1/schedules/x/overrides", "PUT /api/v1/tokens", "DELETE /api/v1/me", "GET /auth/logout", "PUT /healthz", "GET /api/v1/config/reload",
 		// The web interface takes every other GET, and must leave these to

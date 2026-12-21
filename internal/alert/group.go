@@ -50,6 +50,9 @@ type Group struct {
 	// SilenceID is the silence that the group's next notification waits
 	// for, or empty.
 	SilenceID string
+	// Waiting are the keys of what else the group's next notification waits
+	// for, such as the maintenance windows that keep its alerts quiet.
+	Waiting []string
 }
 
 // What an alert was shown as in a notification.
@@ -180,7 +183,8 @@ func (s *Store) afterResolve(ctx context.Context, tx pgx.Tx, groupID string, byS
 				WHEN $3 THEN LEAST(COALESCE(g.notify_at, 'infinity'), GREATEST($2, g.notified_at + g.update_interval))
 				WHEN r.done THEN NULL
 				ELSE g.notify_at END,
-			silence_id = CASE WHEN r.done THEN NULL ELSE g.silence_id END
+			silence_id = CASE WHEN r.done THEN NULL ELSE g.silence_id END,
+			waiting_for = CASE WHEN r.done THEN '{}' ELSE g.waiting_for END
 		FROM (SELECT NOT EXISTS (SELECT 1 FROM alerts WHERE group_id = $1 AND status <> 'resolved') AS done) r
 		WHERE g.id = $1`, groupID, now, bySource)
 	if err != nil {
@@ -191,12 +195,12 @@ func (s *Store) afterResolve(ctx context.Context, tx pgx.Tx, groupID string, byS
 
 const groupColumns = `id::text, group_key, status, labels, created_at, notify_at, notified_at, resolved_at,
 	COALESCE(routing_rule_id::text, ''), COALESCE(team_id::text, ''), COALESCE(escalation_policy_id::text, ''),
-	notified_alerts, COALESCE(silence_id::text, '')`
+	notified_alerts, COALESCE(silence_id::text, ''), waiting_for`
 
 func scanGroup(row pgx.Row) (Group, error) {
 	var g Group
 	err := row.Scan(&g.ID, &g.Key, &g.Status, &g.Labels, &g.CreatedAt, &g.NotifyAt, &g.NotifiedAt, &g.ResolvedAt,
-		&g.RoutingRuleID, &g.TeamID, &g.EscalationPolicyID, &g.NotifiedAlerts, &g.SilenceID)
+		&g.RoutingRuleID, &g.TeamID, &g.EscalationPolicyID, &g.NotifiedAlerts, &g.SilenceID, &g.Waiting)
 	return g, err
 }
 
@@ -241,10 +245,14 @@ type Outcome struct {
 	// Shown lists the alerts the notification shows, with what each is
 	// shown as. It is added to what the group remembers.
 	Shown map[string]string
-	// RetryAt is when the group is due again, when not zero: the end of the
-	// silence SilenceID, which keeps some of its alerts quiet.
+	// RetryAt is when the group is due again, when not zero: the end of
+	// the silence SilenceID, or of something in Waiting, which keeps some of
+	// its alerts quiet.
 	RetryAt   time.Time
 	SilenceID string
+	// Waiting are the keys of what else keeps alerts of the group quiet,
+	// such as maintenance windows. The group remembers them.
+	Waiting []string
 }
 
 // NotifyDueGroup takes the group whose notification has been due longest, if
@@ -283,10 +291,10 @@ func (s *Store) NotifyDueGroup(ctx context.Context, notify func(ctx context.Cont
 			retryAt = &out.RetryAt
 		}
 		_, err = tx.Exec(ctx, `
-			UPDATE alert_groups SET notify_at = $2, silence_id = $3,
+			UPDATE alert_groups SET notify_at = $2, silence_id = $3, waiting_for = $7,
 				notified_at = CASE WHEN $4 THEN $5 ELSE notified_at END,
 				notified_alerts = CASE WHEN $4 THEN notified_alerts || $6::jsonb ELSE notified_alerts END
-			WHERE id = $1`, g.ID, retryAt, nullable(out.SilenceID), out.Notified, now, nonNil(out.Shown))
+			WHERE id = $1`, g.ID, retryAt, nullable(out.SilenceID), out.Notified, now, nonNil(out.Shown), nonNilList(out.Waiting))
 		return err
 	})
 	if failed != "" {
@@ -313,4 +321,26 @@ func (s *Store) WakeGroupsWaitingFor(ctx context.Context, tx pgx.Tx, silenceID s
 		return fmt.Errorf("wake the groups that wait for silence %s: %w", silenceID, err)
 	}
 	return nil
+}
+
+// WakeGroupsWaitingOn makes the notification of every group that waits for
+// something whose key begins with prefix due now, such as a maintenance
+// window that was ended early or changed in the files. Call it through the
+// transaction of the change, so that what was held back is told at once. A
+// prefix that matches more than was meant only makes a group look again.
+func (s *Store) WakeGroupsWaitingOn(ctx context.Context, q postgres.Execer, prefix string) error {
+	now := s.now()
+	_, err := q.Exec(ctx, `UPDATE alert_groups SET notify_at = $2
+		WHERE waiting_for <> '{}' AND notify_at > $2 AND EXISTS (SELECT 1 FROM unnest(waiting_for) k WHERE starts_with(k, $1))`, prefix, now)
+	if err != nil {
+		return fmt.Errorf("wake the groups that wait for %s: %w", prefix, err)
+	}
+	return nil
+}
+
+func nonNilList(l []string) []string {
+	if l == nil {
+		return []string{}
+	}
+	return l
 }

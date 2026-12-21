@@ -147,6 +147,11 @@ func invalid(field, format string, args ...any) *Error {
 	return &Error{Field: field, Msg: fmt.Sprintf(format, args...)}
 }
 
+// Compile checks matchers as for a silence and prepares them for matching.
+// The error is an *Error. Maintenance windows use it, so that their matchers
+// follow the same rules.
+func Compile(matchers []Matcher) ([]Matcher, error) { return compile(matchers) }
+
 // compile checks the matchers and prepares them for matching. The error is
 // an *Error.
 func compile(matchers []Matcher) ([]Matcher, error) {
@@ -191,6 +196,16 @@ func compile(matchers []Matcher) ([]Matcher, error) {
 	}
 	return out, nil
 }
+
+// MatchAll reports whether an alert with these labels satisfies every
+// matcher, of which there must be at least one. The matchers must have come
+// from Compile or DecodeMatchers.
+func MatchAll(matchers []Matcher, labels map[string]string) bool {
+	return Silence{Matchers: matchers}.Silences(labels)
+}
+
+// DecodeMatchers reads the stored form of matchers that Compile checked.
+func DecodeMatchers(raw []byte) ([]Matcher, error) { return decodeMatchers(raw) }
 
 // decodeMatchers reads the stored form of the matchers. They were checked
 // when the silence was created.

@@ -26,6 +26,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/heartbeat"
 	"github.com/thanoslabs/beacon/internal/identity"
 	"github.com/thanoslabs/beacon/internal/ingest"
+	"github.com/thanoslabs/beacon/internal/maintenance"
 	"github.com/thanoslabs/beacon/internal/metrics"
 	"github.com/thanoslabs/beacon/internal/notify"
 	"github.com/thanoslabs/beacon/internal/postgres"
@@ -73,6 +74,10 @@ type provisioner struct {
 	people   *people
 	auth     *auth.Handler
 	silences *silence.Handler
+	// windows are the maintenance windows, and maintenanceAPI serves those
+	// created through the API.
+	windows        *maintenance.Store
+	maintenanceAPI *maintenance.Handler
 	// alertsAPI serves the alerts and their groups.
 	alertsAPI *api.Alerts
 	// provisionedAPI shows what the configuration defines, and the users.
@@ -136,6 +141,8 @@ func (p *provisioner) routes() []access.Route {
 	routes = append(routes, p.provisionedAPI.Routes()...)
 	// Silences are runtime state that members create and end.
 	routes = append(routes, p.silences.Routes()...)
+	// So are maintenance windows; those of the files are only listed.
+	routes = append(routes, p.maintenanceAPI.Routes()...)
 	// So are the overrides of schedules.
 	routes = append(routes, p.scheduleAPI.Routes()...)
 	// A person sees their own chat accounts.
@@ -243,6 +250,12 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	// The maintenance windows of the files are read before anything is
+	// stored: if one cannot be, the configuration that was active stays.
+	windows, err := maintenance.Configured(cfg.MaintenanceWindows)
+	if err != nil {
+		return err
+	}
 	// Replicas that apply configurations at the same moment, as during a
 	// rollout, take turns for the whole of the database's part, so that each
 	// step sees the configuration of one replica and the last to apply wins
@@ -265,6 +278,7 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 			slog.String("team", s.Team), slog.String("email", s.Email))
 	}
 	p.teams.Store(&cfg.Teams)
+	p.applyWindows(ctx, windows)
 	p.provisionedAPI.SetConfig(cfg)
 	p.countSkipped(cfg.Teams, rows.Skipped)
 
@@ -524,6 +538,22 @@ func (p *provisioner) reportSchedules(ctx context.Context, cfg config.Config, ap
 		p.rotationSkipped.WithLabelValues(s.Schedule).Inc()
 		p.logger.ErrorContext(ctx, "rotation member skipped: no user has this email address; they take their place in the rotation once they have signed in",
 			slog.String("schedule", s.Schedule), slog.String("email", s.Email))
+	}
+}
+
+// applyWindows makes the maintenance windows of the files the ones that
+// apply. What waited for a window of the files before looks again at once,
+// since the window may have changed or gone.
+func (p *provisioner) applyWindows(ctx context.Context, windows []maintenance.Window) {
+	p.windows.SetConfigured(windows)
+	for _, w := range windows {
+		p.logger.InfoContext(ctx, "maintenance window configured", slog.String("window", w.Name), slog.Time("starts_at", w.StartsAt),
+			slog.Time("ends_at", w.EndsAt), slog.String("repeat", w.Repeat))
+	}
+	if err := p.windows.Wake(ctx, maintenance.ConfiguredPrefix); err != nil {
+		// Logged and not a failure: what waits looks again when the window
+		// it knew of would have ended.
+		p.logger.ErrorContext(ctx, "wake what waited for the maintenance windows of the files", slog.Any("error", err))
 	}
 }
 

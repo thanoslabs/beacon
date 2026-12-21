@@ -22,6 +22,7 @@ const sections: NavSection[] = [
       { to: "/alerts", label: "Alerts" },
       { to: "/on-call", label: "On call" },
       { to: "/silences", label: "Silences" },
+      { to: "/maintenance", label: "Maintenance" },
     ],
   },
   {

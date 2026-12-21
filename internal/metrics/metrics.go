@@ -86,6 +86,7 @@ var Labels = map[string]string{
 	"state":       "State of an alert that is not resolved: `firing`, `acknowledged` or `snoozed`.",
 	"user":        "Identifier of a user in Beacon, the `id` of `GET /api/v1/users`: it never changes and is no name or address. There are at most as many values as users.",
 	"result":      "A fixed set of outcomes, listed with the metric.",
+	"reason":      "What kept an alert quiet: `silence` or `maintenance`.",
 	"outcome":     "Outcome of a delivery attempt: `success`, `retryable_error` or `permanent_error`.",
 	"route":       "Pattern of the route that took the request, such as `/api/v1/alerts/{id}`, never the address that was asked for; `unmatched` when no route did.",
 	"method":      "HTTP method of the route.",
@@ -146,6 +147,7 @@ const (
 	NotificationSendDuration = "beacon_notification_send_duration_seconds"
 	NotificationsPending     = "beacon_notifications_pending"
 	NotificationsOldest      = "beacon_notifications_oldest_pending_age_seconds"
+	NotificationsHeld        = "beacon_notifications_held_total"
 
 	AlertsOpened           = "beacon_alerts_opened_total"
 	AlertTimeToAcknowledge = "beacon_alert_time_to_acknowledge_seconds"
@@ -273,6 +275,10 @@ var catalog = []Def{
 	{
 		Name: NotificationsPending, Type: Gauge, Scope: Global, Group: GroupNotifications, Labels: []string{"integration"},
 		Help: "Notifications in the queue that are neither delivered nor given up, by integration: the queue depth. It includes those that wait for their next attempt.",
+	},
+	{
+		Name: NotificationsHeld, Type: Counter, Scope: Replica, Group: GroupNotifications, Labels: []string{"reason"},
+		Help: "Times a silence or a maintenance window began to hold back what an alert group would have been told, its first page, an update or its next escalation step, by reason. Each is counted once, as the alert's timeline says it, and not again while the same silence or window lasts.",
 	},
 	{
 		Name: NotificationsOldest, Type: Gauge, Scope: Global, Group: GroupNotifications,

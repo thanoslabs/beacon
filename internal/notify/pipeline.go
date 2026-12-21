@@ -71,6 +71,9 @@ type Pipeline struct {
 	// silences is where the pipeline learns which alerts are silenced. It
 	// holds nil until SetSilences is called, and then nothing is.
 	silences atomic.Pointer[Silences]
+	// windows is where it learns which alerts are in maintenance. It holds
+	// nil until SetWindows is called, and then none is.
+	windows atomic.Pointer[Windows]
 	// people resolves the people targets of escalation steps. It holds nil
 	// until SetPeople is called.
 	people atomic.Pointer[People]
@@ -87,6 +90,8 @@ type Pipeline struct {
 	// escalations that nobody responded to.
 	steps     *prometheus.CounterVec
 	exhausted *prometheus.CounterVec
+	// held counts what a silence or a maintenance window held back.
+	held *prometheus.CounterVec
 }
 
 // New returns a pipeline. Register its channels before calling Run.
@@ -114,11 +119,17 @@ func New(db *pgxpool.Pool, alerts *alert.Store, logger *slog.Logger, cfg Config)
 		attempts: metrics.NewCounterVec(metrics.NotificationAttempts), failed: metrics.NewCounterVec(metrics.NotificationsFailed),
 		sendDuration: metrics.NewHistogramVec(metrics.NotificationSendDuration),
 		steps:        metrics.NewCounterVec(metrics.EscalationSteps), exhausted: metrics.NewCounterVec(metrics.EscalationsExhausted),
+		held: metrics.NewCounterVec(metrics.NotificationsHeld),
+	}
+	// Every reason exists from the start, so a rate over them is never empty.
+	for _, reason := range []string{heldSilence, heldMaintenance} {
+		p.held.WithLabelValues(reason)
 	}
 	p.SetIntegrations(nil)
 	p.SetChannels(nil)
 	p.SetPolicies(nil)
 	p.SetSilences(nil)
+	p.SetWindows(nil)
 	return p
 }
 
@@ -147,7 +158,7 @@ func (p *Pipeline) SetChannels(channels map[string]Channel) {
 
 // RegisterMetrics registers the pipeline's metrics on reg.
 func (p *Pipeline) RegisterMetrics(reg prometheus.Registerer) {
-	reg.MustRegister(p.attempts, p.failed, p.sendDuration, p.steps, p.exhausted)
+	reg.MustRegister(p.attempts, p.failed, p.sendDuration, p.steps, p.exhausted, p.held)
 }
 
 // SetIntegrations tells the pipeline the names and types of the
@@ -234,6 +245,13 @@ func (p *Pipeline) SetPolicies(policies map[string]Policy) {
 // silences of s match. Call it before the pipeline is used.
 func (p *Pipeline) SetSilences(s Silences) {
 	p.silences.Store(&s)
+}
+
+// SetWindows makes the pipeline keep quiet about the alerts that the
+// maintenance windows of w match while they last. Call it before the
+// pipeline is used.
+func (p *Pipeline) SetWindows(w Windows) {
+	p.windows.Store(&w)
 }
 
 // Enqueue queues n for delivery through tx, so the notification exists if and

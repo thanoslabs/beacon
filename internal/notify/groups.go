@@ -4,11 +4,14 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/thanoslabs/beacon/internal/alert"
+	"github.com/thanoslabs/beacon/internal/maintenance"
+	"github.com/thanoslabs/beacon/internal/postgres"
 	"github.com/thanoslabs/beacon/internal/progress"
 	"github.com/thanoslabs/beacon/internal/silence"
 )
@@ -77,56 +80,185 @@ type Silences interface {
 	Active(ctx context.Context, q silence.Querier, at time.Time) ([]silence.Silence, error)
 }
 
+// Windows is what the pipeline needs from the store of maintenance windows.
+type Windows interface {
+	// Active returns the occurrences in force at a time, the one that ends
+	// first at the top, read through q.
+	Active(ctx context.Context, q silence.Querier, at time.Time) ([]maintenance.Occurrence, error)
+}
+
 // EventSilenced is written on the timeline of a group when a silence keeps
 // its notification back, with the silence and when it ends.
 const EventSilenced alert.EventType = "notification_silenced"
 
-// quiet returns, for each alert that an active silence matches, the silence
-// among them that ends first. It reads through q, which may be a
-// transaction.
-func (p *Pipeline) quiet(ctx context.Context, q silence.Querier, alerts []alert.Alert, at time.Time) (map[string]silence.Silence, error) {
-	silences := *p.silences.Load()
-	if silences == nil || len(alerts) == 0 {
+// EventInMaintenance is written on the timeline of a group when a
+// maintenance window keeps its notification back, with the window, its
+// reason and when its occurrence ends.
+const EventInMaintenance alert.EventType = "notification_in_maintenance"
+
+// The values of the reason label of the counter of held notifications.
+const (
+	heldSilence     = "silence"
+	heldMaintenance = "maintenance"
+)
+
+// held says what keeps an alert quiet: among the silences that match it the
+// one that ends first, and among the maintenance windows in force the one
+// whose occurrence ends first. At least one is set.
+type held struct {
+	silence     *silence.Silence
+	maintenance *maintenance.Occurrence
+}
+
+// quiet returns, for each alert that something keeps quiet, what does. It
+// reads through q, which may be a transaction.
+func (p *Pipeline) quiet(ctx context.Context, q silence.Querier, alerts []alert.Alert, at time.Time) (map[string]held, error) {
+	if len(alerts) == 0 {
 		return nil, nil
 	}
-	active, err := silences.Active(ctx, q, at)
-	if err != nil || len(active) == 0 {
-		return nil, err
+	var (
+		silences []silence.Silence
+		windows  []maintenance.Occurrence
+		err      error
+	)
+	if s := *p.silences.Load(); s != nil {
+		if silences, err = s.Active(ctx, q, at); err != nil {
+			return nil, err
+		}
 	}
-	out := map[string]silence.Silence{}
+	if w := *p.windows.Load(); w != nil {
+		if windows, err = w.Active(ctx, q, at); err != nil {
+			return nil, err
+		}
+	}
+	if len(silences) == 0 && len(windows) == 0 {
+		return nil, nil
+	}
+	out := map[string]held{}
 	for _, a := range alerts {
-		// Active returns the silence that ends first at the top.
-		for _, s := range active {
-			if s.Silences(a.Labels) {
-				out[a.ID] = s
+		var h held
+		// Both lists have the one that ends first at the top.
+		for i := range silences {
+			if silences[i].Silences(a.Labels) {
+				h.silence = &silences[i]
 				break
 			}
+		}
+		for i := range windows {
+			if windows[i].Window.Matches(a.Labels) {
+				h.maintenance = &windows[i]
+				break
+			}
+		}
+		if h.silence != nil || h.maintenance != nil {
+			out[a.ID] = h
 		}
 	}
 	return out, nil
 }
 
-// hidden reports whether an alert is kept out of notifications: a silence
-// matches it, and no notification has shown it. An alert that people were
-// told about before it was silenced stays in the group's message, so that
-// the message does not keep showing it as it was.
-func hidden(g alert.Group, a alert.Alert, quiet map[string]silence.Silence) bool {
-	_, silenced := quiet[a.ID]
-	_, shown := g.NotifiedAlerts[a.ID]
-	return silenced && !shown
+// waits is what a group's notification, or an escalation's next step, waits
+// for: of everything that keeps its alerts quiet, the silence that ends
+// first and the maintenance window that ends first.
+type waits struct {
+	silence     *silence.Silence
+	maintenance *maintenance.Occurrence
 }
 
-// notifyGroup decides what a due group gets, with silences taken into
-// account, and queues it.
+// add takes what keeps one alert quiet into account.
+func (w *waits) add(h held) {
+	if s := h.silence; s != nil && (w.silence == nil || s.EndsAt.Before(w.silence.EndsAt)) {
+		w.silence = s
+	}
+	if m := h.maintenance; m != nil && (w.maintenance == nil || m.EndsAt.Before(w.maintenance.EndsAt)) {
+		w.maintenance = m
+	}
+}
+
+// until returns when the first of what is waited for ends, or zero.
+func (w waits) until() time.Time {
+	var t time.Time
+	if w.silence != nil {
+		t = w.silence.EndsAt
+	}
+	if w.maintenance != nil && (t.IsZero() || w.maintenance.EndsAt.Before(t)) {
+		t = w.maintenance.EndsAt
+	}
+	return t
+}
+
+func (w waits) silenceID() string {
+	if w.silence == nil {
+		return ""
+	}
+	return w.silence.ID
+}
+
+// keys returns what is waited for besides a silence, as the group or the
+// escalation remembers it.
+func (w waits) keys() []string {
+	keys := []string{}
+	if w.maintenance != nil {
+		keys = append(keys, w.maintenance.Window.Key())
+	}
+	return keys
+}
+
+// recordWaits says on the timeline of the group what it waits for that it did
+// not wait for before, given the silence and the keys it waited for, and
+// counts it once the transaction has committed. escalation says that it is
+// the escalation that waits.
+func (p *Pipeline) recordWaits(ctx context.Context, tx pgx.Tx, groupID string, w waits, silenceID string, keys []string, escalation bool) error {
+	now := p.now()
+	if s := w.silence; s != nil && s.ID != silenceID {
+		data := map[string]any{"silence_id": s.ID, "until": s.EndsAt.UTC().Format(time.RFC3339)}
+		if escalation {
+			data["escalation"] = true
+		}
+		if err := alert.AppendEvent(ctx, tx, &alert.Event{GroupID: groupID, Type: EventSilenced, Actor: alert.System(), OccurredAt: now, Data: data}); err != nil {
+			return err
+		}
+		postgres.AfterCommit(ctx, func() { p.held.WithLabelValues(heldSilence).Inc() })
+	}
+	if m := w.maintenance; m != nil && !slices.Contains(keys, m.Window.Key()) {
+		data := map[string]any{"reason": m.Window.Reason, "until": m.EndsAt.UTC().Format(time.RFC3339)}
+		if m.Window.Provisioned() {
+			data["window"] = m.Window.Name
+		} else {
+			data["window_id"] = m.Window.ID
+		}
+		if escalation {
+			data["escalation"] = true
+		}
+		if err := alert.AppendEvent(ctx, tx, &alert.Event{GroupID: groupID, Type: EventInMaintenance, Actor: alert.System(), OccurredAt: now, Data: data}); err != nil {
+			return err
+		}
+		postgres.AfterCommit(ctx, func() { p.held.WithLabelValues(heldMaintenance).Inc() })
+	}
+	return nil
+}
+
+// hidden reports whether an alert is kept out of notifications: a silence
+// or a maintenance window keeps it quiet, and no notification has shown it.
+// An alert that people were told about before it was quieted stays in the
+// group's message, so that the message does not keep showing it as it was.
+func hidden(g alert.Group, a alert.Alert, quiet map[string]held) bool {
+	_, quieted := quiet[a.ID]
+	_, shown := g.NotifiedAlerts[a.ID]
+	return quieted && !shown
+}
+
+// notifyGroup decides what a due group gets, with silences and maintenance
+// windows taken into account, and queues it.
 //
 //   - A group that has had no notification gets its first when at least one
-//     of its open alerts is not silenced.
+//     of its open alerts is not quiet.
 //   - A group that has had one gets an update when there is news: an alert
 //     that is not hidden and has not been shown, or has not been shown as it
-//     is now. An alert that joins or resolves under a silence is no news.
-//   - Whenever a silence keeps an open alert of the group quiet, the group
-//     is due again when the silence that ends first ends, to see what there
-//     is to tell then.
+//     is now. An alert that joins or resolves while quiet is no news.
+//   - Whenever something keeps an open alert of the group quiet, the group
+//     is due again when the first of it ends, to see what there is to tell
+//     then.
 func (p *Pipeline) notifyGroup(ctx context.Context, tx pgx.Tx, g alert.Group, alerts []alert.Alert) (alert.Outcome, error) {
 	now := p.now()
 	quiet, err := p.quiet(ctx, tx, alerts, now)
@@ -138,12 +270,12 @@ func (p *Pipeline) notifyGroup(ctx context.Context, tx pgx.Tx, g alert.Group, al
 		loud  bool
 		news  bool
 		shown = map[string]string{}
-		wait  *silence.Silence
+		wait  waits
 	)
 	for _, a := range alerts {
 		open := a.Status != alert.StatusResolved
-		if s, silenced := quiet[a.ID]; silenced && open && (wait == nil || s.EndsAt.Before(wait.EndsAt)) {
-			wait = &s
+		if h, quieted := quiet[a.ID]; quieted && open {
+			wait.add(h)
 		}
 		if hidden(g, a, quiet) {
 			continue
@@ -152,9 +284,7 @@ func (p *Pipeline) notifyGroup(ctx context.Context, tx pgx.Tx, g alert.Group, al
 		shown[a.ID] = alert.ShownAs(a)
 		news = news || g.NotifiedAlerts[a.ID] != shown[a.ID]
 	}
-	if wait != nil {
-		out.RetryAt, out.SilenceID = wait.EndsAt, wait.ID
-	}
+	out.RetryAt, out.SilenceID, out.Waiting = wait.until(), wait.silenceID(), wait.keys()
 
 	switch {
 	case g.NotifiedAt == nil && loud:
@@ -166,13 +296,9 @@ func (p *Pipeline) notifyGroup(ctx context.Context, tx pgx.Tx, g alert.Group, al
 		}
 		err = p.enqueueUpdate(ctx, tx, g.ID, reason)
 	default:
-		// Nothing to tell. If that is because of a silence the group was
+		// Nothing to tell. If that is because of something the group was
 		// not waiting for already, the timeline says so, once.
-		if wait != nil && wait.ID != g.SilenceID {
-			err = alert.AppendEvent(ctx, tx, &alert.Event{GroupID: g.ID, Type: EventSilenced, Actor: alert.System(), OccurredAt: now,
-				Data: map[string]any{"silence_id": wait.ID, "until": wait.EndsAt.UTC().Format(time.RFC3339)}})
-		}
-		return out, err
+		return out, p.recordWaits(ctx, tx, g.ID, wait, g.SilenceID, g.Waiting, false)
 	}
 	out.Notified, out.Shown = true, shown
 	return out, err
@@ -191,7 +317,7 @@ func (p *Pipeline) unsilenced(ctx context.Context, g alert.Group, alerts []alert
 }
 
 // shownAlerts leaves the hidden alerts out, as unsilenced describes.
-func shownAlerts(g alert.Group, alerts []alert.Alert, quiet map[string]silence.Silence) []alert.Alert {
+func shownAlerts(g alert.Group, alerts []alert.Alert, quiet map[string]held) []alert.Alert {
 	shown := make([]alert.Alert, 0, len(alerts))
 	for _, a := range alerts {
 		if !hidden(g, a, quiet) {

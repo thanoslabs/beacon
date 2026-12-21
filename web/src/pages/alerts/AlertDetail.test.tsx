@@ -103,6 +103,22 @@ describe("the page of an alert", () => {
     expect(await screen.findByText("This is the only alert of its group.")).toBeInTheDocument();
   });
 
+  it("says that a maintenance window keeps the alert quiet, and why", async () => {
+    const alert = alertOf({ maintenance: { id: null, name: "weekly-backups", reason: "the weekly backup", ends_at: "2026-12-01T23:00:00Z" } });
+    fakeApi({
+      [`GET /api/v1/alerts/${alert.id}`]: alert,
+      [`GET /api/v1/alert-groups/${alert.group_id}`]: groupOf([alert]),
+      [`GET /api/v1/alerts/${alert.id}/timeline`]: { events: [eventOf("notification_in_maintenance", { data: { window: "weekly-backups", reason: "the weekly backup", until: "2026-12-01T23:00:00Z" } })] },
+    });
+    detail(alert.id);
+
+    expect(await screen.findByText("In maintenance", { selector: ".badge" })).toBeInTheDocument();
+    const notice = screen.getByText(/A maintenance window keeps this alert quiet/);
+    expect(notice).toHaveTextContent("The window weekly-backups: the weekly backup");
+    expect(within(notice).getByRole("link", { name: "Maintenance windows" })).toHaveAttribute("href", "/maintenance");
+    expect(await screen.findByText(/Kept quiet by the maintenance window weekly-backups/)).toBeInTheDocument();
+  });
+
   it("never turns what an alert says into markup or into a link that runs a script", async () => {
     const alert = alertOf({
       labels: { alertname: "<svg onload=alert(1)>", "<b>key</b>": '"><img src=x onerror=alert(1)>' },

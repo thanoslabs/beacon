@@ -364,6 +364,13 @@ func (c Config) validate(v *validator) {
 		}
 	}
 
+	windows := map[string]Origin{}
+	for _, w := range c.MaintenanceWindows {
+		o := v.object(w.Origin, kindWindow, w.Name)
+		o.name(w.Name, windows)
+		w.validate(o)
+	}
+
 	if a := c.Auth; a != nil {
 		a.validate(object{v: v, origin: a.Origin, label: kindAuth})
 	}

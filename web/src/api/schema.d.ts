@@ -2001,6 +2001,167 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/maintenance-windows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List maintenance windows, of the files and created through the API */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description Also list the windows that have ended */
+                    ended?: boolean;
+                    /** @description How many entries a page holds */
+                    limit?: components["parameters"]["limit"];
+                    /** @description The next_cursor of the page before */
+                    cursor?: components["parameters"]["cursor"];
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The active windows, then the pending ones by when their next occurrence begins */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            maintenance_windows: components["schemas"]["MaintenanceWindow"][];
+                            next_cursor?: string;
+                        };
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        /** Create a maintenance window */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        matchers: components["schemas"]["Matcher"][];
+                        /**
+                         * Format: date-time
+                         * @description When the first occurrence begins; now when left out. A window that happens once and begins in the past begins now, and a duration counts from then
+                         */
+                        starts_at?: string;
+                        /**
+                         * Format: date-time
+                         * @description When the first occurrence ends
+                         */
+                        ends_at?: string;
+                        /** @description How long each occurrence lasts, such as 2h, in place of ends_at */
+                        duration?: string;
+                        /**
+                         * @description Null or left out for a window that happens once
+                         * @enum {string|null}
+                         */
+                        repeat?: "daily" | "weekly" | null;
+                        /**
+                         * Format: date-time
+                         * @description The last time an occurrence may begin
+                         */
+                        repeat_until?: string;
+                        /** @description The IANA zone in which the occurrences keep their time of day; UTC when left out */
+                        time_zone?: string;
+                        reason: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The window */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MaintenanceWindow"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/maintenance-windows/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one maintenance window created through the API */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description An identifier */
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The window */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["MaintenanceWindow"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        /** End a maintenance window now, with every occurrence it had to come */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description An identifier */
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The window has ended */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/schedules": {
         parameters: {
             query?: never;
@@ -2599,6 +2760,19 @@ export interface components {
             resolved_at: string | null;
             /** @description What the alert's state allows */
             actions: components["schemas"]["Action"][];
+            /** @description The maintenance window that keeps the alert quiet now, the one that ends first; null when there is none. A resolved alert is never in maintenance. */
+            maintenance: {
+                /** @description The identifier of a window created through the API */
+                id: string | null;
+                /** @description The name of a window of the configuration files */
+                name: string | null;
+                reason: string;
+                /**
+                 * Format: date-time
+                 * @description When the occurrence in force ends
+                 */
+                ends_at: string;
+            } | null;
         };
         AlertGroup: {
             id: string;
@@ -2661,6 +2835,51 @@ export interface components {
             created_at: string;
             /** @enum {string} */
             state: "pending" | "active" | "expired";
+        };
+        MaintenanceWindow: {
+            /** @description The identifier of a window created through the API; null for one of the files */
+            id: string | null;
+            /** @description The name of a window of the files; null for one created through the API */
+            name: string | null;
+            /** @description True for a window of the configuration files, which only the files change */
+            provisioned: boolean;
+            matchers: components["schemas"]["Matcher"][];
+            /**
+             * Format: date-time
+             * @description When the first occurrence begins
+             */
+            starts_at: string;
+            /**
+             * Format: date-time
+             * @description When the first occurrence ends
+             */
+            ends_at: string;
+            /** @enum {string|null} */
+            repeat: "daily" | "weekly" | null;
+            /** Format: date-time */
+            repeat_until: string | null;
+            time_zone: string;
+            reason: string;
+            /** @description The email address of the user who created it */
+            created_by: string | null;
+            /** @description The name of the API token it was created with */
+            created_by_token: string | null;
+            /** Format: date-time */
+            created_at: string | null;
+            /**
+             * Format: date-time
+             * @description When someone ended it early
+             */
+            ended_at: string | null;
+            /** @enum {string} */
+            state: "pending" | "active" | "ended";
+            /** @description The occurrence in force, or the next one; null when the window has ended */
+            occurrence: {
+                /** Format: date-time */
+                starts_at: string;
+                /** Format: date-time */
+                ends_at: string;
+            } | null;
         };
         Override: {
             id: string;

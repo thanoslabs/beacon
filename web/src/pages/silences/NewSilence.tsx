@@ -2,17 +2,9 @@ import { useId, useState, type SyntheticEvent } from "react";
 import { Link, useNavigate } from "react-router";
 import { ApiError } from "../../api/client";
 import { viewerZone } from "../../app/format";
-import { ErrorNotice, Loading, PageHead, useTitle } from "../../app/ui";
-import { StatusBadge } from "../alerts/Badges";
-import { alertSummary, alertTitle } from "../alerts/text";
-import { useCreateSilence, usePreview, useSettled, type Matcher } from "./queries";
-
-const operators: { value: Matcher["operator"]; label: string }[] = [
-  { value: "=", label: "= is" },
-  { value: "!=", label: "!= is not" },
-  { value: "=~", label: "=~ matches the pattern" },
-  { value: "!~", label: "!~ does not match the pattern" },
-];
+import { ErrorNotice, PageHead, useTitle } from "../../app/ui";
+import { MatcherFields, MatcherPreview, firstRows, matchersOf, type MatcherRow } from "./MatcherEditor";
+import { useCreateSilence } from "./queries";
 
 const durations = [
   { value: "30m", label: "30 minutes" },
@@ -25,11 +17,6 @@ const durations = [
   { value: "", label: "Until a time I choose" },
 ];
 
-interface Row extends Matcher {
-  /** What React tells the rows apart by. */
-  key: number;
-}
-
 /**
  * The form for a new silence, with a preview of the open alerts it would
  * keep quiet now. What a matcher matches is Beacon's to say, so the preview
@@ -40,17 +27,12 @@ export function NewSilence() {
   const navigate = useNavigate();
   const create = useCreateSilence();
   const ids = { duration: useId(), ends: useId(), comment: useId(), zone: useId() };
-  const [rows, setRows] = useState<Row[]>([{ key: 0, label: "alertname", operator: "=", value: "" }]);
-  const [nextKey, setNextKey] = useState(1);
+  const [rows, setRows] = useState<MatcherRow[]>(firstRows);
   const [duration, setDuration] = useState("2h");
   const [ends, setEnds] = useState("");
   const [comment, setComment] = useState("");
 
-  const matchers: Matcher[] = rows.map(({ label, operator, value }) => ({ label: label.trim(), operator, value }));
-
-  function change(key: number, part: Partial<Matcher>) {
-    setRows((current) => current.map((row) => (row.key === key ? { ...row, ...part } : row)));
-  }
+  const matchers = matchersOf(rows);
 
   function submit(event: SyntheticEvent) {
     event.preventDefault();
@@ -73,57 +55,7 @@ export function NewSilence() {
       <div className="columns">
         <form className="card" onSubmit={submit} aria-label="New silence">
           <div className="card-body stack">
-            <fieldset className="choices">
-              <legend>Alerts whose labels match all of these</legend>
-              {rows.map((row, index) => (
-                <div key={row.key} className="matcher-row">
-                  <input
-                    className="input mono"
-                    aria-label={`Label of matcher ${index + 1}`}
-                    placeholder="label"
-                    required
-                    value={row.label}
-                    onChange={(event) => change(row.key, { label: event.target.value })}
-                    aria-invalid={fault === `matchers[${index}].label`}
-                    autoCapitalize="none"
-                    spellCheck={false}
-                  />
-                  <select className="input" aria-label={`Operator of matcher ${index + 1}`} value={row.operator} onChange={(event) => change(row.key, { operator: event.target.value as Matcher["operator"] })}>
-                    {operators.map((operator) => (
-                      <option key={operator.value} value={operator.value}>
-                        {operator.label}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    className="input mono"
-                    aria-label={`Value of matcher ${index + 1}`}
-                    placeholder={row.operator.includes("~") ? "pattern" : "value"}
-                    value={row.value}
-                    onChange={(event) => change(row.key, { value: event.target.value })}
-                    aria-invalid={fault === `matchers[${index}].value`}
-                    autoCapitalize="none"
-                    spellCheck={false}
-                  />
-                  <button type="button" className="button" aria-label={`Remove matcher ${index + 1}`} disabled={rows.length === 1} onClick={() => setRows((current) => current.filter((other) => other.key !== row.key))}>
-                    Remove
-                  </button>
-                </div>
-              ))}
-              <div className="row">
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => {
-                    setRows((current) => [...current, { key: nextKey, label: "", operator: "=", value: "" }]);
-                    setNextKey(nextKey + 1);
-                  }}
-                >
-                  Add a matcher
-                </button>
-              </div>
-              <p className="hint">A pattern is a regular expression that must match the whole value, as in Prometheus: <code>db[0-9]+</code> matches db1 and not db1-replica.</p>
-            </fieldset>
+            <MatcherFields rows={rows} onChange={setRows} fault={fault} />
 
             <div className="field">
               <label htmlFor={ids.duration}>For how long, from now</label>
@@ -160,55 +92,8 @@ export function NewSilence() {
             </div>
           </div>
         </form>
-        <Preview matchers={matchers} />
+        <MatcherPreview matchers={matchers} title="Open alerts this would silence now" later="Alerts that fire later and match are silenced too." />
       </div>
     </div>
-  );
-}
-
-function Preview({ matchers }: { matchers: Matcher[] }) {
-  const settled = useSettled(JSON.stringify(matchers));
-  const asked = JSON.parse(settled) as Matcher[];
-  // Nothing is asked until every matcher names a label.
-  const ready = asked.every((matcher) => matcher.label !== "");
-  const preview = usePreview(asked, ready);
-  return (
-    <section className="card" aria-labelledby="silence-preview">
-      <div className="card-body stack-small" aria-live="polite">
-        <h2 id="silence-preview">Open alerts this would silence now</h2>
-        {!ready && <p className="muted">Name a label in every matcher to see which alerts match.</p>}
-        {ready && preview.isPending && <Loading label="Matching" />}
-        {ready && preview.isError && (
-          // A matcher that Beacon refuses, such as a broken pattern.
-          <p className="notice notice-error">
-            {preview.error instanceof ApiError && preview.error.field !== undefined ? `${preview.error.field}: ` : ""}
-            {preview.error.message}
-          </p>
-        )}
-        {ready && preview.data !== undefined && (
-          <>
-            <p>
-              <strong>
-                {preview.data.total === 0 ? "No open alert matches." : preview.data.total === 1 ? "1 open alert matches." : `${preview.data.total} open alerts match.`}
-              </strong>{" "}
-              {!preview.data.complete && "There are more open alerts than a preview looks through, so there may be more."}
-            </p>
-            {preview.data.total > 0 && (
-              <ul className="stack-small">
-                {preview.data.alerts.map((alert) => (
-                  <li key={alert.id} className="row">
-                    <Link to={`/alerts/${alert.id}`}>{alertTitle(alert)}</Link>
-                    <StatusBadge status={alert.status} />
-                    {alertSummary(alert) !== undefined && <span className="muted">{alertSummary(alert)}</span>}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {preview.data.total > preview.data.alerts.length && <p className="muted">The newest {preview.data.alerts.length} are shown.</p>}
-            <p className="hint">Alerts that fire later and match are silenced too.</p>
-          </>
-        )}
-      </div>
-    </section>
   );
 }

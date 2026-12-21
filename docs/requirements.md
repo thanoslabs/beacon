@@ -38,7 +38,7 @@ Each requirement is marked **MVP** (needed for the first usable release) or **La
 | Severity levels | MVP |
 | Manual silences | MVP |
 | Inhibition | Later |
-| Scheduled maintenance windows | Later |
+| Scheduled maintenance windows ([[maintenance-windows]]) | MVP |
 | Flap detection | Later |
 | Correlation of related alerts | Later |
 

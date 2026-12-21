@@ -32,6 +32,7 @@ security:
 tags:
   - {name: alerts, description: "Alerts, their groups and their timelines"}
   - {name: silences, description: Keep Beacon quiet about matching alerts for a period}
+  - {name: maintenance, description: "Planned quiet periods, once or every day or week"}
   - {name: schedules, description: "On-call schedules, who is on call, and overrides"}
   - {name: configuration, description: "What the configuration files define, for reading"}
   - {name: access, description: "Sign-in, the signed-in user, chat accounts and API tokens"}
@@ -581,6 +582,61 @@ paths:
         "204": {description: The silence is over}
         default: {$ref: "#/components/responses/Error"}
 
+  /api/v1/maintenance-windows:
+    get:
+      tags: [maintenance]
+      summary: "List maintenance windows, of the files and created through the API"
+      x-beacon-access: member
+      parameters:
+        - {name: ended, in: query, description: Also list the windows that have ended, schema: {type: boolean}}
+        - {$ref: "#/components/parameters/limit"}
+        - {$ref: "#/components/parameters/cursor"}
+      responses:
+        "200":
+          description: "The active windows, then the pending ones by when their next occurrence begins"
+          content: {application/json: {schema: {type: object, additionalProperties: false, required: [maintenance_windows], properties: {maintenance_windows: {type: array, items: {$ref: "#/components/schemas/MaintenanceWindow"}}, next_cursor: {type: string}}}}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [maintenance]
+      summary: Create a maintenance window
+      x-beacon-access: member
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [matchers, reason]
+              properties:
+                matchers: {type: array, items: {$ref: "#/components/schemas/Matcher"}}
+                starts_at: {type: string, format: date-time, description: "When the first occurrence begins; now when left out. A window that happens once and begins in the past begins now, and a duration counts from then"}
+                ends_at: {type: string, format: date-time, description: When the first occurrence ends}
+                duration: {type: string, description: "How long each occurrence lasts, such as 2h, in place of ends_at"}
+                repeat: {type: string, nullable: true, enum: [daily, weekly], description: Null or left out for a window that happens once}
+                repeat_until: {type: string, format: date-time, description: The last time an occurrence may begin}
+                time_zone: {type: string, description: "The IANA zone in which the occurrences keep their time of day; UTC when left out"}
+                reason: {type: string}
+      responses:
+        "201": {description: The window, content: {application/json: {schema: {$ref: "#/components/schemas/MaintenanceWindow"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/maintenance-windows/{id}:
+    get:
+      tags: [maintenance]
+      summary: Read one maintenance window created through the API
+      x-beacon-access: member
+      parameters: [{$ref: "#/components/parameters/id"}]
+      responses:
+        "200": {description: The window, content: {application/json: {schema: {$ref: "#/components/schemas/MaintenanceWindow"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [maintenance]
+      summary: "End a maintenance window now, with every occurrence it had to come"
+      x-beacon-access: member
+      parameters: [{$ref: "#/components/parameters/id"}]
+      responses:
+        "204": {description: The window has ended}
+        default: {$ref: "#/components/responses/Error"}
+
   /api/v1/schedules:
     get:
       tags: [schedules]
@@ -889,7 +945,7 @@ components:
     Alert:
       type: object
       additionalProperties: false
-      required: [id, group_id, source, fingerprint, status, severity, labels, annotations, links, team, service, routing_rule, started_at, last_received_at, acknowledged_at, snoozed_until, resolved_at, actions]
+      required: [id, group_id, source, fingerprint, status, severity, labels, annotations, links, team, service, routing_rule, started_at, last_received_at, acknowledged_at, snoozed_until, resolved_at, actions, maintenance]
       properties:
         id: {type: string}
         group_id: {type: string}
@@ -909,6 +965,17 @@ components:
         snoozed_until: {type: string, format: date-time, nullable: true}
         resolved_at: {type: string, format: date-time, nullable: true}
         actions: {type: array, description: What the alert's state allows, items: {$ref: "#/components/schemas/Action"}}
+        maintenance:
+          type: object
+          nullable: true
+          description: "The maintenance window that keeps the alert quiet now, the one that ends first; null when there is none. A resolved alert is never in maintenance."
+          additionalProperties: false
+          required: [id, name, reason, ends_at]
+          properties:
+            id: {type: string, nullable: true, description: The identifier of a window created through the API}
+            name: {type: string, nullable: true, description: The name of a window of the configuration files}
+            reason: {type: string}
+            ends_at: {type: string, format: date-time, description: When the occurrence in force ends}
     AlertGroup:
       type: object
       additionalProperties: false
@@ -968,6 +1035,35 @@ components:
         comment: {type: string}
         created_at: {type: string, format: date-time}
         state: {type: string, enum: [pending, active, expired]}
+    MaintenanceWindow:
+      type: object
+      additionalProperties: false
+      required: [id, name, provisioned, matchers, starts_at, ends_at, repeat, repeat_until, time_zone, reason, created_by, created_by_token, created_at, ended_at, state, occurrence]
+      properties:
+        id: {type: string, nullable: true, description: "The identifier of a window created through the API; null for one of the files"}
+        name: {type: string, nullable: true, description: "The name of a window of the files; null for one created through the API"}
+        provisioned: {type: boolean, description: "True for a window of the configuration files, which only the files change"}
+        matchers: {type: array, items: {$ref: "#/components/schemas/Matcher"}}
+        starts_at: {type: string, format: date-time, description: When the first occurrence begins}
+        ends_at: {type: string, format: date-time, description: When the first occurrence ends}
+        repeat: {type: string, nullable: true, enum: [daily, weekly]}
+        repeat_until: {type: string, format: date-time, nullable: true}
+        time_zone: {type: string}
+        reason: {type: string}
+        created_by: {type: string, nullable: true, description: The email address of the user who created it}
+        created_by_token: {type: string, nullable: true, description: The name of the API token it was created with}
+        created_at: {type: string, format: date-time, nullable: true}
+        ended_at: {type: string, format: date-time, nullable: true, description: When someone ended it early}
+        state: {type: string, enum: [pending, active, ended]}
+        occurrence:
+          type: object
+          nullable: true
+          description: "The occurrence in force, or the next one; null when the window has ended"
+          additionalProperties: false
+          required: [starts_at, ends_at]
+          properties:
+            starts_at: {type: string, format: date-time}
+            ends_at: {type: string, format: date-time}
     Override:
       type: object
       additionalProperties: false

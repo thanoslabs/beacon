@@ -30,6 +30,7 @@ The page offers the ways to sign in that the configuration has ([[access]]): the
 | On call | Who is on call now, for every schedule, team by team |
 | A schedule | Who is on call, the shifts of four weeks at a time, past and to come, its overrides and swaps, with the ways to add, offer, accept and cancel, and the rotation as the files define it |
 | Silences | The silences in force and to come, and on request the expired ones; a form for a new one, with a preview of the open alerts it matches; and the way to expire one |
+| Maintenance windows | The windows in force and to come, of the files and of people, and on request the ended ones; a form for a new one, once or repeating, with the same preview; and the way to end one |
 | Escalation policies | Each policy step by step: whom it notifies, how long it waits, how often it starts again |
 | Routing | The rules in the order they are tried, with their conditions, team, service, policy and grouping, and the default route |
 | Teams | Who belongs to each team and why, its identity provider groups and its schedules; for admins, the listed people who are not users yet |
@@ -101,6 +102,20 @@ The buttons are those that the API lists for you (`actions`), so they differ fro
 **Expire** ends a silence now, after asking: Beacon then tells about the alerts it was keeping quiet that still fire. A silence cannot be edited; expire it and create another.
 
 Members and admins alike create and expire silences, including ones that someone else created.
+
+## Maintenance windows
+
+![The list of maintenance windows](images/web/maintenance-light.png)
+
+**Maintenance** lists the maintenance windows that are active or pending ([[maintenance-windows]]), the active ones first and then by when their next occurrence begins: what each matches, the occurrence in force or the next one, how it repeats and in which zone, why, and who created it. A window of the configuration files says so and offers nothing to press: it is changed in the files. **Also show windows that have ended** adds the ones that are over.
+
+![A new maintenance window, with its preview](images/web/maintenance-new-light.png)
+
+**New maintenance window** asks for the matchers, when it starts (now when left empty), for how long or until when, whether it happens once, every day or every week, and why. A window that repeats also asks for the zone in which it keeps its time of day, your device's by default, and optionally until when it repeats. The preview is the one of a new silence: it asks Beacon which open alerts the window would keep quiet now.
+
+**End** ends a window created in the app or the API now, with every occurrence it had to come, after asking: the alerts it was keeping quiet that still fire page at once.
+
+An alert that a window keeps quiet is marked **In maintenance** in the list of alerts and on its page, which also says which window, why, and until when. Its timeline says when a notification or a step waited for the window.
 
 ## What the configuration defines
 

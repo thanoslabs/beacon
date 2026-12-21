@@ -2,7 +2,7 @@ import { Link, useParams } from "react-router";
 import { ApiError } from "../../api/client";
 import { ErrorNotice, Loading, PageHead, RelativeTime, Time, useTitle } from "../../app/ui";
 import { AlertActions } from "./AlertActions";
-import { SeverityBadge, StatusBadge } from "./Badges";
+import { MaintenanceBadge, SeverityBadge, StatusBadge } from "./Badges";
 import { useAlert, useAlertGroup, useTimeline } from "./queries";
 import { alertSummary, alertTitle, linkName, safeHref, type Alert } from "./text";
 import { describeEvent } from "./timeline";
@@ -46,8 +46,16 @@ function Detail({ alert, stale }: { alert: Alert; stale: boolean }) {
       <PageHead title={alertTitle(alert)}>
         <StatusBadge status={alert.status} />
         <SeverityBadge severity={alert.severity} />
+        <MaintenanceBadge alert={alert} />
       </PageHead>
       {summary !== undefined && <p className="lead">{summary}</p>}
+      {alert.maintenance !== null && (
+        <p className="notice">
+          A maintenance window keeps this alert quiet until <Time value={alert.maintenance.ends_at} />: it pages nobody until then, and pages if it still fires when the window ends.{" "}
+          {alert.maintenance.name !== null ? `The window ${alert.maintenance.name}: ` : ""}
+          {alert.maintenance.reason} <Link to="/maintenance">Maintenance windows</Link>
+        </p>
+      )}
       {stale && (
         <p className="notice notice-error" role="alert">
           This page could not be refreshed and may be out of date. Beacon keeps trying.

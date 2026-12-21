@@ -149,6 +149,16 @@ export function describeEvent(event: AlertEvent, zone: ZoneOptions = {}): Descri
         tone: "plain",
       };
     }
+    case "notification_in_maintenance": {
+      const until = text(data.until);
+      const window = text(data.window);
+      const reason = text(data.reason);
+      return {
+        title: `Kept quiet by ${window !== undefined ? `the maintenance window ${window}` : "a maintenance window"}${until ? ` until ${formatDateTime(until, zone)}` : ""}`,
+        details: reason !== undefined ? [reason] : [],
+        tone: "plain",
+      };
+    }
     case "notification_sent": {
       const what = reasons[text(data.reason) ?? ""] ?? "a notification";
       return { title: `Delivered ${what} to ${text(data.destination) ?? "its destination"}`, details: [], tone: "plain" };

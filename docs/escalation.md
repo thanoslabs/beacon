@@ -67,7 +67,7 @@ With `repage_after`, a group that is still not resolved four hours after its esc
 - **An acknowledged group gets the first step**, and no more: someone has it, and this is a reminder. It stays acknowledged. The first step resolves its targets anew, so after a handoff it reaches whoever is on call by then, which may not be the person who acknowledged.
 - **A group with an alert that is firing gets the whole policy again**, step by step, until someone responds: one whose policy ran out, or one that an alert joined after it was acknowledged.
 - **A snooze is left alone.** While everything that is open in the group is snoozed, a re-page that falls due pages nobody and waits another interval. The end of the snooze starts the policy again anyway.
-- **A silence is left alone.** While every alert that the re-page would be about is silenced it waits for the silence to end, like a step does.
+- **A silence is left alone.** While every alert that the re-page would be about is silenced or in maintenance it waits for that to end, like a step does.
 - `repeat` is something else: it runs the steps again straight away while nobody has responded. `repage_after` is for a group that was taken, or given up on, and is still open much later.
 
 The timeline gets a `repaged` event, followed by the `escalated` event of the step. A reload applies here too: the setting is read when the timer runs out, so removing it stops re-pages that were already waiting. Adding or changing it applies from the next time an escalation stops.
@@ -115,6 +115,8 @@ A step in which everyone was skipped still counts: its timeout runs, and the nex
 
 A silence keeps Beacon from telling people about an alert, and that includes telling more people ([[silences]]). When a step is due and every firing alert of the group is silenced, the step waits: it runs when the silence that ends first ends, or at once when that silence is expired. The timeline gets a `notification_silenced` event. A group with one alert silenced and another not goes on escalating.
 
+A maintenance window does the same ([[maintenance-windows]]): when every firing alert of the group is silenced or in maintenance, the step waits until the earliest moment at which one of them is neither, and runs at once when a window it waits for is ended. The timeline gets a `notification_in_maintenance` event. A re-page waits in the same way.
+
 ## Timers
 
 The position of a group in its policy is a row in the database: the policy, the step that ran last, the pass, and when the next step is due.
@@ -133,6 +135,7 @@ The position of a group in its policy is a row in the database: the policy, the 
 | `escalation_exhausted` | Every step ran, as often as the policy repeats, and an alert is still firing; or the policy left the configuration |
 | `repaged` | The group was still not resolved `repage_after` after its escalation stopped, and is paged again. The event holds the policy, the interval (`repage_after`), how many times the group has been paged again (`repage`) and what the escalation had become (`was`: `acknowledged` or `exhausted`). |
 | `notification_silenced` | A step or a re-page waited for a silence. The event holds the silence and when it ends. |
+| `notification_in_maintenance` | A step or a re-page waited for a maintenance window. The event holds the window, its reason and when the occurrence ends. |
 | `not_notified` | The group has no policy to run: the configuration had no `routing` block when it opened, or its policy has left the configuration |
 
 ```json

@@ -21,6 +21,22 @@ testdata/invalid/integrations.yaml:21: integration "hook": webhook.headers: "x-b
 testdata/invalid/integrations.yaml:24: integration "weak": webhook.signing_secret: must be at least 16 characters
 testdata/invalid/integrations.yaml:26: integration "pager": type: "sms" is not slack, discord, email or webhook
 testdata/invalid/integrations.yaml:27: integration "untyped": type: is required: slack, discord, email or webhook
+testdata/invalid/maintenance-windows.yaml:2: maintenance window "Patching": match: a maintenance window needs match, match_re or both
+testdata/invalid/maintenance-windows.yaml:2: maintenance window "Patching": name: must be lowercase letters, digits and hyphens, start with a letter and be at most 63 characters
+testdata/invalid/maintenance-windows.yaml:2: maintenance window "Patching": reason: is required: say why the alerts are kept quiet
+testdata/invalid/maintenance-windows.yaml:7: maintenance window "everything": match.team: the label is in match and in match_re; use one of them
+testdata/invalid/maintenance-windows.yaml:8: maintenance window "everything": match_re.host: is not a regular expression: missing closing ): `^(?:()$`
+testdata/invalid/maintenance-windows.yaml:10: maintenance window "everything": ends_at: must be after starts_at
+testdata/invalid/maintenance-windows.yaml:15: maintenance window "daily": duration: an occurrence of a window that repeats daily must be shorter than 1d
+testdata/invalid/maintenance-windows.yaml:17: maintenance window "daily": time_zone: "Mars/Olympus" is not an IANA time zone such as Europe/London
+testdata/invalid/maintenance-windows.yaml:23: maintenance window "monthly": repeat: "monthly" is not daily or weekly; leave it out for a window that happens once
+testdata/invalid/maintenance-windows.yaml:29: maintenance window "until": repeat_until: applies to a window that repeats
+testdata/invalid/maintenance-windows.yaml:30: maintenance window "open": ends_at: is required: when the window ends, or give a duration
+testdata/invalid/maintenance-windows.yaml:34: maintenance window "undated": starts_at: is required: when the window begins, in RFC 3339 form such as 2026-01-06T02:00:00Z
+testdata/invalid/maintenance-windows.yaml:38: maintenance window "daily": name: the name is used twice; first at testdata/invalid/maintenance-windows.yaml:11
+testdata/invalid/maintenance-windows.yaml:44: maintenance window "daily": repeat_until: must not be before starts_at
+testdata/invalid/maintenance-windows.yaml:47: maintenance window "unselective": match: at least one matcher must not match an empty value; otherwise the window covers alerts that lack every label it names
+testdata/invalid/maintenance-windows.yaml:56: maintenance window "both": duration: give ends_at or duration, not both
 testdata/invalid/sources.yaml:2: source "Prod": name: must be lowercase letters, digits and hyphens, start with a letter and be at most 63 characters
 testdata/invalid/sources.yaml:2: source "Prod": token: is required
 testdata/invalid/sources.yaml:3: source "Prod": type: "pager" is not alertmanager, grafana, webhook or heartbeat

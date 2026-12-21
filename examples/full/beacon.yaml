@@ -143,6 +143,18 @@ routing:
       escalation_policy: platform-default
       group_wait: 10s
 
+# Planned quiet periods: the alerts a window matches are received and shown,
+# and page nobody until it ends. docs/maintenance-windows.md describes them.
+maintenance_windows:
+  - name: database-patching
+    reason: Weekly patching of the database servers
+    match:
+      service: postgres
+    starts_at: 2026-01-06T02:00:00+01:00
+    duration: 2h
+    repeat: weekly
+    time_zone: Europe/Berlin
+
 # The same for every alert, by email on a Monday every four weeks.
 # docs/summaries.md describes the settings.
 summary:

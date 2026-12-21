@@ -24,6 +24,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/identity"
 	"github.com/thanoslabs/beacon/internal/ingest"
 	"github.com/thanoslabs/beacon/internal/logging"
+	"github.com/thanoslabs/beacon/internal/maintenance"
 	"github.com/thanoslabs/beacon/internal/metrics"
 	"github.com/thanoslabs/beacon/internal/notify"
 	"github.com/thanoslabs/beacon/internal/postgres"
@@ -155,6 +156,12 @@ func runServe(ctx context.Context, e env, args []string) error {
 	silences.OnExpire(alerts.WakeGroupsWaitingFor)
 	silences.OnExpire(pipeline.WakeEscalationsWaitingFor)
 	pipeline.SetSilences(silences)
+	// So do maintenance windows, and one that is ended early wakes what
+	// waited for its end too.
+	windows := maintenance.NewStore(pool)
+	windows.OnEnd(alerts.WakeGroupsWaitingOn)
+	windows.OnEnd(pipeline.WakeEscalationsWaitingOn)
+	pipeline.SetWindows(windows)
 
 	schedules := schedule.NewStore(pool)
 	identities := identity.NewStore(pool)
@@ -189,6 +196,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 	pipeline.OnPage(func(page notify.Page) { alertMetrics.Paged(page.UserID, page.TeamID, string(page.Severity)) })
 	state := &installState{pool: pool, pipeline: pipeline, alerts: alerts, schedules: schedules, people: directory, metrics: alertMetrics}
 	summaries := summary.NewStore(pool, logger, alerts, silences, pipeline)
+	summaries.SetWindows(windows)
 	workers := progress.NewTracker()
 	prov := &provisioner{
 		logger: logger, pool: pool, path: cfgPath, getenv: e.getenv, slackAPIURL: slackAPIURL, discordAPIURL: discordAPIURL,
@@ -202,6 +210,8 @@ func runServe(ctx context.Context, e env, args []string) error {
 		people:              directory,
 		auth:                signIn,
 		silences:            silence.NewHandler(logger, silences),
+		windows:             windows,
+		maintenanceAPI:      maintenance.NewHandler(logger, windows),
 		alertsAPI:           api.NewAlerts(logger, alerts),
 		provisionedAPI:      api.NewProvisioned(logger, pool),
 		schedules:           schedules,
@@ -217,6 +227,8 @@ func runServe(ctx context.Context, e env, args []string) error {
 		userGroups:          usergroup.New(pool, logger, schedules, identities),
 	}
 	prov.silences.SetAlerts(alerts)
+	prov.alertsAPI.SetMaintenance(windows)
+	prov.silences.SetMarker(prov.alertsAPI)
 	prov.ingest.SetHeartbeats(prov.heartbeats, alerts)
 	prov.registerMetrics(registry)
 	prov.ingest.RegisterMetrics(registry)

@@ -22,6 +22,8 @@ type Config struct {
 	Teams              []Team
 	Schedules          []Schedule
 	EscalationPolicies []EscalationPolicy
+	// MaintenanceWindows are planned quiet periods.
+	MaintenanceWindows []MaintenanceWindow
 	// Routing is nil when no file has a routing block.
 	Routing *Routing
 	// Auth is nil when no file has an auth block. Nobody can sign in then.

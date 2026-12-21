@@ -7,3 +7,15 @@ export function StatusBadge({ status }: { status: Alert["status"] }) {
 export function SeverityBadge({ severity }: { severity: Alert["severity"] }) {
   return <span className={`badge severity-${severity}`}>{severityNames[severity]}</span>;
 }
+
+/** Says that a maintenance window keeps the alert quiet now, and until when. */
+export function MaintenanceBadge({ alert }: { alert: Alert }) {
+  if (alert.maintenance === null) {
+    return null;
+  }
+  return (
+    <span className="badge status-snoozed" title={alert.maintenance.reason}>
+      In maintenance
+    </span>
+  );
+}

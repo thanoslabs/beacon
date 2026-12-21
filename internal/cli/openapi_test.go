@@ -280,6 +280,28 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 	code, body = call("DELETE", "/api/v1/silences/"+silence, member, "")
 	want("expire a silence", code, body, http.StatusNoContent)
 	call("DELETE", "/api/v1/silences/nope", member, "")
+	// Maintenance windows, and an alert that one keeps quiet.
+	code, body = call("POST", "/api/v1/maintenance-windows", member, `{`+matchers+`, "duration": "1h", "reason": "replacing the disk"}`)
+	window := want("create a maintenance window", code, body, http.StatusCreated)["id"].(string)
+	call("POST", "/api/v1/maintenance-windows", member, `{"matchers": []}`)
+	code, body = call("POST", "/api/v1/maintenance-windows", "", `{`+matchers+`, "starts_at": "2026-01-06T02:00:00Z", "duration": "2h", "repeat": "weekly", "time_zone": "Europe/Berlin", "reason": "every week"}`)
+	want("create a maintenance window that repeats", code, body, http.StatusCreated)
+	quiet := fire("db9")
+	for _, target := range []string{"/api/v1/maintenance-windows", "/api/v1/maintenance-windows?ended=true&limit=1", "/api/v1/maintenance-windows/" + window, "/api/v1/alerts?status=open"} {
+		code, body := call("GET", target, member, "")
+		want("GET "+target, code, body, http.StatusOK)
+	}
+	code, body = call("GET", "/api/v1/alerts/"+quiet, member, "")
+	if want("an alert in maintenance", code, body, http.StatusOK)["maintenance"] == nil {
+		t.Errorf("the alert does not say that it is in maintenance: %v", body)
+	}
+	code, body = call("POST", "/api/v1/silences/preview", member, `{`+matchers+`}`)
+	if alerts, _ := want("preview in maintenance", code, body, http.StatusOK)["alerts"].([]any); len(alerts) == 0 || alerts[0].(map[string]any)["maintenance"] == nil {
+		t.Errorf("the preview does not say that the alert is in maintenance: %v", body)
+	}
+	code, body = call("DELETE", "/api/v1/maintenance-windows/"+window, member, "")
+	want("end a maintenance window", code, body, http.StatusNoContent)
+	call("DELETE", "/api/v1/maintenance-windows/nope", member, "")
 	code, body = call("POST", "/api/v1/schedules/primary/overrides", member, `{"user": "bootstrap-admin@beacon.invalid", "duration": "8h", "reason": "covering"}`)
 	override := want("create an override", code, body, http.StatusCreated)["id"].(string)
 	call("POST", "/api/v1/schedules/primary/overrides", member, `{"user": "nobody@example.com", "duration": "8h"}`)

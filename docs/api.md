@@ -22,7 +22,7 @@ Every route needs a credential, except the few that [[access#Who may use what]] 
 - **A session**, which a person gets by signing in ([[access]]). A browser sends it as a cookie.
 - **An API token**, sent as `Authorization: Bearer bcn_…` ([[access#API tokens]]). A request with that header is judged by the token alone.
 
-Each has a role, `member` or `admin`. Members read everything and act on runtime state: alerts, silences, overrides, swaps. Admins also manage tokens and reload the configuration.
+Each has a role, `member` or `admin`. Members read everything and act on runtime state: alerts, silences, maintenance windows, overrides, swaps. Admins also manage tokens and reload the configuration.
 
 | Status | Meaning |
 |---|---|
@@ -58,7 +58,7 @@ Every answer carries `X-Request-Id`, which is also on each log record of the req
 {"alerts": [{"id": "…"}, {"id": "…"}], "next_cursor": "eyJ0IjoiMjAyNi0xMi0wMVQxMDoxMjowMFoiLCJpZCI6IuKApiJ9"}
 ```
 
-A list that can grow without bound is **paged**. It takes `limit`, 50 unless given and 200 at most, and answers `next_cursor` when there is more: send it back as `cursor`, with the same filters, for the next page. A cursor is opaque, and a list is complete when its answer has no `next_cursor`. Alerts, their timelines and users continue from a position in their order, so a page never skips or repeats an entry when the list changes in between. Silences, overrides, swaps and tokens are short lists that Beacon reads whole (a thousand entries at most) and pages by position, so an entry can shift between two pages when the list changes. Lists of what the configuration defines are as long as the files and are answered whole, without `next_cursor`.
+A list that can grow without bound is **paged**. It takes `limit`, 50 unless given and 200 at most, and answers `next_cursor` when there is more: send it back as `cursor`, with the same filters, for the next page. A cursor is opaque, and a list is complete when its answer has no `next_cursor`. Alerts, their timelines and users continue from a position in their order, so a page never skips or repeats an entry when the list changes in between. Silences, maintenance windows, overrides, swaps and tokens are short lists that Beacon reads whole (a thousand entries at most) and pages by position, so an entry can shift between two pages when the list changes. Lists of what the configuration defines are as long as the files and are answered whole, without `next_cursor`.
 
 **Filters** are query parameters. A filter that takes several values takes them repeated or separated by commas: `?status=firing&status=acknowledged` and `?status=firing,acknowledged` are the same. A parameter that a list does not know is refused with `400`.
 
@@ -66,7 +66,7 @@ A list that can grow without bound is **paged**. It takes `limit`, 50 unless giv
 
 **Absent values** are `null`, or left out where a page says so. They are never empty strings. Arrays and objects are never `null`.
 
-**Names and identifiers.** What the configuration defines is addressed by its `name`: a schedule, a team, an integration. Runtime state has an `id`, a UUID: an alert, a group, a silence, an override, a swap, a token.
+**Names and identifiers.** What the configuration defines is addressed by its `name`: a schedule, a team, an integration. Runtime state has an `id`, a UUID: an alert, a group, a silence, a maintenance window, an override, a swap, a token.
 
 **Provisioned objects are read-only.** Sources, integrations, teams, schedules, escalation policies and routing rules are defined in the configuration files ([[configuration]]); the API shows them and never changes them.
 
@@ -106,6 +106,7 @@ All routes of alerts are open to members: seeing alerts and responding to them i
   "acknowledged_at": null,
   "snoozed_until": null,
   "resolved_at": null,
+  "maintenance": null,
   "actions": ["acknowledge", "snooze", "resolve"]
 }
 ```
@@ -119,6 +120,7 @@ All routes of alerts are open to members: seeing alerts and responding to them i
 | `links` | The addresses the source sent with the alert, by name: `generator`, `dashboard`, `panel`, `silence` |
 | `team`, `service`, `routing_rule` | What routing assigned when the alert opened ([[configuration#How an alert is routed]]), each `null` when nothing was |
 | `last_received_at` | When the source last reported the alert as firing |
+| `maintenance` | The maintenance window that keeps the alert quiet now, `{"id", "name", "reason", "ends_at"}`, or `null` ([[maintenance-windows#On an alert]]). A window of the files has a `name` and no `id`; one of the API the other way round. |
 | `actions` | What can be done to the alert in its state. An action that is not listed answers `409`. |
 
 ### List
@@ -262,6 +264,7 @@ Users are created by signing in and cannot be changed through the API.
 | `/api/v1/alerts`, `/api/v1/alert-groups` | This page |
 | `/api/v1/sources`, `/api/v1/integrations`, `/api/v1/escalation-policies`, `/api/v1/routing`, `/api/v1/teams`, `/api/v1/users` | This page |
 | `/api/v1/silences` | [[silences#API]] |
+| `/api/v1/maintenance-windows` | [[maintenance-windows#API]] |
 | `/api/v1/schedules`, `/api/v1/teams/<name>/on-call` | [[schedules#Who is on call]], [[schedules#Overrides]], [[shift-swaps#API]] |
 | `/api/v1/me`, `/api/v1/me/identities` | [[access]], [[access#Chat accounts]] |
 | `/api/v1/me/calendar-feeds`, `/api/v1/calendar-feeds/<token>.ics` | [[calendar-feeds]]: the second answers `text/calendar`, not JSON |

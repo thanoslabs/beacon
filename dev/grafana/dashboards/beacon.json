@@ -808,7 +808,7 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 8,
         "x": 0,
         "y": 32
       },
@@ -855,8 +855,8 @@
       },
       "gridPos": {
         "h": 8,
-        "w": 12,
-        "x": 12,
+        "w": 8,
+        "x": 8,
         "y": 32
       },
       "targets": [
@@ -877,6 +877,53 @@
           },
           "expr": "sum by (policy) (increase(beacon_escalations_exhausted_total[$__rate_interval]))",
           "legendFormat": "{{policy}} ran out"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 34,
+      "type": "timeseries",
+      "title": "Held back by silences and maintenance",
+      "description": "Times a silence or a maintenance window began to hold back what an alert group would have been told: its first page, an update or its next escalation step.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 32
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (reason) (increase(beacon_notifications_held_total[$__rate_interval]))",
+          "legendFormat": "{{reason}}"
         }
       ],
       "fieldConfig": {
