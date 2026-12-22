@@ -809,6 +809,7 @@ components:
         result: {type: string, description: "created, updated, resolved or not_found; accepted from a source that sends several alerts at once; checked_in, resolved or ignored from a heartbeat source"}
         alert_id: {type: string}
         status: {type: string}
+        reason: {type: string, description: "Why a check-in was ignored, when the configuration applied last has no such heartbeat"}
         received: {type: integer}
         created: {type: integer}
         updated: {type: integer}

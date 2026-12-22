@@ -78,6 +78,7 @@ type Handler struct {
 	txAlerts    TxAlerts
 	checkIns    *prometheus.CounterVec
 	missedTotal *prometheus.CounterVec
+	lapses      prometheus.Counter
 }
 
 // The values of the result label of the request counter.
@@ -94,6 +95,7 @@ func New(logger *slog.Logger, alerts Alerts, sources []Source) *Handler {
 		requests: metrics.NewCounterVec(metrics.IngestRequests), received: metrics.NewCounterVec(metrics.IngestAlerts),
 		unauthorized: metrics.NewCounter(metrics.IngestUnauthorized),
 		checkIns:     metrics.NewCounterVec(metrics.HeartbeatCheckIns), missedTotal: metrics.NewCounterVec(metrics.HeartbeatsMissed),
+		lapses: metrics.NewCounter(metrics.HeartbeatLapses),
 	}
 	router, _ := routing.New(nil, routing.Refs{}) // without a routing block there is nothing to fail
 	h.SetRouter(router)
@@ -110,7 +112,7 @@ func (h *Handler) SetRouter(r *routing.Router) {
 
 // RegisterMetrics registers the handler's metrics on reg.
 func (h *Handler) RegisterMetrics(reg prometheus.Registerer) {
-	reg.MustRegister(h.unmatched, h.requests, h.received, h.unauthorized, h.checkIns, h.missedTotal)
+	reg.MustRegister(h.unmatched, h.requests, h.received, h.unauthorized, h.checkIns, h.missedTotal, h.lapses)
 }
 
 // SetSources replaces the sources that the handler serves. It is safe while
@@ -152,6 +154,8 @@ type response struct {
 	Result  string `json:"result"`
 	AlertID string `json:"alert_id,omitempty"`
 	Status  string `json:"status,omitempty"`
+	// Reason says why a request was ignored, when that is not plain.
+	Reason string `json:"reason,omitempty"`
 }
 
 // The values of response.Result.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -37,6 +38,8 @@ type heartbeats struct {
 	router  *routing.Router
 	sources []ingest.Source
 	reg     *prometheus.Registry
+	// cfg is the configuration the sources come from.
+	cfg config.Config
 }
 
 func (f *heartbeats) clock() time.Time { return f.now }
@@ -59,6 +62,7 @@ func newHeartbeats(t *testing.T) *heartbeats {
 			{Name: "database", Match: map[string]string{"team": "dba"}, Team: "dba", EscalationPolicy: "default"},
 		}},
 	}
+	f.cfg = cfg
 	rows, err := provision.Reconcile(context.Background(), f.pool, cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -73,6 +77,12 @@ func newHeartbeats(t *testing.T) *heartbeats {
 	}
 	f.beats = heartbeat.NewStore(f.pool)
 	f.beats.SetClock(f.clock)
+	// The tests move the clock of the store in jumps. Whether Beacon
+	// watched throughout is judged by Postgres's clock, which barely moves,
+	// so it did unless a test says otherwise (lapse).
+	if err := f.beats.Apply(context.Background(), ingest.Heartbeats(f.sources)); err != nil {
+		t.Fatal(err)
+	}
 	f.handler = f.replica()
 	f.handler.RegisterMetrics(f.reg)
 	f.mux = http.NewServeMux()
@@ -399,7 +409,7 @@ func TestACheckInDuringAFailingMissKeepsItsTimer(t *testing.T) {
 	checkedIn := make(chan error, 1)
 	f.handler.SetHeartbeats(f.beats, &interrupted{Store: f.store, meanwhile: func() {
 		go func() {
-			checkedIn <- f.beats.CheckIn(context.Background(), ingest.Heartbeats(f.sources)[0], nil)
+			checkedIn <- f.beats.CheckIn(context.Background(), f.ids["backup"], nil)
 		}()
 		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 			var waiting int
@@ -491,4 +501,270 @@ func TestMissesThatAlwaysFailStallTheWorker(t *testing.T) {
 	progresstest.StallsWhileWorkFails(t, f.pool, clock, breakIt, repair, func(ctx context.Context, w *progress.Worker) {
 		f.handler.RunHeartbeats(ctx, 2*time.Millisecond, w)
 	})
+}
+
+// process is a replica with files of its own.
+type process struct {
+	f       *heartbeats
+	handler *ingest.Handler
+	beats   *heartbeat.Store
+	mux     *http.ServeMux
+}
+
+// start starts a process now, with these sources, as a replica that runs
+// these files: their rows are reconciled and their heartbeats applied
+// first.
+func (f *heartbeats) start(sources []config.Source) *process {
+	f.t.Helper()
+	cfg := f.cfg
+	cfg.Sources = sources
+	rows, err := provision.Reconcile(context.Background(), f.pool, cfg)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	var running []ingest.Source
+	for _, s := range sources {
+		running = append(running, ingest.Source{ID: rows.IDs[provision.Sources][s.Name], Source: s})
+	}
+	p := &process{f: f, beats: heartbeat.NewStore(f.pool), mux: http.NewServeMux()}
+	p.beats.SetClock(f.clock)
+	if err := p.beats.Apply(context.Background(), ingest.Heartbeats(running)); err != nil {
+		f.t.Fatal(err)
+	}
+	p.handler = ingest.New(slog.New(slog.DiscardHandler), f.store, running)
+	p.handler.SetRouter(f.router)
+	p.handler.SetHeartbeats(p.beats, f.store)
+	p.handler.Register(p.mux)
+	return p
+}
+
+func (p *process) checkIn(source string) result {
+	p.f.t.Helper()
+	mux := p.f.mux
+	defer func() { p.f.mux = mux }()
+	p.f.mux = p.mux
+	return p.f.checkIn(source)
+}
+
+func (p *process) misses() int {
+	p.f.t.Helper()
+	n, err := p.handler.MissHeartbeats(context.Background())
+	if err != nil {
+		p.f.t.Fatalf("MissHeartbeats: %v", err)
+	}
+	return n
+}
+
+// withHeartbeat returns the sources of the fixture with the heartbeat of
+// one changed, and without the ones named in leave.
+func (f *heartbeats) withHeartbeat(name string, interval, grace time.Duration, leave ...string) []config.Source {
+	var out []config.Source
+	for _, s := range f.cfg.Sources {
+		if slices.Contains(leave, s.Name) {
+			continue
+		}
+		if s.Name == name {
+			s.Heartbeat = &config.HeartbeatSource{Interval: config.Duration(interval), Grace: config.Duration(grace)}
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// dueAt returns the timer of a heartbeat.
+func (f *heartbeats) dueAt(source string) time.Time {
+	f.t.Helper()
+	var due time.Time
+	if err := f.pool.QueryRow(context.Background(), `SELECT due_at FROM heartbeats WHERE source_id = $1`, f.ids[source]).Scan(&due); err != nil {
+		f.t.Fatal(err)
+	}
+	return due
+}
+
+// lapse makes it look as if no replica had looked for missed heartbeats
+// for d, by Postgres's clock.
+func (f *heartbeats) lapse(d time.Duration) {
+	f.t.Helper()
+	if _, err := f.pool.Exec(context.Background(), `UPDATE heartbeat_watch SET last_watched_at = now() - $1::interval`, d); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// TestHeartbeatsAfterAnOutage: every replica was down for an hour. The
+// watchdog, whose check-in was expected in that hour, gets its interval and
+// grace from the first look after the outage; the backup, whose check-in
+// was not expected yet, keeps its timer and is missed on time. The lapse is
+// logged and counted.
+func TestHeartbeatsAfterAnOutage(t *testing.T) {
+	f := newHeartbeats(t)
+	f.checkIn("watchdog")
+	f.checkIn("backup")
+	if n := f.after(0); n != 0 {
+		t.Fatalf("%d missed at once", n)
+	}
+	backupDue := f.dueAt("backup")
+
+	f.now = f.now.Add(time.Hour)
+	f.lapse(time.Hour)
+	if n := f.after(0); n != 0 {
+		t.Errorf("%d heartbeats missed at the first look after the outage, want none", n)
+	}
+	if got, want := f.dueAt("watchdog"), f.now.Add(6*time.Minute); !got.Equal(want) {
+		t.Errorf("the watchdog is due at %s, want its interval and grace after the outage, %s", got, want)
+	}
+	if got := f.dueAt("backup"); !got.Equal(backupDue) {
+		t.Errorf("the backup is due at %s, want %s as before: its check-in was not expected during the outage", got, backupDue)
+	}
+	metricstest.Expect(t, metricstest.Values(t, f.reg), map[string]float64{`beacon_heartbeat_watch_lapses_total`: 1})
+	if n := f.after(6*time.Minute - time.Second); n != 0 {
+		t.Errorf("%d missed before the watchdog had its interval and grace", n)
+	}
+	if n := f.after(time.Second); n != 1 || len(f.alertsOf("watchdog")) != 1 {
+		t.Errorf("%d missed once the watchdog had its interval and grace, want the watchdog", n)
+	}
+	f.now = backupDue.Add(-time.Second)
+	if n := f.after(0); n != 0 || len(f.alertsOf("backup")) != 0 {
+		t.Error("the backup was missed early")
+	}
+	if n := f.after(time.Second); n != 1 || len(f.alertsOf("backup")) != 1 {
+		t.Errorf("%d missed when the backup was due, want the backup", n)
+	}
+	metricstest.Expect(t, metricstest.Values(t, f.reg), map[string]float64{`beacon_heartbeat_watch_lapses_total`: 1})
+}
+
+// TestClocksThatDisagreeDoNotMuteHeartbeats: two replicas whose clocks are a
+// minute apart look in turn. Neither takes the other's look for a lapse, so
+// an overdue heartbeat is missed and not given more time at every look.
+func TestClocksThatDisagreeDoNotMuteHeartbeats(t *testing.T) {
+	f := newHeartbeats(t)
+	f.checkIn("watchdog")
+	ahead := f.start(f.cfg.Sources)
+	behind := f.start(f.cfg.Sources)
+	behind.beats.SetClock(func() time.Time { return f.now.Add(-time.Minute) })
+	f.now = f.now.Add(5 * time.Minute)
+	missed := 0
+	for range 3 * 60 {
+		f.now = f.now.Add(time.Second)
+		missed += behind.misses() + ahead.misses()
+	}
+	if missed != 1 || len(f.alertsOf("watchdog")) != 1 {
+		t.Errorf("%d missed, want the watchdog", missed)
+	}
+}
+
+// TestAReloadKeepsTheTimeAnOutageGave: after an outage gave the watchdog its
+// interval and grace again, a reload changes its window. The wait still
+// counts from the end of the outage, by the new window.
+func TestAReloadKeepsTheTimeAnOutageGave(t *testing.T) {
+	f := newHeartbeats(t)
+	f.checkIn("watchdog")
+	f.now = f.now.Add(time.Hour)
+	f.lapse(time.Hour)
+	f.after(0)
+	back := f.now
+	sources := f.withHeartbeat("watchdog", 10*time.Minute, time.Minute)
+	reloaded := f.start(sources)
+	if got, want := f.dueAt("watchdog"), back.Add(11*time.Minute); !got.Equal(want) {
+		t.Errorf("after the reload the watchdog is due at %s, want the new window from the end of the outage, %s", got, want)
+	}
+	if n := reloaded.misses(); n != 0 {
+		t.Errorf("%d missed right after the reload, want none", n)
+	}
+}
+
+// TestARollingRestartDelaysNothing: two replicas are replaced one after the
+// other while the watchdog waits for its next check-in. A replica that has
+// just started judges at once, so the watchdog is missed at the moment it
+// is due, which comes after the last restart.
+func TestARollingRestartDelaysNothing(t *testing.T) {
+	f := newHeartbeats(t)
+	replicas := []*process{f.start(f.cfg.Sources), f.start(f.cfg.Sources)}
+	replicas[0].checkIn("watchdog")
+	due := f.dueAt("watchdog")
+	restarts := map[time.Duration]int{2 * time.Minute: 0, 3 * time.Minute: 1}
+	missed := false
+	for elapsed := time.Duration(0); elapsed <= 7*time.Minute && !missed; elapsed += 5 * time.Second {
+		f.now = due.Add(-6*time.Minute + elapsed)
+		if i, ok := restarts[elapsed]; ok {
+			replicas[i] = f.start(f.cfg.Sources)
+		}
+		for _, p := range replicas {
+			if p.misses() > 0 {
+				missed = true
+				if !f.now.Equal(due) {
+					t.Errorf("the watchdog was missed at %s, want %s when it was due", f.now, due)
+				}
+			}
+		}
+	}
+	if !missed {
+		t.Error("the watchdog was never missed")
+	}
+}
+
+// TestHeartbeatsDuringARollout: a rollout changes the interval of the
+// backup and removes the watchdog. The old replica keeps running beside the
+// new one, and takes check-ins for both. Each is judged by the files that
+// were applied last: the backup by its new interval, and the watchdog not
+// at all.
+func TestHeartbeatsDuringARollout(t *testing.T) {
+	f := newHeartbeats(t)
+	old := f.start(f.cfg.Sources)
+	old.checkIn("backup")
+	old.checkIn("watchdog")
+	next := f.start(f.withHeartbeat("backup", 48*time.Hour, 2*time.Hour, "watchdog"))
+
+	// The old replica takes the next check-ins. It would expect the backup
+	// a day later, and the watchdog five minutes later.
+	f.now = f.now.Add(time.Hour)
+	old.checkIn("backup")
+	if res := old.checkIn("watchdog"); res.body["result"] != "ignored" || res.body["reason"] != "not a heartbeat in the configuration applied last" {
+		t.Errorf("a check-in of the removed watchdog = %v, want it ignored with the reason", res.body)
+	}
+	f.now = f.now.Add(27 * time.Hour)
+	for name, p := range map[string]*process{"old": old, "new": next} {
+		if n := p.misses(); n != 0 {
+			t.Errorf("the %s replica missed %d heartbeats, want none", name, n)
+		}
+	}
+	f.now = f.now.Add(23 * time.Hour)
+	if n := old.misses() + next.misses(); n != 1 || len(f.alertsOf("backup")) != 1 {
+		t.Fatalf("%d missed after the new interval and grace, want the backup", n)
+	}
+	if len(f.alertsOf("watchdog")) != 0 {
+		t.Error("the watchdog, which the rollout removed, was missed")
+	}
+	if got := f.timeline(f.alertsOf("backup")[0].ID); !strings.Contains(got, `"grace":"2h","interval":"2d"`) {
+		t.Errorf("timeline:\n%s\nwant the miss judged by the new interval", got)
+	}
+}
+
+// TestAStaleCheckInIsNotRemembered: the watchdog leaves the files, the old
+// replica still takes a check-in for it, and the watchdog returns much
+// later. It waits for its first check-in like a new heartbeat, rather than
+// being missed at once by the check-in that the old replica took.
+func TestAStaleCheckInIsNotRemembered(t *testing.T) {
+	f := newHeartbeats(t)
+	old := f.start(f.cfg.Sources)
+	old.checkIn("watchdog")
+	f.start(f.withHeartbeat("backup", 24*time.Hour, 2*time.Hour, "watchdog"))
+	f.now = f.now.Add(time.Minute)
+	if res := old.checkIn("watchdog"); res.body["result"] != "ignored" {
+		t.Errorf("a check-in of the removed watchdog = %v, want it ignored", res.body)
+	}
+	var rows int
+	if err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM heartbeats WHERE source_id = $1`, f.ids["watchdog"]).Scan(&rows); err != nil || rows != 0 {
+		t.Errorf("%d rows for the removed watchdog, %v; want none", rows, err)
+	}
+
+	f.now = f.now.Add(time.Hour)
+	back := f.start(f.cfg.Sources)
+	if n := back.misses() + old.misses(); n != 0 {
+		t.Errorf("%d missed when the watchdog returned, want none before its first check-in", n)
+	}
+	back.checkIn("watchdog")
+	f.now = f.now.Add(6 * time.Minute)
+	if n := back.misses(); n != 1 {
+		t.Errorf("%d missed after the first check-in since the return, want the watchdog", n)
+	}
 }

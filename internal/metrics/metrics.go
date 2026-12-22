@@ -139,6 +139,7 @@ const (
 	RoutingUnmatched   = "beacon_routing_unmatched_alerts_total"
 	HeartbeatCheckIns  = "beacon_heartbeat_check_ins_total"
 	HeartbeatsMissed   = "beacon_heartbeats_missed_total"
+	HeartbeatLapses    = "beacon_heartbeat_watch_lapses_total"
 
 	NotificationAttempts     = "beacon_notification_attempts_total"
 	NotificationsFailed      = "beacon_notifications_failed_total"
@@ -225,6 +226,10 @@ var catalog = []Def{
 	{
 		Name: HeartbeatsMissed, Type: Counter, Scope: Replica, Group: GroupIngest, Labels: []string{"source"},
 		Help: "Times a heartbeat source did not check in within its interval and grace, and an alert was opened for it.",
+	},
+	{
+		Name: HeartbeatLapses, Type: Counter, Scope: Replica, Group: GroupIngest,
+		Help: "Times this replica found that no replica had looked for missed heartbeats for 15 seconds, because Beacon was down or could not reach Postgres, and gave the heartbeats whose check-in was expected by then their interval and grace again.",
 	},
 
 	{

@@ -3,6 +3,7 @@ package ingest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -41,6 +42,10 @@ const (
 	resultIgnored   = "ignored"
 )
 
+// reasonNotWatched is why a check-in that a replica with older files took is
+// ignored.
+const reasonNotWatched = "not a heartbeat in the configuration applied last"
+
 // TxAlerts is what heartbeats need from the alert store: to open and resolve
 // an alert in the transaction that changes the heartbeat.
 type TxAlerts interface {
@@ -52,6 +57,11 @@ type TxAlerts interface {
 // Call it before the handler is used.
 func (h *Handler) SetHeartbeats(store *heartbeat.Store, alerts TxAlerts) {
 	h.heartbeats, h.txAlerts = store, alerts
+	store.OnLapse(func() {
+		h.lapses.Inc()
+		h.logger.Warn("no replica looked for missed heartbeats for a while: heartbeats whose check-in was expected get their interval and grace again",
+			slog.Duration("lapse", heartbeat.WatchLapse))
+	})
 }
 
 func (s Source) heartbeat() heartbeat.Heartbeat {
@@ -80,7 +90,7 @@ func (h *Handler) serveHeartbeat(w http.ResponseWriter, r *http.Request, src Sou
 		return
 	}
 	res := response{Result: resultCheckedIn}
-	err := h.heartbeats.CheckIn(ctx, src.heartbeat(), func(ctx context.Context, tx pgx.Tx, rec heartbeat.Recovery) error {
+	err := h.heartbeats.CheckIn(ctx, src.ID, func(ctx context.Context, tx pgx.Tx, rec heartbeat.Recovery) error {
 		err := alert.AppendEvent(ctx, tx, &alert.Event{AlertID: rec.AlertID, GroupID: rec.GroupID, Type: EventHeartbeatRecovered,
 			Actor: alert.Source(src.ID), OccurredAt: rec.CheckedInAt, Data: map[string]any{"last_check_in_at": stamp(rec.LastCheckIn)}})
 		if err != nil {
@@ -97,6 +107,14 @@ func (h *Handler) serveHeartbeat(w http.ResponseWriter, r *http.Request, src Sou
 		}
 		return nil
 	})
+	if errors.Is(err, heartbeat.ErrNotWatched) {
+		// This replica runs older files than were applied last, which no
+		// longer have the source as a heartbeat. Retrying would not help.
+		h.requested(src, resultIgnored)
+		h.logger.WarnContext(ctx, "check-in ignored: the configuration applied last has no such heartbeat", slog.String("source", src.Name))
+		h.write(w, r, http.StatusOK, response{Result: resultIgnored, Reason: reasonNotWatched})
+		return
+	}
 	if err != nil {
 		h.failed(w, r, src, err)
 		return
@@ -154,8 +172,9 @@ func (h *Handler) missHeartbeats(ctx context.Context, worker *progress.Worker) (
 
 // missed opens the alert of a heartbeat that did not check in.
 func (h *Handler) missed(ctx context.Context, tx pgx.Tx, src Source, m heartbeat.Miss) (alertID string, err error) {
-	hb := src.Heartbeat
-	due := m.LastCheckIn.Add(time.Duration(hb.Interval) + time.Duration(hb.Grace))
+	// What the miss was judged by is that of the configuration applied
+	// last, which may not be this process's during a rollout.
+	interval, grace, due := config.Duration(m.Interval), config.Duration(m.Grace), m.DueAt
 	firing, matched := h.firing(src, delivery{
 		Fingerprint: heartbeatFingerprint,
 		// The name keeps heartbeats apart when alerts are grouped by name,
@@ -165,7 +184,7 @@ func (h *Handler) missed(ctx context.Context, tx pgx.Tx, src Source, m heartbeat
 		Annotations: map[string]string{
 			"summary": fmt.Sprintf("%s has not checked in since %s", src.Name, stamp(m.LastCheckIn)),
 			"description": fmt.Sprintf("A check-in is expected every %s, with %s of grace. The alert resolves itself at the next one.",
-				hb.Interval, hb.Grace),
+				interval, grace),
 		},
 		StartsAt: due,
 	})
@@ -174,7 +193,7 @@ func (h *Handler) missed(ctx context.Context, tx pgx.Tx, src Source, m heartbeat
 		return "", fmt.Errorf("open the alert of heartbeat %s: %w", src.Name, err)
 	}
 	err = alert.AppendEvent(ctx, tx, &alert.Event{AlertID: a.ID, GroupID: a.GroupID, Type: EventHeartbeatMissed, Actor: alert.System(), OccurredAt: a.LastReceivedAt,
-		Data: map[string]any{"last_check_in_at": stamp(m.LastCheckIn), "due_at": stamp(due), "interval": hb.Interval.String(), "grace": hb.Grace.String()}})
+		Data: map[string]any{"last_check_in_at": stamp(m.LastCheckIn), "due_at": stamp(due), "interval": interval.String(), "grace": grace.String()}})
 	if err != nil {
 		return "", err
 	}
