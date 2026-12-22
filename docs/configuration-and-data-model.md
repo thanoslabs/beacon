@@ -172,7 +172,7 @@ The first version of this design listed the identity provider client under proce
 
 ### Dead man's switch
 
-`dead_mans_switch` (`url`, a secret reference, and `interval`) is one group of settings like `auth`, and is not copied into the database. Nothing about it is stored: whether a replica is healthy is a fact about that process. [[dead-mans-switch]] describes it.
+`dead_mans_switch` (`url`, a secret reference, and `interval`) is one group of settings like `auth`, and is not copied into the database. Whether each replica is healthy is kept in `replica_health`, so that the switch reflects all of them. [[dead-mans-switch]] describes it.
 
 ### Calendar feeds
 
@@ -471,6 +471,8 @@ A unique index on (`source_id`, `fingerprint`) for rows whose status is not `res
 | `actor_provider`, `actor_external_id` | `text` | Nullable, set together. The chat account of a person who acted from Slack or Discord, in the same form as `user_identities`. `actor_id` stays null until that account is linked to a user. |
 | `occurred_at` | `timestamptz` | |
 | `data` | `jsonb` | Details specific to the type |
+
+**`replica_health`**: `replica` (primary key: the host name, the listen address and a random part for the life of the process), `healthy`, `reason`, `seen_at` (Postgres's time, so that replicas whose clocks disagree agree on what is recent). Each replica that pings the dead man's switch writes its row every ten seconds, and pings only while no other recent row is unhealthy. A row that has not been written for a minute is a replica that has stopped or cannot reach Postgres; it gets no traffic and claims no work, so it does not count, and it is deleted after three minutes. A replica that stops cleanly deletes its own. Added with issue 148; until then each replica pinged for itself alone. [[dead-mans-switch]] describes the rules.
 
 **`heartbeats`**: `source_id` (primary key), `last_check_in_at`, `due_at`, `missed_alert_id`. One row per heartbeat source that has checked in; before the first check-in there is none, which is why such a heartbeat is never missed. `due_at` is the timer, claimed with `SELECT ... FOR UPDATE SKIP LOCKED` in the transaction that opens the alert, like the timers of groups and escalations. It is null exactly while the heartbeat is missed, when `missed_alert_id` names the alert. A row is deleted when its source leaves the configuration, unless the heartbeat is missed at that moment: that row stays, so that the next check-in resolves the alert if the source returns.
 

@@ -24,14 +24,23 @@ Without the block nothing is sent. It is in one file at most, and a reload appli
 
 ## When Beacon pings
 
-A replica sends a `GET` request every `interval` while it is healthy, which means both of these:
+A replica sends a `GET` request every `interval` while it is healthy, and while every other replica is too. Healthy means both of these:
 
 - **Postgres answers it.**
 - **Its background work gets on.** That is delivering notifications, notifying about groups, running escalation steps, looking for missed heartbeats, ending snoozes and handing over schedules. None of them hangs, and none has failed for more than two minutes without completing anything.
 
 A replica that is not healthy sends nothing, logs `not pinging the dead man's switch` with the reason, and starts again within seconds of recovering.
 
-**Every replica pings for itself.** The switch stays quiet while at least one healthy replica is running, and no replica has to know about the others.
+### With several replicas
+
+**Every replica pings for itself, and only while all of them are healthy.** Each replica says in Postgres every ten seconds whether it is healthy. When one is not, the others stop pinging too, and log `not pinging the dead man's switch: another replica is not healthy` with its name and its reason. So the switch goes quiet when any one replica cannot deliver, not only when all of them cannot, and the pings start again within seconds of its recovery.
+
+- **A replica that stops cleanly**, as in a rollout or a scale-down, says so on its way out, and holds back nobody.
+- **A replica that is starting** tells the others nothing until it is healthy, or until 30 seconds have passed, so a rollout does not silence the switch while new replicas wait for their workers' first pass.
+- **A replica that has said nothing for a minute** no longer counts, even if it said last that it was unhealthy: it was killed, its machine is gone, or it cannot reach Postgres. Such a replica gets no traffic and claims no work, so it loses no alert, and the others go on pinging. They log `replicas have not said for a minute whether they are healthy, and are taken to have stopped` with its name, and its record is removed after three minutes. A replica that is up and cannot reach Postgres fails its readiness probe, and the replicas that can reach it still page.
+- **A replica is known by its host name, the address it listens on and a random part** that it keeps until the process ends, because replicas can share a host name (Compose's `hostname` with several replicas). The log names it that way. A process that crashes and restarts in the same container therefore comes back under a new name, and its old row stays until it is stale or removed: an unhealthy one holds back the pings for at most a minute, and a crash loop leaves one row per restart for three minutes.
+
+The pings of all healthy replicas count as one: the outside service hears from whichever pings first.
 
 Any `2xx` answer is a success. Redirects are not followed. A ping that fails is tried again after 30 seconds, or after the interval if that is shorter.
 
@@ -40,9 +49,8 @@ Any `2xx` answer is a success. Redirects are not followed. A ping that fails is 
 - **That messages arrive.** Beacon is healthy while Slack refuses its token. Watch deliveries with the rules in [[metrics#Alerting on Beacon itself]]. They need a Prometheus that works, with a route to people that does not go through Beacon.
 - **That every alert gets through.** When one group always fails and others succeed, Beacon is healthy. The log has an error for each attempt, with the identifier of the group or of the notification, or the name of the heartbeat. Snoozes and schedule handoffs are different: one that always fails holds up those behind it, so the replica is then not healthy.
 - **That the work it completed paged anyone.** A group that resolved before its first notification needs no page. It counts as completed work all the same, and clears the failures before it.
-- **That one notification is lost, with several replicas.** Each replica counts only the failures it saw itself, and the replicas share the attempts of a delivery. A notification that keeps failing inside Beacon may therefore stop the pings late, or not at all. `BeaconNotificationsGivenUp` ([[metrics#Alerting on Beacon itself]]) reports the loss, if your Prometheus works.
+- **That one notification is lost, with several replicas.** Each replica counts only the failures it saw itself, and the replicas share the attempts of a delivery. A notification that keeps failing inside Beacon may therefore stop the pings late, or not at all. `BeaconNotificationsGivenUp` ([[metrics#Alerting on Beacon itself]]) reports the loss, if your Prometheus works. A replica whose deliveries all keep failing does stop every replica's pings.
 - **That alerts come in.** A Prometheus that has stopped sends nothing, and Beacon is healthy. Watch it with a heartbeat ([[heartbeats]]).
-- **That one replica of several is broken**, as long as another is healthy.
 
 ## Healthchecks.io
 
