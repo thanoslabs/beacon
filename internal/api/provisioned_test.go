@@ -188,6 +188,8 @@ func TestProvisionedObjectsAreReadable(t *testing.T) {
 			`"group_by":["alertname","cluster"],"group_wait":"10s","group_interval":"1m"}],"provisioned":true}`},
 		{"/api/v1/inhibition-rules", `{"inhibition_rules":[{"name":"host-down","source":{"match":{"alertname":"HostDown"},"match_re":{}},` +
 			`"target":{"match":{},"match_re":{"alertname":"Disk.*"}},"equal":["host"],"provisioned":true}]}`},
+		{"/api/v1/inhibition-rules/host-down", `{"name":"host-down","source":{"match":{"alertname":"HostDown"},"match_re":{}},` +
+			`"target":{"match":{},"match_re":{"alertname":"Disk.*"}},"equal":["host"],"provisioned":true}`},
 	}
 	for _, tt := range tests {
 		if code, _, raw := f.get(access.RoleMember, tt.path); code != http.StatusOK || raw != tt.want {

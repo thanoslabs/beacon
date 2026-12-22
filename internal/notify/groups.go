@@ -145,6 +145,22 @@ type held struct {
 	inhibition  *inhibit.Inhibition
 }
 
+// Quiet returns the identifiers of the alerts of alerts that a silence, a
+// maintenance window or an inhibition keeps quiet now. It is the question
+// an escalation step asks before it pages (waitForQuiet), so the API asks
+// it too: an alert that the next step would wait for is not paging.
+func (p *Pipeline) Quiet(ctx context.Context, alerts []alert.Alert) (map[string]bool, error) {
+	found, err := p.quiet(ctx, p.db, alerts, p.now())
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(found))
+	for id := range found {
+		out[id] = true
+	}
+	return out, nil
+}
+
 // quiet returns, for each alert that something keeps quiet, what does. It
 // reads through q, which may be a transaction.
 func (p *Pipeline) quiet(ctx context.Context, q silence.Querier, alerts []alert.Alert, at time.Time) (map[string]held, error) {

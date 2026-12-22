@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -282,11 +283,132 @@ func TestSearchIsBounded(t *testing.T) {
 		}
 	}
 
-	// Out of time: what the database could not answer is left out, and the
-	// answer says so; what the configuration defines is still answered.
-	f.handler.SetTimeout(time.Nanosecond)
+	if _, got := f.search(f.member, q("nothing-has-this")); !strings.Contains(got.raw, `"results":[]`) {
+		t.Errorf("a search that finds nothing = %s, want an empty list", got.raw)
+	}
+	if code, got := f.search(f.member, q("disk\x00full")); code != http.StatusBadRequest || got.Field != "q" {
+		t.Errorf("search with a NUL = %d %s, want 400 naming q", code, got.raw)
+	}
+}
+
+// TestSearchTakesBackslashAsItIs: a backslash is the escape of ILIKE, and
+// search takes it as a character like % and _.
+func TestSearchTakesBackslashAsItIs(t *testing.T) {
+	f := newFixture(t)
+	f.fire("BackupFailed", "files1", map[string]string{"summary": `Writing C:\backups\nightly failed`})
+	f.fire("BackupSlow", "files2", map[string]string{"summary": "Writing C:/backups/nightly is slow"})
+	for _, tt := range []struct{ query, want string }{
+		{`\`, "alert:BackupFailed"},
+		{`C:\backups`, "alert:BackupFailed"},
+		{`\%`, ""},
+		{`backups`, "alert:BackupSlow, alert:BackupFailed"},
+	} {
+		if code, got := f.search(f.member, q(tt.query)); code != http.StatusOK || found(got) != tt.want {
+			t.Errorf("search %q = %d %s, want %s", tt.query, code, found(got), tt.want)
+		}
+	}
+}
+
+// hold takes an exclusive lock on table until the test ends: every read of
+// it waits, as behind a slow scan.
+func (f *fixture) hold(table string) {
+	f.t.Helper()
+	tx, err := f.pool.Begin(context.Background())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
+	if _, err := tx.Exec(context.Background(), "LOCK TABLE "+table+" IN ACCESS EXCLUSIVE MODE"); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// running counts the statements of other sessions that are still running
+// and read the notes the way search does.
+func (f *fixture) running() int {
+	f.t.Helper()
+	var n int
+	err := f.pool.QueryRow(context.Background(), `SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND pid <> pg_backend_pid() AND state = 'active' AND query LIKE '%FROM alert_notes n%'`).Scan(&n)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return n
+}
+
+// TestASlowKindIsLeftOutAndStopped: a kind that runs out of time is left
+// out, the others are answered all the same, and Postgres stops the
+// statement rather than work on for nobody.
+func TestASlowKindIsLeftOutAndStopped(t *testing.T) {
+	f := newFixture(t)
+	f.fire("PlatformDown", "lb1", nil)
+	f.hold("alert_notes")
+	f.handler.SetTimeout(300 * time.Millisecond)
+
+	began := time.Now()
 	code, got := f.search(f.member, q("platform"))
-	if code != http.StatusOK || got.Complete || found(got) != "team:Platform Engineering, schedule:platform-primary, escalation_policy:platform-default, routing_rule:databases" {
-		t.Errorf("search out of time = %d %s, want the configuration and complete false", code, got.raw)
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("the search took %v, past its timeout", took)
+	}
+	want := "alert:PlatformDown, team:Platform Engineering, schedule:platform-primary, escalation_policy:platform-default, routing_rule:databases"
+	if code != http.StatusOK || got.Complete || found(got) != want {
+		t.Errorf("search with the notes held = %d complete %v\n  %s\nwant\n  %s", code, got.Complete, found(got), want)
+	}
+	if n := f.running(); n != 0 {
+		t.Errorf("%d searches of the notes still run in Postgres after the answer", n)
+	}
+}
+
+// records keeps the levels of what is logged.
+type records struct {
+	mu     sync.Mutex
+	levels []slog.Level
+}
+
+func (r *records) Enabled(context.Context, slog.Level) bool { return true }
+func (r *records) Handle(_ context.Context, rec slog.Record) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.levels = append(r.levels, rec.Level)
+	return nil
+}
+func (r *records) WithAttrs([]slog.Attr) slog.Handler { return r }
+func (r *records) WithGroup(string) slog.Handler      { return r }
+
+// TestAClientThatLeavesIsNoFailure: a search whose client goes away while
+// Postgres works is neither answered 500 nor logged as an error.
+func TestAClientThatLeavesIsNoFailure(t *testing.T) {
+	f := newFixture(t)
+	logged := &records{}
+	h := search.NewHandler(slog.New(logged), f.pool, f.alerts, maintenance.NewStore(f.pool))
+	f.hold("alert_notes")
+
+	ctx, cancel := context.WithCancel(access.WithPrincipal(context.Background(), f.member))
+	defer cancel()
+	rec := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.Routes()[0].Handler.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, "GET", search.Path+"?"+q("platform"), nil))
+	}()
+	// The client leaves once the search of the notes waits in Postgres.
+	for f.running() == 0 {
+		select {
+		case <-done:
+			t.Fatalf("the search ended before it read the notes: %d %s", rec.Code, rec.Body)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel()
+	<-done
+	if rec.Code == http.StatusInternalServerError || rec.Code != 499 {
+		t.Errorf("a search whose client left = %d %s, want 499", rec.Code, rec.Body)
+	}
+	logged.mu.Lock()
+	defer logged.mu.Unlock()
+	for _, level := range logged.levels {
+		if level >= slog.LevelWarn {
+			t.Errorf("a search whose client left logged at %v", level)
+		}
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/thanoslabs/beacon/internal/api"
 )
@@ -199,7 +200,7 @@ func (s *Spec) deref(node map[string]any) map[string]any {
 // that uses another is refused: it would promise a check nobody makes.
 var known = map[string]bool{
 	"type": true, "nullable": true, "enum": true, "properties": true, "required": true, "additionalProperties": true, "items": true,
-	"format": true, "description": true, "minimum": true, "maximum": true, "default": true,
+	"format": true, "description": true, "minimum": true, "maximum": true, "default": true, "minLength": true, "maxLength": true,
 }
 
 func (s *Spec) validate(schema map[string]any, value any, at string) error {
@@ -282,6 +283,13 @@ func (s *Spec) validate(schema map[string]any, value any, at string) error {
 		str, ok := value.(string)
 		if !ok {
 			return fmt.Errorf("%s: is %T, want a string", at, value)
+		}
+		length := float64(utf8.RuneCountInString(str))
+		if least, ok := schema["minLength"].(float64); ok && length < least {
+			return fmt.Errorf("%s: %q is shorter than %v characters", at, str, least)
+		}
+		if most, ok := schema["maxLength"].(float64); ok && length > most {
+			return fmt.Errorf("%s: %q is longer than %v characters", at, str, most)
 		}
 		if schema["format"] == "date-time" {
 			t, err := time.Parse(time.RFC3339, str)

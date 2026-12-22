@@ -69,7 +69,7 @@ func (h *Provisioned) Routes() []access.Route {
 		get(IntegrationsPath, h.integrations), get(IntegrationsPath+"/{name}", h.integrations),
 		get(PoliciesPath, h.policies), get(PoliciesPath+"/{name}", h.policies),
 		get(RoutingPath, h.routing),
-		get(InhibitionPath, h.inhibitionRules),
+		get(InhibitionPath, h.inhibitionRules), get(InhibitionPath+"/{name}", h.inhibitionRules),
 		get(TeamsPath, h.teams), get(TeamsPath+"/{name}", h.teams),
 		get(UsersPath, h.users),
 	}

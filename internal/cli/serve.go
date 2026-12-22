@@ -244,6 +244,8 @@ func runServe(ctx context.Context, e env, args []string) error {
 	prov.silences.SetAlerts(alerts)
 	prov.alertsAPI.SetMaintenance(windows)
 	prov.alertsAPI.SetInhibitions(inhibitor)
+	// An alert that the next escalation step would wait for is not paging.
+	prov.alertsAPI.SetQuiet(pipeline)
 	prov.silences.SetMarker(prov.alertsAPI)
 	prov.ingest.SetHeartbeats(prov.heartbeats, alerts)
 	prov.registerMetrics(registry)

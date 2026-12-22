@@ -26,9 +26,10 @@ func LikePattern(text string) string {
 //
 // The scan follows the index of List and stops at limit matches, so a word
 // that many alerts have is answered at once. A word that none has reads
-// the whole table, which ctx bounds.
-func (s *Store) Search(ctx context.Context, text string, limit int) ([]View, error) {
-	rows, err := s.db.Query(ctx, `SELECT `+viewColumns+viewFrom+`
+// the whole table, which the caller bounds: it reads through q, a
+// transaction with a statement timeout (postgres.ReadBounded).
+func (s *Store) Search(ctx context.Context, q Querier, text string, limit int) ([]View, error) {
+	rows, err := q.Query(ctx, `SELECT `+viewColumns+viewFrom+`
 		WHERE s.name ILIKE $1
 			OR EXISTS (SELECT 1 FROM jsonb_each_text(a.labels) l WHERE l.key ILIKE $1 OR l.value ILIKE $1)
 			OR EXISTS (SELECT 1 FROM jsonb_each_text(a.annotations) n WHERE n.value ILIKE $1)
@@ -59,9 +60,10 @@ type NoteHit struct {
 
 // SearchNotes returns at most limit notes whose text has text in it, in
 // any case, newest first. A deleted note is never found: what it said is
-// kept only on the timeline, for whoever reads that alert's timeline.
-func (s *Store) SearchNotes(ctx context.Context, text string, limit int) ([]NoteHit, error) {
-	rows, err := s.db.Query(ctx, `
+// kept only on the timeline, for whoever reads that alert's timeline. It
+// reads through q, like Search.
+func (s *Store) SearchNotes(ctx context.Context, q Querier, text string, limit int) ([]NoteHit, error) {
+	rows, err := q.Query(ctx, `
 		SELECT n.id::text, a.id::text, COALESCE(a.labels->>'alertname', ''), n.body, n.author_name, n.created_at
 		FROM alert_notes n
 		JOIN alerts a ON a.id = COALESCE(n.alert_id,

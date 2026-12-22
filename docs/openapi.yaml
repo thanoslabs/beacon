@@ -307,7 +307,7 @@ paths:
         - {name: service, in: query, schema: {type: string}}
         - {name: source, in: query, description: The name of a source, schema: {type: string}}
         - {name: group, in: query, description: The identifier of an alert group, schema: {type: string, format: uuid}}
-        - {name: paging, in: query, description: "true for the alerts that Beacon is paging someone about with nobody responding yet, false for the others", schema: {type: boolean}}
+        - {name: paging, in: query, description: "true for the alerts that Beacon is paging someone about with nobody responding yet (paging), false for the others", schema: {type: boolean}}
         - {$ref: "#/components/parameters/limit"}
         - {$ref: "#/components/parameters/cursor"}
       responses:
@@ -374,6 +374,20 @@ paths:
       parameters: [{$ref: "#/components/parameters/id"}]
       responses:
         "200": {description: The group, content: {application/json: {schema: {$ref: "#/components/schemas/AlertGroup"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/mood:
+    get:
+      tags: [alerts]
+      summary: "How Beacon feels about the alerts: the face of the web interface"
+      description: >-
+        asleep when no alert is open; alarmed while an alert is paging (Beacon is paging someone about it and nobody
+        has responded yet); calm otherwise. It is what GET /api/v1/alerts answers with status=open and paging=true,
+        in one request.
+      x-beacon-access: member
+      responses:
+        "200":
+          description: The mood
+          content: {application/json: {schema: {type: object, additionalProperties: false, required: [mood], properties: {mood: {$ref: "#/components/schemas/Mood"}}}}}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/alert-groups/{id}/acknowledge:
     post:
@@ -542,6 +556,15 @@ paths:
           description: The inhibition rules of the configuration
           content: {application/json: {schema: {type: object, additionalProperties: false, required: [inhibition_rules], properties: {inhibition_rules: {type: array, items: {$ref: "#/components/schemas/InhibitionRule"}}}}}}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/inhibition-rules/{name}:
+    get:
+      tags: [configuration]
+      summary: Read one inhibition rule
+      x-beacon-access: member
+      parameters: [{$ref: "#/components/parameters/name"}]
+      responses:
+        "200": {description: The inhibition rule, content: {application/json: {schema: {$ref: "#/components/schemas/InhibitionRule"}}}}
+        default: {$ref: "#/components/responses/Error"}
   /api/v1/teams:
     get:
       tags: [configuration]
@@ -596,10 +619,11 @@ paths:
         inhibition rules, sources and integrations. It answers only what other routes answer a member, the same to
         an admin, and never a credential. At most limit results of each kind are answered, in the order of the
         kinds; alerts and notes newest first, the others best match first. The reads are bounded in time: a kind
-        that could not be read in time is left out, and complete is false.
+        that could not be read in time is left out, and complete is false. A request without q, with more than 200
+        characters, or with the character NUL is refused with 400.
       x-beacon-access: member
       parameters:
-        - {name: q, in: query, required: true, description: "What to find: 1 to 200 characters", schema: {type: string}}
+        - {name: q, in: query, required: true, description: "What to find: 1 to 200 characters, without the character NUL. Spaces around it are ignored.", schema: {type: string, minLength: 1, maxLength: 200}}
         - {name: limit, in: query, description: "The most results of each kind: 1 to 20, 5 when absent", schema: {type: integer, minimum: 1, maximum: 20}}
       responses:
         "200":
@@ -1010,6 +1034,10 @@ components:
       properties:
         match: {$ref: "#/components/schemas/Labels"}
         match_re: {$ref: "#/components/schemas/Labels"}
+    Mood:
+      type: string
+      enum: [asleep, calm, alarmed]
+      description: "asleep when no alert is open; alarmed while an alert is paging; calm otherwise"
     SearchResult:
       type: object
       additionalProperties: false
@@ -1021,7 +1049,7 @@ components:
         detail: {type: string, nullable: true}
         alert_id: {type: string, nullable: true, description: "The alert whose page shows the result: the alert itself, or the alert a note is on"}
         status: {type: string, enum: [firing, acknowledged, snoozed, resolved], nullable: true, description: "The state of an alert"}
-        team: {type: string, nullable: true, description: "The team of a schedule or a routing rule, or the first team of a user"}
+        team: {type: string, nullable: true, description: "The team that routing gave an alert, the team of a schedule or a routing rule, or the first team of a user by name; null for every other kind and when there is none"}
     Me:
       type: object
       additionalProperties: false
@@ -1134,7 +1162,7 @@ components:
             rule: {type: string, description: The name of the inhibition rule}
         paging:
           type: boolean
-          description: "Whether Beacon is paging someone about the alert and nobody has responded yet: the alert is firing, and its group's escalation has run a step and is waiting for the next or has run them all. False once someone acknowledges or snoozes it, and for an alert that joined a group whose escalation someone had already stopped."
+          description: "Whether Beacon is paging someone about the alert and nobody has responded yet: the alert is firing, and its group's escalation has run a step and is waiting for the next or has run them all. False once someone acknowledges or snoozes it, for an alert that joined a group whose escalation someone had already stopped, while a silence, a maintenance window or an inhibition keeps it quiet (its next step would wait), and between a snooze running out and the first step of the new start."
     AlertGroup:
       type: object
       additionalProperties: false

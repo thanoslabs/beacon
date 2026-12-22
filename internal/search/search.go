@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -32,6 +33,8 @@ import (
 	"github.com/thanoslabs/beacon/internal/api"
 	"github.com/thanoslabs/beacon/internal/config"
 	"github.com/thanoslabs/beacon/internal/maintenance"
+	"github.com/thanoslabs/beacon/internal/postgres"
+	"github.com/thanoslabs/beacon/internal/silence"
 )
 
 // Path is the route of search.
@@ -44,8 +47,11 @@ const (
 	// DefaultLimit and MaxLimit bound the results of each kind.
 	DefaultLimit = 5
 	MaxLimit     = 20
-	// Timeout bounds the reads of a search together. A kind that is not
-	// read in time is left out, and the answer says it is incomplete.
+	// Timeout bounds the read of each kind that is in Postgres. The kinds
+	// are read at once, each in a transaction of its own whose statements
+	// Postgres cancels after Timeout, so a slow kind costs no other its
+	// time and leaves no work behind. A kind that is not read in time is
+	// left out, and the answer says it is incomplete.
 	Timeout = 2 * time.Second
 	// maxDetail bounds the text of a result's detail, in characters.
 	maxDetail = 160
@@ -88,15 +94,16 @@ type Result struct {
 	Team *string `json:"team"`
 }
 
-// Alerts is what search needs from the alert store.
+// Alerts is what search needs from the alert store. Each reads through the
+// transaction it is given.
 type Alerts interface {
-	Search(ctx context.Context, text string, limit int) ([]alert.View, error)
-	SearchNotes(ctx context.Context, text string, limit int) ([]alert.NoteHit, error)
+	Search(ctx context.Context, q alert.Querier, text string, limit int) ([]alert.View, error)
+	SearchNotes(ctx context.Context, q alert.Querier, text string, limit int) ([]alert.NoteHit, error)
 }
 
 // Windows is what search needs from the store of maintenance windows.
 type Windows interface {
-	List(ctx context.Context, ended bool) ([]maintenance.Window, error)
+	ListIn(ctx context.Context, q silence.Querier, ended bool) ([]maintenance.Window, error)
 }
 
 // Handler serves search.
@@ -121,7 +128,8 @@ func NewHandler(logger *slog.Logger, db *pgxpool.Pool, alerts Alerts, windows Wi
 // requests are being handled.
 func (h *Handler) SetConfig(cfg config.Config) { h.cfg.Store(&cfg) }
 
-// SetTimeout replaces Timeout, so tests can run out of time.
+// SetTimeout replaces Timeout, so tests can run out of time. It is not
+// safe while requests are being handled.
 func (h *Handler) SetTimeout(d time.Duration) { h.timeout = d }
 
 // Routes is the route of search. It is open to members, like every route
@@ -143,6 +151,11 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 		api.Fail(h.logger, w, r, http.StatusBadRequest, "q", "must be between 1 and "+strconv.Itoa(MaxQueryLength)+" characters")
 		return
 	}
+	if strings.ContainsRune(text, 0) {
+		// Postgres cannot hold the character in a text, so nothing has it.
+		api.Fail(h.logger, w, r, http.StatusBadRequest, "q", "must not contain the character NUL")
+		return
+	}
 	limit := DefaultLimit
 	if raw := q.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -153,49 +166,55 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), h.timeout)
-	defer cancel()
+	// The kinds that are in Postgres, read at once, each bounded on its own.
+	reads := []func(context.Context, pgx.Tx, string, int) ([]Result, error){h.findAlerts, h.findNotes, h.findUsers, h.findWindows}
+	found := make([][]Result, len(reads))
+	errs := make([]error, len(reads))
+	if h.db != nil {
+		var wg sync.WaitGroup
+		for i, read := range reads {
+			wg.Go(func() {
+				errs[i] = postgres.ReadBounded(r.Context(), h.db, h.timeout, func(ctx context.Context, tx pgx.Tx) error {
+					var err error
+					found[i], err = read(ctx, tx, text, limit)
+					return err
+				})
+			})
+		}
+		wg.Wait()
+	}
 	body := struct {
 		Results []Result `json:"results"`
 		// Complete is false when a kind could not be searched in time and
 		// is left out.
 		Complete bool `json:"complete"`
 	}{Results: []Result{}, Complete: true}
-	// The reads of the database, in the order of the kinds. Each one that
-	// runs out of time is left out; any other failure fails the search.
-	reads := []func(context.Context, string, int) ([]Result, error){h.findAlerts, h.findNotes, h.findUsers}
-	for _, read := range reads {
-		found, err := read(ctx, text, limit)
-		if err != nil && ctx.Err() != nil && r.Context().Err() == nil {
+	for _, err := range errs {
+		switch {
+		case err == nil:
+		case postgres.TimedOut(err) && r.Context().Err() == nil:
 			body.Complete = false
-			continue
-		}
-		if err != nil {
+		default:
+			// Among them a request that its client gave up.
 			api.Internal(h.logger, w, r, "search", err)
 			return
 		}
-		body.Results = append(body.Results, found...)
 	}
-	body.Results = append(body.Results, configured(h.cfg.Load(), text, limit, KindTeam, KindSchedule, KindEscalationPolicy, KindRoutingRule)...)
-	windows, err := h.findWindows(ctx, text, limit)
-	switch {
-	case err != nil && ctx.Err() != nil && r.Context().Err() == nil:
-		body.Complete = false
-	case err != nil:
-		api.Internal(h.logger, w, r, "search", err)
-		return
-	default:
-		body.Results = append(body.Results, windows...)
-	}
-	body.Results = append(body.Results, configured(h.cfg.Load(), text, limit, KindInhibitionRule, KindSource, KindIntegration)...)
+	cfg := h.cfg.Load()
+	alerts, notes, users, windows := found[0], found[1], found[2], found[3]
+	// Concat answers nil for nothing, and a list is never null.
+	body.Results = append(body.Results, slices.Concat(alerts, notes, users,
+		configured(cfg, text, limit, KindTeam, KindSchedule, KindEscalationPolicy, KindRoutingRule),
+		windows,
+		configured(cfg, text, limit, KindInhibitionRule, KindSource, KindIntegration))...)
 	api.Write(h.logger, w, r, http.StatusOK, body)
 }
 
-func (h *Handler) findAlerts(ctx context.Context, text string, limit int) ([]Result, error) {
+func (h *Handler) findAlerts(ctx context.Context, tx pgx.Tx, text string, limit int) ([]Result, error) {
 	if h.alerts == nil {
 		return nil, nil
 	}
-	views, err := h.alerts.Search(ctx, text, limit)
+	views, err := h.alerts.Search(ctx, tx, text, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -214,11 +233,11 @@ func (h *Handler) findAlerts(ctx context.Context, text string, limit int) ([]Res
 	return out, nil
 }
 
-func (h *Handler) findNotes(ctx context.Context, text string, limit int) ([]Result, error) {
+func (h *Handler) findNotes(ctx context.Context, tx pgx.Tx, text string, limit int) ([]Result, error) {
 	if h.alerts == nil {
 		return nil, nil
 	}
-	hits, err := h.alerts.SearchNotes(ctx, text, limit)
+	hits, err := h.alerts.SearchNotes(ctx, tx, text, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -239,11 +258,8 @@ func (h *Handler) findNotes(ctx context.Context, text string, limit int) ([]Resu
 
 // findUsers finds people as GET /api/v1/users answers them, by name and by
 // address. A disabled account is left out: nobody can be reached through it.
-func (h *Handler) findUsers(ctx context.Context, text string, limit int) ([]Result, error) {
-	if h.db == nil {
-		return nil, nil
-	}
-	rows, err := h.db.Query(ctx, `
+func (h *Handler) findUsers(ctx context.Context, tx pgx.Tx, text string, limit int) ([]Result, error) {
+	rows, err := tx.Query(ctx, `
 		SELECT u.id::text, u.email, u.display_name,
 			COALESCE((SELECT min(t.name) FROM team_members m JOIN teams t ON t.id = m.team_id AND t.removed_at IS NULL WHERE m.user_id = u.id), '')
 		FROM users u
@@ -271,11 +287,11 @@ func (h *Handler) findUsers(ctx context.Context, text string, limit int) ([]Resu
 
 // findWindows finds the maintenance windows that GET /api/v1/maintenance-
 // windows lists, of the files and of the API, by name, reason and matcher.
-func (h *Handler) findWindows(ctx context.Context, text string, limit int) ([]Result, error) {
+func (h *Handler) findWindows(ctx context.Context, tx pgx.Tx, text string, limit int) ([]Result, error) {
 	if h.windows == nil {
 		return nil, nil
 	}
-	windows, err := h.windows.List(ctx, false)
+	windows, err := h.windows.ListIn(ctx, tx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +305,7 @@ func (h *Handler) findWindows(ctx context.Context, text string, limit int) ([]Re
 		if !ok {
 			continue
 		}
-		r := Result{Kind: KindMaintenanceWindow, ID: cmp.Or(w.ID, w.Name), Title: clip(cmp.Or(w.Name, w.Reason)), Detail: optional(w.Reason)}
+		r := Result{Kind: KindMaintenanceWindow, ID: cmp.Or(w.ID, w.Name), Title: clip(cmp.Or(w.Name, w.Reason)), Detail: optional(clip(w.Reason))}
 		if w.Name == "" || w.Reason == w.Name {
 			r.Detail = nil
 		}

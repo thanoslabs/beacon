@@ -20,6 +20,7 @@ import (
 const (
 	AlertsPath = "/api/v1/alerts"
 	GroupsPath = "/api/v1/alert-groups"
+	MoodPath   = "/api/v1/mood"
 )
 
 // MaxSnooze bounds how long an alert may be snoozed through the API. A
@@ -48,7 +49,22 @@ type Alerts struct {
 	// inhibitions says which alerts a broader one inhibits. It holds nil
 	// until SetInhibitions is called, and then none is.
 	inhibitions Inhibitions
+	// quiet says which alerts the next escalation step would wait for. It
+	// holds nil until SetQuiet is called, and then none is.
+	quiet Quiet
 }
+
+// Quiet is what the alerts API asks of the notification pipeline: which of
+// these alerts a silence, a maintenance window or an inhibition keeps quiet
+// now (notify.Pipeline.Quiet). Such an alert is not paging, because the
+// next step of its escalation waits.
+type Quiet interface {
+	Quiet(ctx context.Context, alerts []alert.Alert) (map[string]bool, error)
+}
+
+// SetQuiet makes paging leave out the alerts that q keeps quiet. Call it
+// before the handler is used.
+func (h *Alerts) SetQuiet(q Quiet) { h.quiet = q }
 
 // InhibitionRef is what inhibits an alert, as the API answers: the rule and
 // the open alert that matched its source.
@@ -147,8 +163,44 @@ func (h *Alerts) markInhibited(ctx context.Context, bodies []AlertBody) error {
 	return nil
 }
 
+// settle turns Paging off for the views that something keeps quiet now:
+// the store knows only what the escalation recorded when its step was last
+// due, and a silence, a window or an inhibition can have begun since.
+func (h *Alerts) settle(ctx context.Context, views []alert.View) error {
+	if h.quiet == nil {
+		return nil
+	}
+	var paging []alert.Alert
+	for _, v := range views {
+		if v.Paging {
+			paging = append(paging, v.Alert)
+		}
+	}
+	if len(paging) == 0 {
+		return nil
+	}
+	quiet, err := h.quiet.Quiet(ctx, paging)
+	if err != nil {
+		return err
+	}
+	for i := range views {
+		if quiet[views[i].ID] {
+			views[i].Paging = false
+		}
+	}
+	return nil
+}
+
 // bodies returns alerts as the API answers them.
 func (h *Alerts) bodies(ctx context.Context, views ...alert.View) ([]AlertBody, error) {
+	if err := h.settle(ctx, views); err != nil {
+		return nil, err
+	}
+	return h.build(ctx, views)
+}
+
+// build returns alerts whose Paging is settled as the API answers them.
+func (h *Alerts) build(ctx context.Context, views []alert.View) ([]AlertBody, error) {
 	out := make([]AlertBody, 0, len(views))
 	for _, v := range views {
 		out = append(out, AlertOf(v))
@@ -182,6 +234,7 @@ func (h *Alerts) Routes() []access.Route {
 		{Pattern: "GET " + AlertsPath + "/{id}", Level: access.Member, Handler: http.HandlerFunc(h.get)},
 		{Pattern: "GET " + AlertsPath + "/{id}/timeline", Level: access.Member, Handler: http.HandlerFunc(h.timeline)},
 		{Pattern: "GET " + GroupsPath + "/{id}", Level: access.Member, Handler: http.HandlerFunc(h.group)},
+		{Pattern: "GET " + MoodPath, Level: access.Member, Handler: http.HandlerFunc(h.mood)},
 	}
 	for _, action := range []alert.Action{alert.ActionAcknowledge, alert.ActionSnooze, alert.ActionResolve} {
 		routes = append(routes,
@@ -350,8 +403,7 @@ func (h *Alerts) list(w http.ResponseWriter, r *http.Request) {
 		f.After = &alert.Position{StartedAt: c.StartedAt, ID: c.ID}
 	}
 	// One more than asked for, to know whether there is more.
-	f.Limit = limit + 1
-	views, err := h.store.List(r.Context(), f)
+	views, err := h.collect(r.Context(), f, limit+1)
 	if err != nil {
 		Internal(h.logger, w, r, "list alerts", err)
 		return
@@ -365,11 +417,101 @@ func (h *Alerts) list(w http.ResponseWriter, r *http.Request) {
 		body.NextCursor = Cursor(alertCursor{StartedAt: last.StartedAt, ID: last.ID})
 		views = views[:limit]
 	}
-	if body.Alerts, err = h.bodies(r.Context(), views...); err != nil {
+	if body.Alerts, err = h.build(r.Context(), views); err != nil {
 		Internal(h.logger, w, r, "list alerts", err)
 		return
 	}
 	Write(h.logger, w, r, http.StatusOK, body)
+}
+
+// collect returns at most want alerts that pass f, in the order of the
+// list, with Paging settled. A filter on paging is decided after settle:
+// the store's filter on what the escalation recorded comes first, for
+// paging=true, and the alerts that are quiet now are left out after, so a
+// list may be read in several batches. The order is total, so the cursor
+// of the last alert answered is still where the list goes on.
+func (h *Alerts) collect(ctx context.Context, f alert.Filter, want int) ([]alert.View, error) {
+	wantPaging := f.Paging
+	if wantPaging == nil {
+		f.Limit = want
+		views, err := h.store.List(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		return views, h.settle(ctx, views)
+	}
+	if !*wantPaging {
+		// An alert that is quiet is not paging, whatever the escalation
+		// says, so the store cannot filter: every alert is a candidate.
+		f.Paging = nil
+	}
+	f.Limit = max(want, 50)
+	var out []alert.View
+	for {
+		views, err := h.store.List(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		if err := h.settle(ctx, views); err != nil {
+			return nil, err
+		}
+		for _, v := range views {
+			if v.Paging == *wantPaging {
+				out = append(out, v)
+				if len(out) == want {
+					return out, nil
+				}
+			}
+		}
+		if len(views) < f.Limit {
+			return out, nil
+		}
+		last := views[len(views)-1]
+		f.After = &alert.Position{StartedAt: last.StartedAt, ID: last.ID}
+	}
+}
+
+// Mood is how Beacon feels about the alerts, which the web interface shows
+// as a face: asleep when no alert is open, alarmed while one is paging, and
+// calm otherwise.
+type Mood string
+
+// The moods.
+const (
+	MoodAsleep  Mood = "asleep"
+	MoodCalm    Mood = "calm"
+	MoodAlarmed Mood = "alarmed"
+)
+
+// mood answers the mood in one request, which the web interface asks every
+// few seconds in every tab: two reads of at most one alert each, through
+// the indexes of open alerts.
+func (h *Alerts) mood(w http.ResponseWriter, r *http.Request) {
+	for name := range r.URL.Query() {
+		Fail(h.logger, w, r, http.StatusBadRequest, name, "is not a parameter of the mood; it has none")
+		return
+	}
+	yes := true
+	paging, err := h.collect(r.Context(), alert.Filter{Paging: &yes}, 1)
+	if err != nil {
+		Internal(h.logger, w, r, "read the mood", err)
+		return
+	}
+	mood := MoodAlarmed
+	if len(paging) == 0 {
+		open, err := h.store.List(r.Context(), alert.Filter{Statuses: []alert.Status{alert.StatusFiring, alert.StatusAcknowledged, alert.StatusSnoozed}, Limit: 1})
+		if err != nil {
+			Internal(h.logger, w, r, "read the mood", err)
+			return
+		}
+		mood = MoodCalm
+		if len(open) == 0 {
+			mood = MoodAsleep
+		}
+	}
+	Write(h.logger, w, r, http.StatusOK, struct {
+		Mood Mood `json:"mood"`
+	}{mood})
 }
 
 func (h *Alerts) get(w http.ResponseWriter, r *http.Request) {
