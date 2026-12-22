@@ -43,6 +43,13 @@ func TestRecurrence(t *testing.T) {
 			[3]string{"2027-03-27T01:30:00Z", "2027-03-28T01:30:00Z", "2027-03-29T00:30:00Z"}},
 		{"between midnight and such a moment", schedule.Recurrence{TimeZone: "America/Nuuk", Days: 7, Time: "23:30", Day: "saturday"}, "2027-03-28T01:10:00Z",
 			[3]string{"2027-03-21T01:30:00Z", "2027-03-28T01:30:00Z", "2027-04-04T00:30:00Z"}},
+		// Samoa skipped 30 December 2011, going from UTC-10 to UTC+14.
+		{"a zone that skipped a day", schedule.Recurrence{TimeZone: "Pacific/Apia", Days: 1, Time: "10:00"}, "2011-12-30T12:00:00Z",
+			[3]string{"2011-12-29T20:00:00Z", "2011-12-30T20:00:00Z", "2011-12-31T20:00:00Z"}},
+		// The Marshall Islands skipped 21 August 1993, going from UTC-12 to
+		// UTC+12.
+		{"another zone that skipped a day", schedule.Recurrence{TimeZone: "Pacific/Kwajalein", Days: 1, Time: "09:00"}, "1993-08-21T12:00:00Z",
+			[3]string{"1993-08-20T21:00:00Z", "1993-08-21T21:00:00Z", "1993-08-22T21:00:00Z"}},
 		{"after such a moment", schedule.Recurrence{TimeZone: "America/Nuuk", Days: 7, Time: "23:30", Day: "saturday"}, "2027-03-29T00:00:00Z",
 			[3]string{"2027-03-28T01:30:00Z", "2027-04-04T00:30:00Z", "2027-04-11T00:30:00Z"}},
 	} {

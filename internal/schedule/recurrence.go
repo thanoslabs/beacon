@@ -27,10 +27,11 @@ func (r Recurrence) First(now time.Time) (previous, next time.Time, err error) {
 	if err != nil {
 		return time.Time{}, time.Time{}, err
 	}
-	// From the day before: a moment that the clocks skip comes late, and can
-	// then lie on the day after its own.
+	// From two days before: a moment that the clocks skip comes late, and can
+	// then lie on the day after its own, or two after where a zone skipped a
+	// whole day.
 	y, m, d := now.In(ro.loc).Date()
-	for day := d - 1; ; day++ {
+	for day := d - 2; ; day++ {
 		if at, ok := ro.on(y, m, day); ok && at.After(now) {
 			return ro.shift(at, -1), at, nil
 		}
@@ -56,13 +57,27 @@ func (r Recurrence) Following(at time.Time) (time.Time, error) {
 }
 
 // shift moves a moment by n periods of calendar days, counted from the day
-// the moment was meant for. That is the day before the one it lies on when
-// the clocks skipped it close to midnight: 23:30 on a Saturday can come at
-// 00:30 on Sunday, and the next one is on a Saturday again.
+// the moment was meant for (handoffDate, the rule of rotations), and always
+// to another moment. The day meant can be before the one the moment lies on
+// when the clocks skipped it close to midnight: 23:30 on a Saturday can come
+// at 00:30 on Sunday, and the next one is on a Saturday again. Where a zone
+// skipped a whole day, two days can share a moment, and the period that
+// lands on it is passed over.
 func (r rota) shift(at time.Time, n int) time.Time {
-	y, m, d := at.In(r.loc).Date()
-	if meant, ok := r.on(y, m, d-1); ok && meant.Equal(at) {
-		d--
+	y, m, d, ok := r.handoffDate(at)
+	if !ok {
+		y, m, d = at.In(r.loc).Date()
 	}
-	return instant(r.loc, y, m, d+n*r.days, r.hour, r.minute)
+	step := r.days
+	if n < 0 {
+		step, n = -step, -n
+	}
+	moment := at
+	for day := d + step; n > 0; day += step {
+		if h, ok := r.on(y, m, day); ok && (step > 0 && h.After(moment) || step < 0 && h.Before(moment)) {
+			moment = h
+			n--
+		}
+	}
+	return moment
 }
