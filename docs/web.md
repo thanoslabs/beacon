@@ -6,7 +6,7 @@ date: 2026-11-23
 
 Beacon has a web interface: open Beacon's address in a browser and sign in. It is a single-page app on the [[api|REST API]], and does nothing the API does not: everything it shows it reads there, with your session, and everything it changes it changes there. It is part of the binary, so there is nothing more to install or to serve.
 
-![The account page](images/web/account-light.png)
+![The home page](images/web/home-calm-light.png)
 
 ## Signing in
 
@@ -25,6 +25,7 @@ The page offers the ways to sign in that the configuration has ([[access]]): the
 
 | Page | What is there |
 |---|---|
+| Home | Where a sign-in lands: the fire, whose face says how things are, the search, and quick ways to the alerts, who is on call, maintenance windows and silences |
 | Alerts | The alerts, newest first, with filters for state, severity and team, and the buttons to acknowledge, snooze and resolve |
 | An alert | What it says (labels, annotations, links), what routing decided for it, its group, and its timeline, with the same buttons |
 | On call | Who is on call now, for every schedule, team by team |
@@ -32,13 +33,31 @@ The page offers the ways to sign in that the configuration has ([[access]]): the
 | Silences | The silences in force and to come, and on request the expired ones; a form for a new one, with a preview of the open alerts it matches; and the way to expire one |
 | Maintenance windows | The windows in force and to come, of the files and of people, and on request the ended ones; a form for a new one, once or repeating, with the same preview; and the way to end one |
 | Escalation policies | Each policy step by step: whom it notifies, how long it waits, how often it starts again |
-| Routing | The rules in the order they are tried, with their conditions, team, service, policy and grouping, and the default route |
+| Routing | The rules in the order they are tried, with their conditions, team, service, policy and grouping, the default route, and the inhibition rules |
 | Teams | Who belongs to each team and why, its identity provider groups and its schedules; for admins, the listed people who are not users yet |
 | Sources and integrations | Where alerts come from and where notifications go, without any credential |
 | Account | Who you are signed in as, your role, until when the session lasts, your chat accounts, with the code to link a Discord account, and the links with which your calendar shows on-call shifts |
 | API tokens | For admins: the tokens, a form for a new one, whose secret is shown once, and the way to revoke one |
 
 What the configuration files define is read-only in the app, as in the API: it is changed in the files ([[configuration]]). Every such page says so at its top, and has nothing that can be pressed or typed into.
+
+## Home
+
+The home page is the fire of Beacon's icon, drawn in particles, above one search box. Its face follows the alerts, as the views of alerts do, every few seconds and as soon as anyone acts, without a reload; so does the favicon, in every tab of Beacon:
+
+| Face | When |
+|---|---|
+| Asleep: `u u`, a small `o` and a drifting `zzz` | No alert is open |
+| A smile | Alerts are open, and none is paging: someone has them, or nobody needs to be paged for them |
+| `> o <` | An active incident: Beacon is paging someone about an alert and nobody has responded yet (`paging` in [[api#Alerts]]) |
+
+| Asleep | Smiling | Active incident |
+|---|---|---|
+| ![Asleep](images/web/home-sleep-dark.png) | ![Smiling](images/web/home-calm-dark.png) | ![Active incident](images/web/home-fire-dark.png) |
+
+The sentence under the fire says the same in words, for whoever cannot see it: the fire is decoration, and the page works without it. Move the pointer through it and the particles make way; click it to stoke it. When the device asks for less motion, it is drawn still. It stops while its tab is hidden or it is scrolled away.
+
+**Cmd+K**, or **Ctrl+K**, brings you to the search from any page. It finds alerts, notes, people and what the configuration defines; the arrow keys move through what it found, **Enter** opens one and **Escape** closes the list. [[search]] says what it looks at and what it never answers.
 
 ## Alerts
 
@@ -160,7 +179,7 @@ A member is not offered the page, is told that it is for admins when they open i
 
 - **Themes.** Light and dark. The app follows the device until you choose one under **Theme**; the choice is kept in the browser.
 - **Small screens.** Every page works at the width of a phone; the navigation is behind **Menu** there.
-- **Keyboard.** Everything can be reached and used with the keyboard. The first stop of the Tab key on every page skips the navigation.
+- **Keyboard.** Everything can be reached and used with the keyboard. The first stop of the Tab key on every page skips the navigation, and **Cmd+K** or **Ctrl+K** goes to the search.
 - **Times** are shown in the time zone of your device, with the zone named.
 
 ![The page of an alert in the dark theme](images/web/alert-dark.png)
@@ -217,6 +236,7 @@ Sign in as `ada@example.com` (an admin) or `grace@example.com` (a member), both 
 | `npm run generate` | Regenerate `src/api/schema.d.ts` from `internal/api/openapi.yaml` |
 | `npm run generate:check` | Fail if those types are stale; CI runs it |
 | `npm run e2e` | The browser tests (Playwright), against `bin/beacon`; build the app and the binary first |
+| `node scripts/icons.mjs` | Write the favicons and the home screen icon of `public/` from the drawing in `src/app/beacon/art.ts`, after changing it; a test fails until the SVGs match |
 
 **The API types are generated.** The app calls the API through a client that is typed from the OpenAPI description, so a route, a parameter or a field that the API does not have does not compile. After a change to `internal/api/openapi.yaml`, run `npm run generate` and commit the result.
 

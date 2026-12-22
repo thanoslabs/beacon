@@ -39,6 +39,7 @@ Link between pages with Obsidian-style `[[wikilinks]]`.
 - [[notes]]: write down what you found on an alert or a group, for the next person
 - [[notifications]]: how notifications are queued, retried and recorded
 - [[web]]: the web interface: what it shows, what the browser is given, and how to work on it
+- [[search]]: one box for alerts, notes, people and the configuration, and what it never answers
 
 ## Run it
 

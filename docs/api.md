@@ -108,6 +108,7 @@ All routes of alerts are open to members: seeing alerts and responding to them i
   "resolved_at": null,
   "maintenance": null,
   "inhibited_by": null,
+  "paging": false,
   "actions": ["acknowledge", "snooze", "resolve"]
 }
 ```
@@ -123,6 +124,7 @@ All routes of alerts are open to members: seeing alerts and responding to them i
 | `last_received_at` | When the source last reported the alert as firing |
 | `maintenance` | The maintenance window that keeps the alert quiet now, `{"id", "name", "reason", "ends_at"}`, or `null` ([[maintenance-windows#On an alert]]). A window of the files has a `name` and no `id`; one of the API the other way round. |
 | `inhibited_by` | What inhibits the alert now, `{"alert_id", "alertname", "rule"}`, or `null` ([[inhibition#On an alert]]) |
+| `paging` | Whether Beacon is paging someone about the alert and nobody has responded yet: it is firing, and its group's escalation has run a step and waits for the next, or has run them all ([[escalation]]). `false` once someone acknowledges or snoozes it, before the first step, and for an alert that joined a group whose escalation someone had already stopped. The home page of the [[web]] calls such an alert an active incident. |
 | `actions` | What can be done to the alert in its state. An action that is not listed answers `409`. |
 
 ### List
@@ -133,6 +135,7 @@ All routes of alerts are open to members: seeing alerts and responding to them i
 |---|---|
 | `status` | `firing`, `acknowledged`, `snoozed`, `resolved`, or `open` for everything that is not resolved. Several may be given. |
 | `severity` | `critical`, `warning`, `info`. Several may be given. |
+| `paging` | `true` for the alerts that are `paging`, `false` for the others |
 | `team` | The name of a team |
 | `service` | The name of a service |
 | `source` | The name of a source |
@@ -234,7 +237,7 @@ Every member may read and add notes. Only the author edits a note, whatever thei
 
 ## What the configuration defines
 
-Sources, integrations, teams, schedules, escalation policies and routing are defined in the files, and the API shows the configuration that is active, to members, for reading. Each object carries `"provisioned": true`, which says that it is managed in the configuration and cannot be changed here. A list is in the order of the files; one object is read by its name, and a name that the configuration does not have answers `404`.
+Sources, integrations, teams, schedules, escalation policies, routing and inhibition rules are defined in the files, and the API shows the configuration that is active, to members, for reading. Each object carries `"provisioned": true`, which says that it is managed in the configuration and cannot be changed here. A list is in the order of the files; one object is read by its name, and a name that the configuration does not have answers `404`.
 
 | Route | Answers |
 |---|---|
@@ -242,6 +245,7 @@ Sources, integrations, teams, schedules, escalation policies and routing are def
 | `GET /api/v1/integrations`, `…/<name>` | `{"integrations": [...]}`: `name`, `type`, `interactions_path` for Slack and Discord, and `settings` |
 | `GET /api/v1/escalation-policies`, `…/<name>` | `{"escalation_policies": [...]}`: `name`, `repeat`, and `steps`, each with its `timeout` and whom it notifies |
 | `GET /api/v1/routing` | The routing block: the grouping, the `default` route, and the `rules` in the order they are tried. `404` when the configuration has none. |
+| `GET /api/v1/inhibition-rules` | `{"inhibition_rules": [...]}`: `name`, the `source` and `target` matchers and the `equal` labels ([[inhibition]]) |
 | `GET /api/v1/teams`, `…/<name>` | `{"teams": [...]}`: what the files say and who belongs now |
 | `GET /api/v1/schedules`, `…/<name>` | Schedules, with who is on call: [[schedules#Who is on call]] |
 
@@ -288,6 +292,10 @@ A routing rule is answered with the grouping that applies to its alerts: its own
 Users are created by signing in and cannot be changed through the API.
 
 `GET /auth/methods` needs no credential and says which ways to sign in exist, for a sign-in page: `{"oidc": true, "bootstrap_admin": false}`.
+
+## Search
+
+`GET /api/v1/search?q=<text>` finds alerts, notes, people and what the configuration defines, and answers `{"results": [...], "complete": true}`: at most `limit` results of each kind (5 unless given, 20 at most), so it is not paged. It answers the same to every role and only what other routes answer a member, and `complete` is `false` when a kind could not be searched within its time bound. [[search]] is the contract.
 
 ## Routes
 
