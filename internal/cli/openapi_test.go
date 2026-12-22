@@ -406,16 +406,26 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 	}
 	ahead := url.Values{"from": {time.Now().UTC().Format(time.RFC3339)}, "to": {time.Now().UTC().AddDate(0, 0, 60).Format(time.RFC3339)}}
 	code, body = call("GET", "/api/v1/schedules/primary/shifts?"+ahead.Encode(), "", "")
+	// The first shift of each person that has not begun: only such a shift
+	// can be swapped. The list also holds the shift in progress, and may
+	// hold more than one piece of the present.
 	next := map[string]map[string]any{}
-	for i, s := range want("the shifts ahead", code, body, http.StatusOK)["shifts"].([]any) {
+	shifts := want("the shifts ahead", code, body, http.StatusOK)["shifts"].([]any)
+	soon := time.Now().Add(time.Minute)
+	for _, s := range shifts {
 		shift := s.(map[string]any)
-		if user := shift["user"].(string); i > 0 && next[user] == nil {
+		user, _ := shift["user"].(string)
+		starts, err := time.Parse(time.RFC3339, shift["starts_at"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if user != "" && starts.After(soon) && next[user] == nil {
 			next[user] = shift
 		}
 	}
 	own, adas := next["bootstrap-admin@beacon.invalid"], next["ada@example.com"]
 	if own == nil || adas == nil {
-		t.Fatalf("the rotation has no shift ahead for both: %v", next)
+		t.Fatalf("the rotation has no shift ahead for both: %v", shifts)
 	}
 	const between = `{"starts_at": %q, "ends_at": %q`
 	period := fmt.Sprintf(between, own["starts_at"], own["ends_at"])
