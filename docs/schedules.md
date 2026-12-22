@@ -46,7 +46,7 @@ A schedule starts the moment Beacon first applies a configuration that has it, w
 `handoff.time` is a time on the clock in the schedule's `time_zone`, and `handoff.day` is a weekday there. Shift lengths are whole days or weeks. Each handoff is worked out from the calendar date, never by adding hours to the one before, so a handoff at 09:00 stays at 09:00 when the clocks change:
 
 - The shift during which clocks go forward is an hour shorter, and the one during which they go back an hour longer.
-- **A handoff in the hour that is skipped** when clocks go forward happens as much later as the clocks moved. A handoff at 02:30 on such a day is at 03:30. The next day it is at 02:30 again.
+- **A handoff in the hour that is skipped** when clocks go forward happens as much later as the clocks moved. A handoff at 02:30 on such a day is at 03:30. The next day it is at 02:30 again. Where the clocks skip the last hour of a day, as in America/Nuuk, that can be after midnight: 23:30 on the Saturday comes at 00:30 on the Sunday, and the Sunday's own handoff still comes at 23:30 that evening, so that shift is the short one. In a zone that once skipped a whole calendar day (Pacific/Apia, 30 December 2011), that day's handoff and the next day's are one.
 - **A handoff in the hour that comes twice** when clocks go back happens the first time.
 
 Beacon uses the time zone database that is built into the binary, so the answer does not depend on the machine it runs on. A release of Beacon brings the zone rules of its Go version.

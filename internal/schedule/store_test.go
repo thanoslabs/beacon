@@ -492,6 +492,38 @@ func TestRotationAcrossDaylightSavingInTheDatabase(t *testing.T) {
 	}
 }
 
+// TestHandoffNearMidnightInTheDatabase runs a stored rotation that hands
+// over at 23:30 in Nuuk through the night that skips 23:30. The handoff of
+// that night comes after the gap, the next one comes the same evening, and
+// the timeline, which calendar feeds, Slack user groups and the metrics
+// read, planned exactly what was recorded.
+func TestHandoffNearMidnightInTheDatabase(t *testing.T) {
+	f := newFixture(t)
+	f.users(ada, grace)
+	start, end := time.Date(2026, 3, 27, 12, 0, 0, 0, time.UTC), time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC)
+	f.clock.Set(start)
+	s := rota("primary", "America/Nuuk", ada, grace)
+	s.Rotation.Handoff.Time = "23:30"
+	f.apply(s)
+	plan := f.timeline(start, end)
+	// A day further, so that the last shift of the plan is over too.
+	for at := start; at.Before(end.Add(24 * time.Hour)); at = at.Add(time.Hour) {
+		f.advance(at)
+	}
+	loc, err := time.LoadLocation("America/Nuuk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "shifts", f.shifts("primary", loc), []string{
+		"ada Mar 27 10:00..Mar 29 00:30", "grace Mar 29 00:30..Mar 29 23:30", "ada Mar 29 23:30..Mar 30 23:30",
+		"grace Mar 30 23:30..Mar 31 23:30", "ada Mar 31 23:30..",
+	})
+	for i := range plan {
+		plan[i] = strings.TrimSuffix(plan[i], " planned")
+	}
+	equal(t, "the record against the plan", f.timeline(start, end), plan)
+}
+
 func day(d, h, m int) time.Time { return time.Date(2026, 1, d, h, m, 0, 0, time.UTC) }
 
 // at returns a schedule that states when its definition takes over.

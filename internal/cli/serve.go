@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -235,6 +236,9 @@ func runServe(ctx context.Context, e env, args []string) error {
 		summaries:           summaries,
 		userGroups:          usergroup.New(pool, logger, schedules, identities),
 	}
+	// The switch reflects every replica: each says in Postgres whether it is
+	// healthy, under a name that stays the same when its process restarts.
+	prov.deadMan.SetPeers(deadman.NewPeerStore(pool, replicaName(srvCfg.Addr)))
 	prov.silences.SetAlerts(alerts)
 	prov.alertsAPI.SetMaintenance(windows)
 	prov.alertsAPI.SetInhibitions(inhibitor)
@@ -359,4 +363,15 @@ func migrateOnStart(ctx context.Context, logger *slog.Logger, pool *pgxpool.Pool
 		slog.Duration("duration", time.Since(start)),
 	)
 	return nil
+}
+
+// replicaName names this process among the replicas: its host and the
+// address it listens on, which say where to look, and a random part, because
+// replicas can share both (Compose's hostname with several replicas).
+func replicaName(addr string) string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "unknown"
+	}
+	return host + " " + addr + " " + rand.Text()[:8]
 }

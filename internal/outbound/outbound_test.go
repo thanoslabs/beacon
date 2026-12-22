@@ -3,9 +3,12 @@ package outbound_test
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -60,8 +63,8 @@ func TestCauseNamesNothing(t *testing.T) {
 		{"no answer", raw(t, func(string) string { return "" }), "the connection was closed before an answer came"},
 		{"refused", closed.URL, "the connection was refused"},
 		{"too slow", slow.URL, "the request timed out"},
-		{"a certificate nobody vouches for", secure.URL, "the TLS certificate of the host is not trusted"},
-		{"TLS to a server without it", strings.Replace(plain.URL, "http:", "https:", 1), "the TLS handshake failed"},
+		{"a certificate nobody vouches for", secure.URL, "the TLS certificate of the host is not signed by an authority that is trusted"},
+		{"TLS to a server without it", strings.Replace(plain.URL, "http:", "https:", 1), "the host did not answer with TLS"},
 		{"an unknown host", "http://" + token + ".invalid", "the name of the host could not be resolved"},
 		{"a link-local address", "http://169.254.169.254", outbound.ErrBlockedAddress.Error()},
 	} {
@@ -103,5 +106,53 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	outbound.Discard(resp)
 	if resp.StatusCode != http.StatusFound || asked != 1 {
 		t.Errorf("status %d after %d requests, want the redirect itself after one", resp.StatusCode, asked)
+	}
+}
+
+// TestCauseNamesARefusedHandshake: a real server that wants a client
+// certificate ends the handshake with an alert, and that is not a host that
+// does not speak TLS.
+func TestCauseNamesARefusedHandshake(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv.TLS = &tls.Config{ClientAuth: tls.RequireAndVerifyClientCert}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	client := srv.Client()
+	resp, err := client.Get(srv.URL + "/" + token)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("the request succeeded without a client certificate")
+	}
+	if got, want := outbound.Cause(err).Error(), "the host refused the TLS handshake"; got != want {
+		t.Errorf("Cause(%v) = %q, want %q", err, got, want)
+	}
+}
+
+// TestCauseTellsTLSFailuresApart: a certificate that is not trusted, one for
+// another name and one that has expired need different fixes, and a host
+// that refuses the handshake is not one that does not speak TLS.
+func TestCauseTellsTLSFailuresApart(t *testing.T) {
+	verification := func(err error) error {
+		return &url.Error{Op: "Get", URL: "https://" + token, Err: &tls.CertificateVerificationError{Err: err}}
+	}
+	for _, tt := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"unknown authority", verification(x509.UnknownAuthorityError{}), "the TLS certificate of the host is not signed by an authority that is trusted"},
+		{"another name", verification(x509.HostnameError{Certificate: &x509.Certificate{}, Host: token}), "the TLS certificate of the host is not valid for its name"},
+		{"expired", verification(x509.CertificateInvalidError{Reason: x509.Expired, Detail: token}), "the TLS certificate of the host has expired, or is not valid yet"},
+		{"another fault of the certificate", verification(x509.CertificateInvalidError{Reason: x509.IncompatibleUsage}), "the TLS certificate of the host could not be verified"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := outbound.Cause(tt.err).Error()
+			if got != tt.want {
+				t.Errorf("Cause = %q, want %q", got, tt.want)
+			}
+			if strings.Contains(got, token) {
+				t.Errorf("Cause names the address: %q", got)
+			}
+		})
 	}
 }

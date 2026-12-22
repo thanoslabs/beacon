@@ -173,9 +173,16 @@ func startSignedIn(t *testing.T) (b *beacon, ada slacktest.User, name string) {
 // configuration in dir, and returns without waiting for it to serve.
 func launch(t *testing.T, dbURL, dir string) *beacon {
 	t.Helper()
+	return launchWith(t, dbURL, dir, slacktest.New(t, botToken), discordtest.New(t, discordToken))
+}
+
+// launchWith is launch with a fake Slack and a fake Discord that other
+// processes may share, as replicas of one install do.
+func launchWith(t *testing.T, dbURL, dir string, slack *slacktest.Server, discord *discordtest.Server) *beacon {
+	t.Helper()
 	bin := build(t)
 
-	b := &beacon{t: t, slack: slacktest.New(t, botToken), discord: discordtest.New(t, discordToken), done: make(chan struct{}), addr: make(chan string, 1), dir: dir}
+	b := &beacon{t: t, slack: slack, discord: discord, done: make(chan struct{}), addr: make(chan string, 1), dir: dir}
 	// The fake Discord signs with a key of its own, which the configuration
 	// must name.
 	if raw, err := os.ReadFile(filepath.Join(dir, "beacon.yaml")); err == nil {

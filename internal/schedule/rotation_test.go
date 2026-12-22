@@ -123,6 +123,50 @@ func TestDaylightSaving(t *testing.T) {
 			want: "Oct 19 09:00 BST, Oct 26 09:00 GMT, Nov 2 09:00 GMT", hours: "169 168",
 		},
 		{
+			// In Nuuk clocks go forward on 28 March 2026 at 23:00, to 00:00
+			// on the 29th. 23:30 on the 28th never comes, and its handoff
+			// comes after the gap, on the next calendar day. The handoff of
+			// the 29th must still come that evening.
+			name: "Nuuk, forward, 23:30 in the skipped hour", def: daily("America/Nuuk", "23:30", "a"), start: utc(2026, 3, 26, 0, 0),
+			want: "Mar 26 23:30 -02, Mar 27 23:30 -02, Mar 29 00:30 -01, Mar 29 23:30 -01, Mar 30 23:30 -01", hours: "24 24 23 24",
+		},
+		{
+			name: "Nuuk, forward, weekly on the skipped Saturday", def: weekly("America/Nuuk", "saturday", "23:30", "a"), start: utc(2026, 3, 15, 0, 0),
+			want: "Mar 21 23:30 -02, Mar 29 00:30 -01, Apr 4 23:30 -01, Apr 11 23:30 -01", hours: "168 167 168",
+		},
+		{
+			name: "Nuuk, forward, 00:00", def: daily("America/Nuuk", "00:00", "a"), start: utc(2026, 3, 26, 0, 0),
+			want: "Mar 27 00:00 -02, Mar 28 00:00 -02, Mar 29 00:00 -01, Mar 30 00:00 -01", hours: "24 23 24",
+		},
+		{
+			// And back on 24 October 2026 at 24:00, to 23:00: 23:30 comes
+			// twice, and the handoff is the first.
+			name: "Nuuk, back, 23:30 in the repeated hour", def: daily("America/Nuuk", "23:30", "a"), start: utc(2026, 10, 22, 0, 0),
+			want: "Oct 22 23:30 -01, Oct 23 23:30 -01, Oct 24 23:30 -01, Oct 25 23:30 -02, Oct 26 23:30 -02", hours: "24 24 25 24",
+		},
+		{
+			name: "Nuuk, back, 00:00", def: daily("America/Nuuk", "00:00", "a"), start: utc(2026, 10, 22, 12, 0),
+			want: "Oct 24 00:00 -01, Oct 25 00:00 -02, Oct 26 00:00 -02", hours: "25 24",
+		},
+		{
+			// In Santiago clocks go forward on 6 September 2026 at 00:00,
+			// which never comes.
+			name: "Santiago, forward, 00:00 in the skipped hour", def: daily("America/Santiago", "00:00", "a"), start: utc(2026, 9, 3, 12, 0),
+			want: "Sep 5 00:00 -04, Sep 6 01:00 -03, Sep 7 00:00 -03", hours: "24 23",
+		},
+		{
+			// And back on 4 April 2026 at 24:00, to 23:00.
+			name: "Santiago, back, 23:30 in the repeated hour", def: daily("America/Santiago", "23:30", "a"), start: utc(2026, 4, 2, 12, 0),
+			want: "Apr 3 23:30 -03, Apr 4 23:30 -03, Apr 5 23:30 -04", hours: "24 25",
+		},
+		{
+			// Samoa skipped 30 December 2011 altogether. Its handoff comes
+			// at the same moment as the one of the 31st, which is one
+			// handoff, not two.
+			name: "Apia, a day that never came", def: daily("Pacific/Apia", "09:00", "a"), start: utc(2011, 12, 26, 0, 0),
+			want: "Dec 27 09:00 -10, Dec 28 09:00 -10, Dec 29 09:00 -10, Dec 31 09:00 +14, Jan 1 09:00 +14", hours: "24 24 24 24",
+		},
+		{
 			// Three days at a time, across the change.
 			name: "New York, forward, three days", def: Definition{TimeZone: "America/New_York", Members: []string{"a"}, ShiftDays: 3, HandoffTime: "17:00"}, start: utc(2026, 3, 3, 22, 0),
 			want: "Mar 6 17:00 EST, Mar 9 17:00 EDT, Mar 12 17:00 EDT", hours: "71 72",
@@ -150,7 +194,8 @@ func TestDaylightSaving(t *testing.T) {
 // handoff reads its time on the local clock on every day but the ones that
 // skip it.
 func TestHandoffsNeverDriftOrOverlap(t *testing.T) {
-	zones := []string{"America/New_York", "Australia/Sydney", "Europe/London", "Australia/Lord_Howe", "America/Santiago", "Asia/Kolkata", "Pacific/Chatham", "UTC"}
+	zones := []string{"America/New_York", "Australia/Sydney", "Europe/London", "Australia/Lord_Howe", "America/Santiago", "Asia/Kolkata", "Pacific/Chatham", "UTC",
+		"America/Nuuk", "America/Havana", "Africa/Cairo", "Asia/Beirut"}
 	rnd := rand.New(rand.NewPCG(1, 2))
 	for _, zone := range zones {
 		loc := mustLoad(t, zone)
@@ -193,6 +238,80 @@ func TestHandoffsNeverDriftOrOverlap(t *testing.T) {
 			// At most one day a year skips the time.
 			if skipped > 3 {
 				t.Fatalf("%s %+v: %d handoffs were not at %s", zone, def, skipped, at)
+			}
+		}
+	}
+}
+
+// maxOffsetChange returns the largest change of a zone's offset from UTC
+// between two moments.
+func maxOffsetChange(loc *time.Location, from, to time.Time) time.Duration {
+	var largest time.Duration
+	_, before := from.In(loc).Zone()
+	for at := from; at.Before(to); at = at.Add(time.Hour) {
+		_, offset := at.In(loc).Zone()
+		largest = max(largest, time.Duration(abs(offset-before))*time.Second)
+		before = offset
+	}
+	return largest
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+// TestNoHandoffIsSkippedNearMidnight tries every half hour of the day as the
+// handoff time in zones whose clocks change at or close to midnight, north
+// and south, and in zones that skipped a whole day, and walks a daily and a
+// weekly rotation through a year and a half from before the change. Every
+// day has its handoff, and every week its own: no shift is longer or shorter
+// than its length by more than the zone's clocks changed.
+func TestNoHandoffIsSkippedNearMidnight(t *testing.T) {
+	soon := time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC)
+	zones := []struct {
+		zone  string
+		start time.Time
+	}{
+		{"America/Nuuk", soon}, {"America/Scoresbysund", soon}, {"America/Santiago", soon}, {"America/Havana", soon},
+		{"Africa/Cairo", soon}, {"Asia/Beirut", soon}, {"Asia/Gaza", soon}, {"Australia/Lord_Howe", soon},
+		// Samoa skipped 30 December 2011, the Marshall Islands 21 August
+		// 1993 and Kiribati's Line Islands 31 December 1994. Paraguay's
+		// clocks went forward at midnight for the last time in October
+		// 2024.
+		{"Pacific/Apia", time.Date(2011, 9, 1, 0, 0, 0, 0, time.UTC)},
+		{"Pacific/Kwajalein", time.Date(1993, 7, 1, 0, 0, 0, 0, time.UTC)},
+		{"Pacific/Kiritimati", time.Date(1994, 11, 1, 0, 0, 0, 0, time.UTC)},
+		{"America/Asuncion", time.Date(2024, 3, 1, 0, 0, 0, 0, time.UTC)},
+	}
+	for _, z := range zones {
+		zone, start := z.zone, z.start
+		tolerance := maxOffsetChange(mustLoad(t, zone), start, start.Add(560*24*time.Hour))
+		if tolerance == 0 {
+			t.Fatalf("%s: the clocks do not change from %s on", zone, start.Format(time.DateOnly))
+		}
+		for minutes := 0; minutes < 24*60; minutes += 30 {
+			at := fmt.Sprintf("%02d:%02d", minutes/60, minutes%60)
+			for _, def := range []Definition{daily(zone, at, "a"), weekly(zone, "saturday", at, "a")} {
+				s, err := Start(def, start, everyone)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := time.Duration(def.ShiftDays) * 24 * time.Hour
+				for range 550 / def.ShiftDays {
+					next, _, err := s.Next(everyone)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if length := next.NextHandoff.Sub(s.NextHandoff); length < want-tolerance || length > want+tolerance {
+						loc := mustLoad(t, zone)
+						t.Fatalf("%s, %d days at %s: the shift from %s to %s lasts %s", zone, def.ShiftDays, at,
+							s.NextHandoff.In(loc).Format("Mon Jan 2 15:04 MST"), next.NextHandoff.In(loc).Format("Mon Jan 2 15:04 MST"), length)
+					}
+					s = next
+				}
 			}
 		}
 	}

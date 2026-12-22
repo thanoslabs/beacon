@@ -167,32 +167,47 @@ func (r rota) on(year int, month time.Month, day int) (time.Time, bool) {
 	return instant(r.loc, year, month, day, r.hour, r.minute), true
 }
 
-// isHandoff reports whether t is a moment at which the rotation hands over.
-func (r rota) isHandoff(t time.Time) bool {
-	y, m, d := t.In(r.loc).Date()
-	h, ok := r.on(y, m, d)
-	return ok && h.Equal(t)
+// handoffDate returns the calendar day whose handoff is at t, if t is a
+// handoff at all. That is usually the day t lies on, but not always: a
+// handoff that the clocks skip close to midnight comes late, and can lie on
+// the day after its own (23:30 on a Saturday in America/Nuuk comes at 00:30
+// on Sunday), or further when a zone skipped a whole day. When two days
+// share a moment, as in such a zone, it is the later day's.
+func (r rota) handoffDate(t time.Time) (y int, m time.Month, d int, ok bool) {
+	y, m, d = t.In(r.loc).Date()
+	for back := range 3 {
+		if h, ok := r.on(y, m, d-back); ok && h.Equal(t) {
+			return y, m, d - back, true
+		}
+	}
+	return 0, 0, 0, false
 }
 
 // next returns the handoff that ends a shift which began at start.
 //
 // When start is itself a handoff, the next one is a shift length of calendar
-// days later, at the handoff time. It is found from the date and not by
-// adding hours, so a daylight saving change moves the moment and not the
-// time on the clock.
+// days after the day that handoff belongs to, at the handoff time. It is
+// found from the date and not by adding hours, so a daylight saving change
+// moves the moment and not the time on the clock. It is always later than
+// start, even where a zone skipped a day.
 //
 // When it is not, as for a schedule that is new, it is the first handoff at
 // least one full shift length away, so that shift is never shorter than a
 // normal one.
 func (r rota) next(start time.Time) time.Time {
+	if y, m, d, ok := r.handoffDate(start); ok {
+		for day := d + r.days; ; day += r.days {
+			if h, ok := r.on(y, m, day); ok && h.After(start) {
+				return h
+			}
+		}
+	}
 	local := start.In(r.loc)
 	y, m, d := local.Date()
-	if r.isHandoff(start) {
-		h, _ := r.on(y, m, d+r.days)
-		return h
-	}
 	full := local.AddDate(0, 0, r.days)
-	for day := d + r.days; ; day++ {
+	// From two days early: the handoff of an earlier day can come late
+	// enough to count.
+	for day := d + r.days - 2; ; day++ {
 		if h, ok := r.on(y, m, day); ok && !h.Before(full) {
 			return h
 		}
@@ -202,7 +217,9 @@ func (r rota) next(start time.Time) time.Time {
 // after returns the first handoff later than t, however soon that is.
 func (r rota) after(t time.Time) time.Time {
 	y, m, d := t.In(r.loc).Date()
-	for day := d; ; day++ {
+	// From two days before t's: a handoff the clocks skipped can lie on a
+	// later day than its own.
+	for day := d - 2; ; day++ {
 		if h, ok := r.on(y, m, day); ok && h.After(t) {
 			return h
 		}
