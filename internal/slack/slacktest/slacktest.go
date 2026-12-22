@@ -74,6 +74,7 @@ type Server struct {
 	order    []string
 	calls    []Call
 	failures map[string][]Failure
+	holds    []*hold
 	// userGroups maps the ID of each user group to its members.
 	userGroups map[string][]string
 	seq        int
@@ -205,9 +206,49 @@ func (s *Server) Delete(channel, ts string) {
 	delete(s.messages, channel+":"+ts)
 }
 
+// hold is a call that is kept waiting.
+type hold struct {
+	method, contains string
+	arrived          chan struct{}
+	release          chan struct{}
+}
+
+// Hold keeps the next call of method whose body contains the text waiting,
+// as a slow Slack would, until release is called. arrived is closed when
+// the call comes. A call whose sender goes away meanwhile, as a process
+// that is killed, is dropped: nothing is posted.
+func (s *Server) Hold(method, contains string) (arrived <-chan struct{}, release func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := &hold{method: method, contains: contains, arrived: make(chan struct{}), release: make(chan struct{})}
+	s.holds = append(s.holds, h)
+	return h.arrived, sync.OnceFunc(func() { close(h.release) })
+}
+
+// held takes the hold that a call matches, if one does.
+func (s *Server) held(method string, raw []byte) *hold {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, h := range s.holds {
+		if h.method == method && strings.Contains(string(raw), h.contains) {
+			s.holds = append(s.holds[:i], s.holds[i+1:]...)
+			return h
+		}
+	}
+	return nil
+}
+
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	method := strings.TrimPrefix(r.URL.Path, "/")
 	raw, _ := io.ReadAll(r.Body)
+	if h := s.held(method, raw); h != nil {
+		close(h.arrived)
+		select {
+		case <-h.release:
+		case <-r.Context().Done():
+			return
+		}
+	}
 	var body map[string]any
 	_ = json.Unmarshal(raw, &body)
 	// users.lookupByEmail is documented with its arguments in the query or
