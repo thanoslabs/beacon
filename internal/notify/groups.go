@@ -541,6 +541,10 @@ func (p *Pipeline) enqueueEdit(ctx context.Context, tx pgx.Tx, groupID string) e
 // state changes and one update. The waiting notifications are locked first,
 // which keeps a worker from claiming one between the check and the commit of
 // the change it has to show.
+//
+// TestNotifyingAGroupDoesNotBlockItsObservers (lockorder_test.go) repeats
+// the first statement and the insert by hand, to stop between them: change
+// it with them.
 func (p *Pipeline) enqueueUpdate(ctx context.Context, tx pgx.Tx, groupID string, reason Reason) error {
 	now := p.now()
 	_, err := tx.Exec(ctx, `SELECT 1 FROM notifications
