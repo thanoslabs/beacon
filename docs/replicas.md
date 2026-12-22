@@ -42,6 +42,7 @@ A rolling update is safe: replace replicas one at a time, and wait for each to b
 - **The dead man's switch** pings only while every replica that reports is healthy, so one replica that cannot deliver silences it ([[dead-mans-switch#With several replicas]]). A replica that has stopped reporting for a minute no longer counts.
 - **Facts about the whole install**, such as the depth of the queue or who is on call, are read from Postgres by every replica alike. Read them with `max`, never `sum`; the example rules and the dashboard do ([[metrics]]).
 - **Counters are per replica.** Sum them over the replicas for the install: pages, notification attempts, alerts opened.
+- **Heartbeat watch lapses.** `beacon_heartbeat_watch_lapses_total` counts the times a replica found that no replica had looked for missed heartbeats for 15 seconds, and gave the heartbeats that were due their interval and grace again ([[heartbeats]]). With several replicas it should stay at zero through restarts and rollouts; it moves when every replica was down or none could reach Postgres. Sum it over the replicas.
 - **The log.** `another replica is not healthy` names the replica that holds back the dead man's switch and why. `check-in ignored` that goes on after a rollout means that replicas still run different files, or that an old replica applied its files last; reload or restart a replica with the new files.
 
 ## How this is tested
