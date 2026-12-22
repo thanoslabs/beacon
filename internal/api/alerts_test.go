@@ -250,7 +250,7 @@ func TestGetAlert(t *testing.T) {
 	got, _ := json.Marshal(body)
 	want := `{"acknowledged_at":null,"actions":["acknowledge","snooze","resolve"],"annotations":{"summary":"DiskFull on db1"},"fingerprint":"DiskFull/db1",` +
 		`"group_id":"` + a.GroupID + `","id":"` + a.ID + `","inhibited_by":null,"labels":{"alertname":"DiskFull","host":"db1"},"last_received_at":"2026-03-01T12:01:00Z",` +
-		`"links":{"generator":"https://prometheus.example.com/graph"},"maintenance":null,"resolved_at":null,"routing_rule":"platform-critical","service":"postgres","severity":"critical",` +
+		`"links":{"generator":"https://prometheus.example.com/graph"},"maintenance":null,"paging":false,"resolved_at":null,"routing_rule":"platform-critical","service":"postgres","severity":"critical",` +
 		`"snoozed_until":null,"source":"prod","started_at":"2026-03-01T12:01:00Z","status":"firing","team":"platform"}`
 	if code != http.StatusOK || string(got) != want {
 		t.Errorf("GET = %d\n%s\nwant\n%s", code, got, want)
@@ -449,5 +449,68 @@ func TestActOnAGroup(t *testing.T) {
 		if code, _ := f.call(f.ada, http.MethodPost, "/api/v1/alert-groups/"+id+"/resolve", ""); code != http.StatusNotFound {
 			t.Errorf("resolve of the group %s = %d, want 404", id, code)
 		}
+	}
+}
+
+// TestPaging: an alert is paging while it fires in a group whose escalation
+// has run a step and waits for the next, or has run them all; not before
+// its first step, and not once someone responded.
+func TestPaging(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	policy := provisiontest.Row(t, f.pool, provision.EscalationPolicies, "default")
+	paged := f.fire("DiskFull", "db1", alert.SeverityCritical, nil)
+	waiting := f.fire("HighLoad", "web1", alert.SeverityWarning, nil)
+	exhausted := f.fire("CertExpires", "lb1", alert.SeverityInfo, nil)
+	escalate := func(a alert.Alert, status string) {
+		t.Helper()
+		next := "now()"
+		if status != "active" {
+			next = "NULL"
+		}
+		if _, err := f.pool.Exec(ctx, `INSERT INTO escalations (alert_group_id, escalation_policy_id, status, step_index, next_step_at, created_at, updated_at)
+			VALUES ($1, $2, $3, 0, `+next+`, now(), now())`, a.GroupID, policy, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	escalate(paged, "active")
+	escalate(exhausted, "exhausted")
+
+	paging := func(id string) any {
+		t.Helper()
+		_, body := f.call(f.ada, "GET", "/api/v1/alerts/"+id, "")
+		return body["paging"]
+	}
+	if paging(paged.ID) != true || paging(exhausted.ID) != true || paging(waiting.ID) != false {
+		t.Errorf("paging = %v, %v, %v; want true for the escalated alerts and false for the one before its first step", paging(paged.ID), paging(exhausted.ID), paging(waiting.ID))
+	}
+	if _, body := f.call(f.ada, "GET", "/api/v1/alerts?paging=true", ""); names(body) != "CertExpires/lb1 firing, DiskFull/db1 firing" {
+		t.Errorf("paging=true = %s", names(body))
+	}
+	if _, body := f.call(f.ada, "GET", "/api/v1/alerts?paging=false", ""); names(body) != "HighLoad/web1 firing" {
+		t.Errorf("paging=false = %s", names(body))
+	}
+	if code, body := f.call(f.ada, "GET", "/api/v1/alerts?paging=yes", ""); code != http.StatusBadRequest || body["field"] != "paging" {
+		t.Errorf("paging=yes = %d %v", code, body)
+	}
+
+	// Someone responds: nobody is being paged about it any more.
+	if _, err := f.alerts.Apply(ctx, paged.ID, alert.ActionAcknowledge, alert.User(f.ada.UserID, "Ada"), alert.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if paging(paged.ID) != false {
+		t.Error("an acknowledged alert is still paging")
+	}
+	// The group's escalation stopped because nothing in it fires: an alert
+	// that joins it is not paged for.
+	if _, err := f.pool.Exec(ctx, `UPDATE escalations SET status = 'acknowledged', next_step_at = NULL WHERE alert_group_id = $1`, paged.GroupID); err != nil {
+		t.Fatal(err)
+	}
+	joined := f.fire("DiskFull", "db2", alert.SeverityCritical, nil)
+	if joined.GroupID != paged.GroupID {
+		t.Fatalf("the alert did not join the group")
+	}
+	if paging(joined.ID) != false {
+		t.Error("an alert that joined a group whose escalation was stopped is paging")
 	}
 }

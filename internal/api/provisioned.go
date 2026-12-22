@@ -25,6 +25,7 @@ const (
 	IntegrationsPath = "/api/v1/integrations"
 	PoliciesPath     = "/api/v1/escalation-policies"
 	RoutingPath      = "/api/v1/routing"
+	InhibitionPath   = "/api/v1/inhibition-rules"
 	TeamsPath        = "/api/v1/teams"
 	UsersPath        = "/api/v1/users"
 )
@@ -68,6 +69,7 @@ func (h *Provisioned) Routes() []access.Route {
 		get(IntegrationsPath, h.integrations), get(IntegrationsPath+"/{name}", h.integrations),
 		get(PoliciesPath, h.policies), get(PoliciesPath+"/{name}", h.policies),
 		get(RoutingPath, h.routing),
+		get(InhibitionPath, h.inhibitionRules),
 		get(TeamsPath, h.teams), get(TeamsPath+"/{name}", h.teams),
 		get(UsersPath, h.users),
 	}
@@ -330,6 +332,35 @@ func (h *Provisioned) routing(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	Write(h.logger, w, r, http.StatusOK, body)
+}
+
+// inhibitionBody is an inhibition rule, as the API answers: while an open
+// alert matches Source, the alerts that match Target and share the labels
+// of Equal with it are held back.
+type inhibitionBody struct {
+	Name        string       `json:"name"`
+	Source      matchersBody `json:"source"`
+	Target      matchersBody `json:"target"`
+	Equal       []string     `json:"equal"`
+	Provisioned bool         `json:"provisioned"`
+}
+
+type matchersBody struct {
+	Match   map[string]string `json:"match"`
+	MatchRE map[string]string `json:"match_re"`
+}
+
+func (h *Provisioned) inhibitionRules(w http.ResponseWriter, r *http.Request) {
+	var out []inhibitionBody
+	for _, rule := range h.cfg.Load().InhibitionRules {
+		out = append(out, inhibitionBody{
+			Name:   rule.Name,
+			Source: matchersBody{Match: nonNil(rule.Source.Match), MatchRE: nonNil(rule.Source.MatchRE)},
+			Target: matchersBody{Match: nonNil(rule.Target.Match), MatchRE: nonNil(rule.Target.MatchRE)},
+			Equal:  append([]string{}, rule.Equal...), Provisioned: true,
+		})
+	}
+	answer(h, w, r, "inhibition_rules", "inhibition rule", out, func(i inhibitionBody) string { return i.Name })
 }
 
 // teamBody is a team, as the API answers: what the files say, and who its

@@ -221,6 +221,9 @@ type AlertBody struct {
 	// InhibitedBy is what inhibits the alert now, or null. A resolved alert
 	// is never inhibited.
 	InhibitedBy *InhibitionRef `json:"inhibited_by"`
+	// Paging says that Beacon is paging someone about the alert and nobody
+	// has responded yet (alert.View.Paging).
+	Paging bool `json:"paging"`
 }
 
 func optional(s string) *string {
@@ -264,7 +267,7 @@ func AlertOf(v alert.View) AlertBody {
 		Team: optional(v.Team), Service: optional(v.Service), RoutingRule: optional(v.RoutingRule),
 		StartedAt: v.StartedAt.UTC(), LastReceivedAt: v.LastReceivedAt.UTC(),
 		AcknowledgedAt: utc(v.AcknowledgedAt), SnoozedUntil: utc(v.SnoozedUntil), ResolvedAt: utc(v.ResolvedAt),
-		Actions: actionsOf(v.Status),
+		Actions: actionsOf(v.Status), Paging: v.Paging,
 	}
 }
 
@@ -292,9 +295,9 @@ func (h *Alerts) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	for name := range q {
 		switch name {
-		case "status", "severity", "team", "service", "source", "group", "limit", "cursor":
+		case "status", "severity", "team", "service", "source", "group", "paging", "limit", "cursor":
 		default:
-			Fail(h.logger, w, r, http.StatusBadRequest, name, "is not a filter of this list; the filters are status, severity, team, service, source and group")
+			Fail(h.logger, w, r, http.StatusBadRequest, name, "is not a filter of this list; the filters are status, severity, team, service, source, group and paging")
 			return
 		}
 	}
@@ -318,6 +321,15 @@ func (h *Alerts) list(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.Severities = append(f.Severities, severity)
+	}
+	switch q.Get("paging") {
+	case "":
+	case "true", "false":
+		paging := q.Get("paging") == "true"
+		f.Paging = &paging
+	default:
+		Fail(h.logger, w, r, http.StatusBadRequest, "paging", "must be true or false")
+		return
 	}
 	if f.GroupID != "" && !IsUUID(f.GroupID) {
 		Fail(h.logger, w, r, http.StatusBadRequest, "group", "must be the identifier of an alert group")

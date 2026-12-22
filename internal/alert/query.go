@@ -24,6 +24,13 @@ type View struct {
 	Source      string
 	Team        string
 	RoutingRule string
+	// Paging says that Beacon is paging someone about the alert and nobody
+	// has responded yet: the alert is firing, and its group's escalation has
+	// run a step and is either waiting for the next one or has run them all.
+	// It is false once someone acknowledges or snoozes the alert, and for an
+	// alert that joined a group whose escalation someone had already
+	// stopped, because nobody is paged for it.
+	Paging bool
 }
 
 // Position is where a list of alerts continues: after the alert that began
@@ -44,6 +51,8 @@ type Filter struct {
 	Source  string
 	// GroupID is the group the alerts belong to.
 	GroupID string
+	// Paging, when set, keeps the alerts whose Paging is the same.
+	Paging *bool
 	// After continues a list from where the last one ended.
 	After *Position
 	// Limit bounds the list. It must be positive.
@@ -53,7 +62,14 @@ type Filter struct {
 const viewColumns = `a.id::text, a.source_id::text, a.group_id::text, a.fingerprint, a.status, a.severity,
 	a.labels, a.annotations, a.links, a.started_at, a.last_received_at, a.acknowledged_at, a.snoozed_until, a.resolved_at,
 	COALESCE(a.routing_rule_id::text, ''), COALESCE(a.team_id::text, ''), COALESCE(a.service, ''),
-	s.name, COALESCE(t.name, ''), COALESCE(r.name, '')`
+	s.name, COALESCE(t.name, ''), COALESCE(r.name, ''), ` + pagingColumn
+
+// pagingColumn is View.Paging. An escalation's row exists once its first
+// step has run (Pipeline.startEscalation), and its status is active while
+// it waits for the next step and exhausted once every step ran with nobody
+// responding; it is acknowledged when no alert of the group was firing.
+const pagingColumn = `(a.status = 'firing' AND EXISTS (SELECT 1 FROM escalations e
+	WHERE e.alert_group_id = a.group_id AND e.status IN ('active', 'exhausted')))`
 
 const viewFrom = ` FROM alerts a JOIN sources s ON s.id = a.source_id
 	LEFT JOIN teams t ON t.id = a.team_id LEFT JOIN routing_rules r ON r.id = a.routing_rule_id`
@@ -63,7 +79,7 @@ func scanView(row pgx.CollectableRow) (View, error) {
 	a := &v.Alert
 	err := row.Scan(&a.ID, &a.SourceID, &a.GroupID, &a.Fingerprint, &a.Status, &a.Severity,
 		&a.Labels, &a.Annotations, &a.Links, &a.StartedAt, &a.LastReceivedAt, &a.AcknowledgedAt, &a.SnoozedUntil, &a.ResolvedAt,
-		&a.RoutingRuleID, &a.TeamID, &a.Service, &v.Source, &v.Team, &v.RoutingRule)
+		&a.RoutingRuleID, &a.TeamID, &a.Service, &v.Source, &v.Team, &v.RoutingRule, &v.Paging)
 	return v, err
 }
 
@@ -97,6 +113,9 @@ func (s *Store) List(ctx context.Context, f Filter) ([]View, error) {
 	}
 	if f.GroupID != "" {
 		where = append(where, "a.group_id = "+arg(f.GroupID)+"::uuid")
+	}
+	if f.Paging != nil {
+		where = append(where, pagingColumn+" = "+arg(*f.Paging))
 	}
 	if f.After != nil {
 		where = append(where, "(a.started_at, a.id) < ("+arg(f.After.StartedAt)+", "+arg(f.After.ID)+"::uuid)")

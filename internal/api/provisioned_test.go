@@ -90,6 +90,11 @@ routing:
       service: postgres
       escalation_policy: default
       group_interval: 1m
+inhibition_rules:
+  - name: host-down
+    source: {match: {alertname: HostDown}}
+    target: {match_re: {alertname: "Disk.*"}}
+    equal: [host]
 `
 
 var provisionedSecrets = map[string]string{
@@ -181,6 +186,8 @@ func TestProvisionedObjectsAreReadable(t *testing.T) {
 		{"/api/v1/routing", `{"group_by":["alertname","cluster"],"group_wait":"10s","group_interval":"5m","default":{"team":"platform","escalation_policy":"default"},` +
 			`"rules":[{"name":"database","match":{"team":"dba"},"match_re":{"severity":"critical|page"},"team":null,"service":"postgres","escalation_policy":"default",` +
 			`"group_by":["alertname","cluster"],"group_wait":"10s","group_interval":"1m"}],"provisioned":true}`},
+		{"/api/v1/inhibition-rules", `{"inhibition_rules":[{"name":"host-down","source":{"match":{"alertname":"HostDown"},"match_re":{}},` +
+			`"target":{"match":{},"match_re":{"alertname":"Disk.*"}},"equal":["host"],"provisioned":true}]}`},
 	}
 	for _, tt := range tests {
 		if code, _, raw := f.get(access.RoleMember, tt.path); code != http.StatusOK || raw != tt.want {
@@ -215,7 +222,7 @@ func TestProvisionedObjectsAreReadable(t *testing.T) {
 
 	// A configuration without the optional parts.
 	f.h.SetConfig(config.Config{})
-	for _, path := range []string{"/api/v1/sources", "/api/v1/integrations", "/api/v1/escalation-policies", "/api/v1/teams"} {
+	for _, path := range []string{"/api/v1/sources", "/api/v1/integrations", "/api/v1/escalation-policies", "/api/v1/teams", "/api/v1/inhibition-rules"} {
 		if code, _, raw := f.get(access.RoleMember, path); code != http.StatusOK || !strings.HasSuffix(raw, `":[]}`) {
 			t.Errorf("GET %s without configuration = %d %s, want an empty list", path, code, raw)
 		}

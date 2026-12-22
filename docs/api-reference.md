@@ -65,6 +65,7 @@ Do not edit this page. Change `internal/api/openapi.yaml`, then run `go test ./i
 | `POST /api/v1/config/reload` | Admin | Reload the configuration files |
 | `GET /api/v1/escalation-policies` | Member | List the escalation policies |
 | `GET /api/v1/escalation-policies/<name>` | Member | Read one escalation policy |
+| `GET /api/v1/inhibition-rules` | Member | List the inhibition rules: which open alerts hold back which |
 | `GET /api/v1/integrations` | Member | List the integrations, without credentials |
 | `GET /api/v1/integrations/<name>` | Member | Read one integration, without credentials |
 | `GET /api/v1/routing` | Member | Read the routing block: grouping, the default route and the rules in order |

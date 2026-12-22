@@ -32,6 +32,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/postgres"
 	"github.com/thanoslabs/beacon/internal/progress"
 	"github.com/thanoslabs/beacon/internal/schedule"
+	"github.com/thanoslabs/beacon/internal/search"
 	"github.com/thanoslabs/beacon/internal/server"
 	"github.com/thanoslabs/beacon/internal/silence"
 	"github.com/thanoslabs/beacon/internal/slack"
@@ -224,6 +225,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 		alertsAPI:           api.NewAlerts(logger, alerts),
 		notesAPI:            api.NewNotes(logger, alerts),
 		provisionedAPI:      api.NewProvisioned(logger, pool),
+		searchAPI:           search.NewHandler(logger, pool, alerts, windows),
 		schedules:           schedules,
 		scheduleAPI:         schedule.NewHandler(logger, schedules),
 		identities:          identities,
