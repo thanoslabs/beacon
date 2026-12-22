@@ -272,7 +272,7 @@ When Beacon starts, it makes its database match the files. Each provisioned obje
 | A renamed object | The name is the identity, so this is a removal and a creation. History stays with the old name. |
 | A removed object that returns under the same name | It is the same object again, with its history. |
 
-The whole change is applied together or not at all. Applying the same files again changes nothing, and several replicas that start together do not get in each other's way. Run every replica with the same files: if two disagree, each applies its own and the last one wins.
+The whole change is applied together or not at all. Applying the same files again changes nothing, and several replicas that start together do not get in each other's way. Run every replica with the same files: if two disagree, each applies its own and the last one wins (see [[#Replicas with different files during a rollout]]).
 
 Provisioned objects are read-only everywhere else. Nothing but the files can change them.
 
@@ -293,6 +293,19 @@ An admin can ask for the same over HTTP, with `POST /api/v1/config/reload` (see 
 - Secrets kept in files are read again, so a reload also picks up a rotated secret. Secrets from environment variables cannot change while the process runs; rotating one needs a restart.
 - Each replica reloads on its own. Send the signal to every replica.
 - Process settings (flags and their environment variables) are not part of the configuration and need a restart.
+
+### Replicas with different files during a rollout
+
+While a change of the files rolls out, some replicas run the old files and some the new. This is what happens:
+
+- Replicas apply their files one at a time. An application holds an advisory lock in Postgres from the first row it reconciles to the last timer it sets, so two replicas never mix their files in the database and never wait for each other in a circle. A replica that waits more than a few seconds logs `waiting for another replica to apply its configuration`; one that waits two minutes gives up, and its start or reload fails with an error that says so. A replica that dies or is cut off while it holds the lock lets go of it within about a minute when it is connected to Postgres directly. Through a proxy (Cloud SQL Auth Proxy, RDS Proxy, PgBouncer in session mode), Postgres sees the proxy's connection, and the lock is let go only when the proxy notices that the replica is gone.
+- The database holds the files that were applied **last**, in every table: the provisioned rows, the positions of schedules, the timers of heartbeats and summaries, and Slack user groups. Usually those are the new files once the rollout ends. They are not when a replica on the old files starts or reloads after the new ones, for instance when an old pod is restarted before it is replaced: the old files are then back in the database, while the new replicas run the new ones, until a replica with the new files applies them again. After a rollout, reload one new replica (`POST /api/v1/config/reload`, or `SIGHUP`) or restart it, and the database holds the new files. Refusing to apply older files is planned (#164).
+- In the process, each replica follows its own files until it has the new ones: it accepts the sources, routes by the rules and runs the escalation steps that its files name. An alert that reaches an old replica during the rollout is routed by the old rules and keeps that route. A step of an escalation is read from the policies of whichever replica runs it.
+- A removed object stops working on a replica when that replica has the new files.
+
+Applying holds the lock on a connection of its own, beside the pool that `--database-max-conns` sizes, so each replica opens one more connection while it applies. An advisory lock belongs to a session: point `BEACON_DATABASE_URL` at Postgres directly, or at a pooler in session mode. A pooler in transaction mode, such as PgBouncer with `pool_mode = transaction`, would let go of the lock between statements.
+
+A replica applies its files before it answers any request, its probes included, so a start can wait up to two minutes for another replica. A liveness probe must allow for that: in Kubernetes, give the container a `startupProbe` on `/healthz` whose `failureThreshold` times `periodSeconds` is at least about 150 seconds (for example `periodSeconds: 10` and `failureThreshold: 15`), or an `initialDelaySeconds` as long on the liveness probe. The readiness probe on `/readyz` needs nothing more.
 
 Three [[metrics]] follow reloads:
 

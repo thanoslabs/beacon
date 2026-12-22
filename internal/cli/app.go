@@ -28,6 +28,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/ingest"
 	"github.com/thanoslabs/beacon/internal/metrics"
 	"github.com/thanoslabs/beacon/internal/notify"
+	"github.com/thanoslabs/beacon/internal/postgres"
 	"github.com/thanoslabs/beacon/internal/provision"
 	"github.com/thanoslabs/beacon/internal/routing"
 	"github.com/thanoslabs/beacon/internal/schedule"
@@ -242,39 +243,16 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	rows, err := provision.Reconcile(ctx, p.pool, cfg)
+	// Replicas that apply configurations at the same moment, as during a
+	// rollout, take turns for the whole of the database's part, so that each
+	// step sees the configuration of one replica and the last to apply wins
+	// in every table. Without that, two configurations that order their
+	// schedules differently lock the positions in opposite orders.
+	st, err := p.storeInTurn(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	// The router is built before anything is swapped, like the rows: if it
-	// cannot be, the configuration that was active stays active.
-	router, err := routing.New(cfg.Routing, routing.Refs{
-		Rules: rows.IDs[provision.RoutingRules], Teams: rows.IDs[provision.Teams], Policies: rows.IDs[provision.EscalationPolicies],
-	})
-	if err != nil {
-		return err
-	}
-	// Positions are runtime state that follows the rows: a new schedule
-	// starts its rotation here, and one that left the files ends.
-	rotations, err := p.applySchedules(ctx, cfg, rows.IDs[provision.Schedules])
-	if err != nil {
-		return err
-	}
-	// So is the state of heartbeats, whose timers follow the files.
-	sources := make([]ingest.Source, 0, len(cfg.Sources))
-	for _, s := range cfg.Sources {
-		sources = append(sources, ingest.Source{ID: rows.IDs[provision.Sources][s.Name], Source: s})
-	}
-	if err := p.heartbeats.Apply(ctx, ingest.Heartbeats(sources)); err != nil {
-		return err
-	}
-	// The timers of the recurring summaries follow the files too.
-	if err := p.summaries.Apply(ctx, summaryPlans(cfg, rows.IDs)); err != nil {
-		return err
-	}
-	if err := p.userGroups.Apply(ctx, p.slackUserGroups(cfg, rows.IDs)); err != nil {
-		return err
-	}
+	rows, router, rotations, sources := st.rows, st.router, st.rotations, st.sources
 	for _, c := range rows.Changes {
 		p.logger.InfoContext(ctx, "provisioned object "+string(c.Action), slog.String("kind", string(c.Kind)), slog.String("name", c.Name))
 	}
@@ -315,6 +293,89 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 	p.successful.Set(1)
 	p.lastOK.SetToCurrentTime()
 	return nil
+}
+
+// applyLockKey names the advisory lock that makes replicas apply their
+// configurations one at a time. It differs from the lock of
+// provision.Reconcile, which is taken while this one is held.
+const applyLockKey = "beacon: apply configuration"
+
+// applyLockTimeout bounds the wait for another replica to apply its
+// configuration. An application takes seconds; a holder that takes longer
+// is stuck, and failing says so instead of hanging every replica that
+// starts. A holder that died lets go within about a minute.
+const applyLockTimeout = 2 * time.Minute
+
+// storeInTurn is store, while no other replica stores a configuration.
+//
+// When the lock was lost while store ran, another replica may have applied
+// its files at the same time, so store runs once more under a fresh lock.
+// The database then holds these files whole, and only a second failure
+// fails the application.
+func (p *provisioner) storeInTurn(ctx context.Context, cfg config.Config) (st stored, err error) {
+	lock := postgres.Lock{Key: applyLockKey, Timeout: applyLockTimeout, Notice: 5 * time.Second, Waiting: func() {
+		p.logger.WarnContext(ctx, "waiting for another replica to apply its configuration", slog.Duration("timeout", applyLockTimeout))
+	}}
+	inTurn := func() error {
+		return postgres.WithLock(ctx, p.pool, lock, func(ctx context.Context) (err error) {
+			st, err = p.store(ctx, cfg)
+			return err
+		})
+	}
+	err = inTurn()
+	if errors.Is(err, postgres.ErrLockLost) {
+		p.logger.WarnContext(ctx, "the lock was lost while the configuration was applied; applying it again", slog.Any("error", err))
+		err = inTurn()
+	}
+	return st, err
+}
+
+// stored is what store did, for apply to swap in.
+type stored struct {
+	rows      provision.Result
+	router    *routing.Router
+	rotations schedule.Applied
+	sources   []ingest.Source
+}
+
+// store makes the database follow cfg: the provisioned rows, the positions
+// of schedules, and the timers that follow the files. It changes nothing in
+// the process. The router is built here too, before anything is swapped.
+func (p *provisioner) store(ctx context.Context, cfg config.Config) (st stored, err error) {
+	rows, err := provision.Reconcile(ctx, p.pool, cfg)
+	if err != nil {
+		return stored{}, err
+	}
+	// The router is built before anything is swapped, like the rows: if it
+	// cannot be, the configuration that was active stays active.
+	router, err := routing.New(cfg.Routing, routing.Refs{
+		Rules: rows.IDs[provision.RoutingRules], Teams: rows.IDs[provision.Teams], Policies: rows.IDs[provision.EscalationPolicies],
+	})
+	if err != nil {
+		return stored{}, err
+	}
+	// Positions are runtime state that follows the rows: a new schedule
+	// starts its rotation here, and one that left the files ends.
+	rotations, err := p.applySchedules(ctx, cfg, rows.IDs[provision.Schedules])
+	if err != nil {
+		return stored{}, err
+	}
+	// So is the state of heartbeats, whose timers follow the files.
+	sources := make([]ingest.Source, 0, len(cfg.Sources))
+	for _, s := range cfg.Sources {
+		sources = append(sources, ingest.Source{ID: rows.IDs[provision.Sources][s.Name], Source: s})
+	}
+	if err := p.heartbeats.Apply(ctx, ingest.Heartbeats(sources)); err != nil {
+		return stored{}, err
+	}
+	// The timers of the recurring summaries follow the files too.
+	if err := p.summaries.Apply(ctx, summaryPlans(cfg, rows.IDs)); err != nil {
+		return stored{}, err
+	}
+	if err := p.userGroups.Apply(ctx, p.slackUserGroups(cfg, rows.IDs)); err != nil {
+		return stored{}, err
+	}
+	return stored{rows: rows, router: router, rotations: rotations, sources: sources}, nil
 }
 
 // The credentials that compose.yaml falls back to, so that Beacon can be
