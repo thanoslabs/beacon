@@ -8,7 +8,7 @@ test("a maintenance window is created, keeps an alert quiet that is shown as in 
 
   await signIn(page, "grace");
   await openMenu(page);
-  await page.getByRole("link", { name: "Maintenance" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Maintenance", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Maintenance windows" })).toBeVisible();
 
   // The window of the files is shown, and is not the app's to end.

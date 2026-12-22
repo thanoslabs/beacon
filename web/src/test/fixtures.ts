@@ -29,6 +29,7 @@ export function alertOf(over: Partial<Alert> = {}): Alert {
     resolved_at: status === "resolved" ? "2026-12-01T10:30:00Z" : null,
     maintenance: null,
     inhibited_by: null,
+    paging: false,
     actions: status === "resolved" ? [] : status === "firing" ? ["acknowledge", "snooze", "resolve"] : ["snooze", "resolve"],
     ...over,
   };

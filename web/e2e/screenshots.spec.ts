@@ -25,8 +25,44 @@ export async function capture(page: Page, name: string): Promise<void> {
   await page.emulateMedia({ colorScheme: looks[0].colorScheme });
 }
 
+/**
+ * Draws the fire at rest, as for someone who asks for less motion, so that
+ * the picture does not depend on the moment it is taken.
+ */
+async function settleFire(page: Page): Promise<void> {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+}
+
 test.describe("screenshots", () => {
   test.skip(!process.env.BEACON_SCREENSHOTS, "set BEACON_SCREENSHOTS=1 to take the screenshots of the documentation");
+
+  // First, while no alert is open.
+  test("home, in each mood", async ({ page, request }) => {
+    await signIn(page, "ada");
+    await expect(page.getByText("All quiet: no alert is open.")).toBeVisible();
+    await settleFire(page);
+    await capture(page, "home-sleep");
+
+    const disk = await deliver(request, { labels: { alertname: "DiskFull", host: "db1", service: "postgres", severity: "critical" }, annotations: { summary: "Disk is full on db1" } });
+    await expect(page.getByText(/^Active incident/)).toBeVisible();
+    await settleFire(page);
+    await capture(page, "home-fire");
+
+    await page.goto(`/alerts/${disk}`);
+    await page.getByRole("button", { name: "Acknowledge" }).first().click();
+    await expect(page.getByText("Acknowledged", { exact: true }).first()).toBeVisible();
+    await page.goto("/");
+    await expect(page.getByText("Alerts are open, and nobody is waiting to be paged.")).toBeVisible();
+    await settleFire(page);
+    await capture(page, "home-calm");
+
+    await page.getByRole("combobox", { name: "Search Beacon" }).fill("platform");
+    await expect(page.getByRole("listbox", { name: "Search results" })).toBeVisible();
+    await capture(page, "home-search");
+    await page.goto(`/alerts/${disk}`);
+    await page.getByRole("button", { name: "Resolve" }).first().click();
+    await signOut(page);
+  });
 
   test("sign-in and account", async ({ page }) => {
     await page.goto("/");

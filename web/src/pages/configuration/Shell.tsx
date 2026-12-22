@@ -1,5 +1,6 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { useLocation } from "react-router";
 import { ErrorNotice, Loading, PageHead, Provisioned, useTitle } from "../../app/ui";
 
 /**
@@ -9,6 +10,7 @@ import { ErrorNotice, Loading, PageHead, Provisioned, useTitle } from "../../app
  */
 export function ConfigurationPage<T>({ title, query, children }: { title: string; query: UseQueryResult<T>; children: (data: T) => ReactNode }) {
   useTitle(title);
+  useScrollToHash(query.data !== undefined);
   return (
     <div className="page">
       <PageHead title={title} />
@@ -34,4 +36,22 @@ export function Pairs({ pairs, operator = "=" }: { pairs: Record<string, string>
       ))}
     </span>
   );
+}
+
+/**
+ * Brings the object that the address names after # into view once the page
+ * shows it, as a link from the search does: #team-platform.
+ */
+export function useScrollToHash(ready: boolean): void {
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (!ready || hash === "") {
+      return;
+    }
+    // After the frame has scrolled the new page to its top.
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView({ block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ready, hash]);
 }

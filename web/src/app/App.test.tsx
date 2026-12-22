@@ -67,13 +67,33 @@ describe("a stranger", () => {
 });
 
 describe("someone who is signed in", () => {
-  it("lands on the alerts", async () => {
+  it("lands on the home page, and the alerts are a link away", async () => {
     fakeApi({ "GET /api/v1/me": grace, "GET /api/v1/alerts": { alerts: [] }, "GET /api/v1/teams": { teams: [] } });
+    const user = userEvent.setup();
     renderApp(<App />);
 
+    expect(await screen.findByRole("combobox", { name: "Search Beacon" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Beacon" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByText("All quiet: no alert is open.")).toBeInTheDocument();
+
+    await user.click(within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Alerts" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Alerts" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Alerts" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Home" })).not.toHaveAttribute("aria-current");
     expect(await screen.findByText("No open alerts")).toBeInTheDocument();
+  });
+
+  it("goes to the search from any page with the shortcut", async () => {
+    fakeApi({ "GET /api/v1/me": grace, "GET /api/v1/alerts": { alerts: [] }, "GET /api/v1/teams": { teams: [] } });
+    const user = userEvent.setup();
+    renderApp(<App />, { at: "/alerts" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Alerts" })).toBeInTheDocument();
+
+    await user.keyboard("{Control>}k{/Control}");
+    const box = await screen.findByRole("combobox", { name: "Search Beacon" });
+    await waitFor(() => expect(box).toHaveFocus());
+    await user.keyboard("{Meta>}k{/Meta}");
+    expect(box).toHaveFocus();
   });
 
   it("sees who they are on the account page, inside the frame", async () => {

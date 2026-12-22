@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, NavLink, NavigationType, Outlet, useLocation, useNavigationType } from "react-router";
+import { Link, NavLink, NavigationType, Outlet, useLocation, useNavigate, useNavigationType } from "react-router";
+import { BeaconIcon } from "./beacon/BeaconIcon";
+import { useFavicon, useMood } from "./beacon/mood";
+import { isSearchShortcut } from "./search/results";
 import { ErrorNotice } from "./ui";
 import { useSession, useSignOut } from "./session";
 import { useTheme, type Theme } from "./theme";
@@ -7,6 +10,8 @@ import { useTheme, type Theme } from "./theme";
 interface NavItem {
   to: string;
   label: string;
+  /** Active only at exactly this address, not below it. */
+  end?: boolean;
 }
 
 interface NavSection {
@@ -19,6 +24,7 @@ const sections: NavSection[] = [
   {
     heading: "Respond",
     items: [
+      { to: "/", label: "Home", end: true },
       { to: "/alerts", label: "Alerts" },
       { to: "/on-call", label: "On call" },
       { to: "/silences", label: "Silences" },
@@ -50,6 +56,23 @@ export function Layout() {
   const navigation = useNavigationType();
   const main = useRef<HTMLElement>(null);
   const shown = useRef(location.pathname);
+  const navigate = useNavigate();
+  const { mood } = useMood();
+  const atHome = location.pathname === "/";
+  useFavicon(mood);
+
+  // Cmd+K or Ctrl+K, anywhere: to the search of the home page.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!isSearchShortcut(event)) {
+        return;
+      }
+      event.preventDefault();
+      void navigate("/", { state: { search: Date.now() }, replace: atHome });
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navigate, atHome]);
 
   // A page that a person went to starts at its top, with the menu closed and
   // the keyboard at the page, as after a page load. A redirect is not a
@@ -60,11 +83,13 @@ export function Layout() {
     }
     shown.current = location.pathname;
     setOpen(false);
-    if (navigation !== NavigationType.Replace) {
+    // The search shortcut puts the keyboard in the search box instead.
+    const toSearch = (location.state as { search?: unknown } | null)?.search !== undefined;
+    if (navigation !== NavigationType.Replace && !toSearch) {
       main.current?.focus();
       window.scrollTo(0, 0);
     }
-  }, [location.pathname, navigation]);
+  }, [location.pathname, location.state, navigation]);
 
   return (
     <div className="frame">
@@ -73,7 +98,7 @@ export function Layout() {
       </a>
       <header className="sidebar" data-open={open}>
         <Link className="brand" to="/">
-          <img src="/favicon.svg" alt="" />
+          <BeaconIcon mood={mood} className="brand-icon" />
           Beacon
         </Link>
         <button
@@ -94,7 +119,9 @@ export function Layout() {
               <ul>
                 {section.items.map((item) => (
                   <li key={item.to}>
-                    <NavLink to={item.to}>{item.label}</NavLink>
+                    <NavLink to={item.to} end={item.end}>
+                      {item.label}
+                    </NavLink>
                   </li>
                 ))}
               </ul>

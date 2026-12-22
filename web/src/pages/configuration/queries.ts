@@ -6,6 +6,7 @@ export type Routing = Schemas["Routing"];
 export type Team = Schemas["Team"];
 export type Source = Schemas["Source"];
 export type Integration = Schemas["Integration"];
+export type InhibitionRule = Schemas["InhibitionRule"];
 
 // What the files define changes only at a reload.
 const staleTime = 30_000;
@@ -38,4 +39,8 @@ export function useSources() {
 
 export function useIntegrations() {
   return useQuery({ queryKey: ["integrations"], queryFn: ({ signal }) => unwrap(api.GET("/api/v1/integrations", { signal })), staleTime });
+}
+
+export function useInhibitionRules() {
+  return useQuery({ queryKey: ["inhibition-rules"], queryFn: ({ signal }) => unwrap(api.GET("/api/v1/inhibition-rules", { signal })), staleTime });
 }
