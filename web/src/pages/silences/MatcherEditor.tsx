@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { ApiError } from "../../api/client";
 import { Loading } from "../../app/ui";
-import { MaintenanceBadge, StatusBadge } from "../alerts/Badges";
+import { InhibitedBadge, MaintenanceBadge, StatusBadge } from "../alerts/Badges";
 import { alertSummary, alertTitle } from "../alerts/text";
 import { usePreview, useSettled, type Matcher } from "./queries";
 
@@ -137,6 +137,7 @@ export function MatcherPreview({ matchers, title, later }: { matchers: Matcher[]
                     <Link to={`/alerts/${alert.id}`}>{alertTitle(alert)}</Link>
                     <StatusBadge status={alert.status} />
                     <MaintenanceBadge alert={alert} />
+                    <InhibitedBadge alert={alert} />
                     {alertSummary(alert) !== undefined && <span className="muted">{alertSummary(alert)}</span>}
                   </li>
                 ))}

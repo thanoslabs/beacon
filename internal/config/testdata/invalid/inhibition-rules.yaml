@@ -1,0 +1,23 @@
+inhibition_rules:
+  - name: Cluster-down
+    source:
+      match: {alertname: ClusterDown}
+    target: {}
+    equal: [cluster, cluster, 1bad]
+  - name: empty-source
+    source:
+      match: {team: ""}
+      match_re: {team: "x", host: "("}
+    target:
+      match_re: {severity: ".*"}
+  - name: cluster-down
+    source:
+      match: {alertname: ClusterDown}
+    target:
+      match: {severity: warning}
+    equal: [cluster]
+  - name: cluster-down
+    source:
+      match: {alertname: ClusterDown}
+    target:
+      match: {severity: warning}

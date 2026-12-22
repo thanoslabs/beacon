@@ -44,6 +44,9 @@ const (
 	actionAcknowledge = "beacon_acknowledge"
 	actionSnooze      = "beacon_snooze"
 	actionResolve     = "beacon_resolve"
+	// actionNote opens the form in which a person writes a note on the
+	// group (notes.go).
+	actionNote = "beacon_note"
 )
 
 // SnoozeDuration is how long the snooze button snoozes for.
@@ -61,21 +64,25 @@ var buttons = []struct {
 }
 
 // actionsBlock returns the buttons for the actions that the state of at least
-// one alert allows, or false when there are none. The value of each button is
-// the group to act on: a press applies to every alert of the group that
-// allows the action.
-func actionsBlock(alerts []alert.Alert) (block, bool) {
+// one alert allows, and the button that adds a note, which every state
+// allows: what was found is often written down after the alert resolved.
+// The value of each button is the group to act on: a press applies to every
+// alert of the group that allows the action.
+func actionsBlock(groupID string, alerts []alert.Alert) block {
 	var elements []any
 	allowed := notify.Actions(alerts)
 	for _, b := range buttons {
 		if slices.Contains(allowed, b.action) {
 			elements = append(elements, button{
 				Type: "button", Text: text{Type: "plain_text", Text: b.label},
-				ActionID: b.id, Value: alerts[0].GroupID, Style: b.style,
+				ActionID: b.id, Value: groupID, Style: b.style,
 			})
 		}
 	}
-	return block{Type: "actions", Elements: elements}, len(elements) > 0
+	elements = append(elements, button{
+		Type: "button", Text: text{Type: "plain_text", Text: "Add note"}, ActionID: actionNote, Value: groupID,
+	})
+	return block{Type: "actions", Elements: elements}
 }
 
 // text is a Block Kit text object.
@@ -164,9 +171,14 @@ func render(m notify.Message) message {
 	if paged := pagedLine(m); paged != "" {
 		blocks = append(blocks, block{Type: "context", Elements: []any{mrkdwn(paged)}})
 	}
-	if actions, ok := actionsBlock(m.Alerts); ok {
-		blocks = append(blocks, actions)
+	if notes := notesSection(m); notes != "" {
+		blocks = append(blocks, block{Type: "section", Text: mrkdwn(notes)})
 	}
+	groupID := m.Group.ID
+	if groupID == "" && len(m.Alerts) > 0 {
+		groupID = m.Alerts[0].GroupID
+	}
+	blocks = append(blocks, actionsBlock(groupID, m.Alerts))
 
 	fallback := fmt.Sprintf("[%s] %s: %s", strings.ToUpper(look.word), severity, title)
 	if !single {
@@ -221,6 +233,42 @@ func pagedLine(m notify.Message) string {
 		names = append(names, escape(p.ShownAs()))
 	}
 	return ":pager: Paged: " + strings.Join(names, ", ")
+}
+
+// How much of the notes a message shows. Three notes of at most 600
+// characters, with their author and the alert they are on, fit in a
+// section.
+const (
+	maxNoteBody   = 600
+	maxNoteAuthor = 80
+	maxNoteOn     = 100
+)
+
+// notesSection shows the newest notes of the group, or returns "" when it
+// has none. Notes are typed by people, so they are escaped like alert text:
+// a note cannot mention anybody or add a link that hides its address.
+func notesSection(m notify.Message) string {
+	notes, more := notify.ShownNotes(m)
+	if len(notes) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(":memo: *Notes*")
+	if more > 0 {
+		fmt.Fprintf(&b, " (%d older on the alert's page)", more)
+	}
+	for _, n := range notes {
+		b.WriteString("\n*" + clip(escape(n.Author), maxNoteAuthor) + "*")
+		if n.On != "" {
+			b.WriteString(" on " + clip(escape(n.On), maxNoteOn))
+		}
+		b.WriteString(", " + when(&n.At))
+		if n.Edited {
+			b.WriteString(" (edited)")
+		}
+		b.WriteString(": " + clip(escape(n.Body), maxNoteBody))
+	}
+	return b.String()
 }
 
 // superseded is what a message is turned into when Beacon has said the same

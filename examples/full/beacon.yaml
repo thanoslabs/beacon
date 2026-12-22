@@ -155,6 +155,19 @@ maintenance_windows:
     repeat: weekly
     time_zone: Europe/Berlin
 
+# While a whole host is down, its other alerts page nobody: the host's own
+# alert says it all. They page if they still fire when the host is back.
+# docs/inhibition.md describes the rules.
+inhibition_rules:
+  - name: host-down
+    source:
+      match:
+        alertname: HostDown
+    target:
+      match_re:
+        severity: "critical|warning"
+    equal: [host]
+
 # The same for every alert, by email on a Monday every four weeks.
 # docs/summaries.md describes the settings.
 summary:

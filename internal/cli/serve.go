@@ -23,6 +23,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/heartbeat"
 	"github.com/thanoslabs/beacon/internal/identity"
 	"github.com/thanoslabs/beacon/internal/ingest"
+	"github.com/thanoslabs/beacon/internal/inhibit"
 	"github.com/thanoslabs/beacon/internal/logging"
 	"github.com/thanoslabs/beacon/internal/maintenance"
 	"github.com/thanoslabs/beacon/internal/metrics"
@@ -162,6 +163,11 @@ func runServe(ctx context.Context, e env, args []string) error {
 	windows.OnEnd(alerts.WakeGroupsWaitingOn)
 	windows.OnEnd(pipeline.WakeEscalationsWaitingOn)
 	pipeline.SetWindows(windows)
+	// Inhibition rules follow the files; a change wakes what they held back.
+	inhibitor := inhibit.New(pool)
+	inhibitor.OnChange(alerts.WakeGroupsWaitingOn)
+	inhibitor.OnChange(pipeline.WakeEscalationsWaitingOn)
+	pipeline.SetInhibitor(inhibitor)
 
 	schedules := schedule.NewStore(pool)
 	identities := identity.NewStore(pool)
@@ -197,6 +203,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 	state := &installState{pool: pool, pipeline: pipeline, alerts: alerts, schedules: schedules, people: directory, metrics: alertMetrics}
 	summaries := summary.NewStore(pool, logger, alerts, silences, pipeline)
 	summaries.SetWindows(windows)
+	summaries.SetInhibitor(inhibitor)
 	workers := progress.NewTracker()
 	prov := &provisioner{
 		logger: logger, pool: pool, path: cfgPath, getenv: e.getenv, slackAPIURL: slackAPIURL, discordAPIURL: discordAPIURL,
@@ -211,8 +218,10 @@ func runServe(ctx context.Context, e env, args []string) error {
 		auth:                signIn,
 		silences:            silence.NewHandler(logger, silences),
 		windows:             windows,
+		inhibitor:           inhibitor,
 		maintenanceAPI:      maintenance.NewHandler(logger, windows),
 		alertsAPI:           api.NewAlerts(logger, alerts),
+		notesAPI:            api.NewNotes(logger, alerts),
 		provisionedAPI:      api.NewProvisioned(logger, pool),
 		schedules:           schedules,
 		scheduleAPI:         schedule.NewHandler(logger, schedules),
@@ -228,6 +237,7 @@ func runServe(ctx context.Context, e env, args []string) error {
 	}
 	prov.silences.SetAlerts(alerts)
 	prov.alertsAPI.SetMaintenance(windows)
+	prov.alertsAPI.SetInhibitions(inhibitor)
 	prov.silences.SetMarker(prov.alertsAPI)
 	prov.ingest.SetHeartbeats(prov.heartbeats, alerts)
 	prov.registerMetrics(registry)

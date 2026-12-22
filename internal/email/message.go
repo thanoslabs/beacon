@@ -31,7 +31,12 @@ const (
 	maxListed      = 25
 	maxPaged       = 50
 	maxName        = 100
+	maxNote        = 2000
 )
+
+// note is a note as an email shows it: who wrote it, on what and when, on
+// one line, and what they wrote.
+type note struct{ head, body string }
 
 // link is an address an email offers, with what it is.
 type link struct{ label, url string }
@@ -54,8 +59,12 @@ type content struct {
 	labels  []string
 	status  string
 	paged   string
-	links   []link
-	reason  string
+	// notes are the newest notes, and moreNotes how many older ones are
+	// left out.
+	notes     []note
+	moreNotes int
+	links     []link
+	reason    string
 }
 
 // words is how each state is written.
@@ -125,6 +134,19 @@ func describe(m notify.Message, publicURL string) content {
 		names = append(names, p.ShownAs())
 	}
 	c.paged = strings.Join(names, ", ")
+	shown, more := notify.ShownNotes(m)
+	c.moreNotes = more
+	for _, n := range shown {
+		head := clip(oneLine(n.Author), maxName)
+		if n.On != "" {
+			head += " on " + clip(oneLine(n.On), maxSummary)
+		}
+		head += ", " + when(&n.At)
+		if n.Edited {
+			head += " (edited)"
+		}
+		c.notes = append(c.notes, note{head: head, body: clip(clean(n.Body), maxNote)})
+	}
 	return c
 }
 
@@ -264,6 +286,15 @@ func (c content) text() string {
 	if c.paged != "" {
 		b.WriteString("Paged: " + c.paged + "\n")
 	}
+	if len(c.notes) > 0 {
+		b.WriteString("\nNotes:\n")
+		if c.moreNotes > 0 {
+			fmt.Fprintf(&b, "  (%d older in Beacon)\n", c.moreNotes)
+		}
+		for _, n := range c.notes {
+			b.WriteString("  " + n.head + ":\n    " + strings.ReplaceAll(n.body, "\n", "\n    ") + "\n")
+		}
+	}
 	if len(c.links) > 0 {
 		b.WriteString("\n")
 		for _, l := range c.links {
@@ -321,6 +352,16 @@ func (c content) html() string {
 	}
 	if c.paged != "" {
 		b.WriteString("<p><b>Paged:</b> " + e(c.paged) + "</p>\n")
+	}
+	if len(c.notes) > 0 {
+		b.WriteString("<p><b>Notes</b>")
+		if c.moreNotes > 0 {
+			fmt.Fprintf(&b, " (%d older in Beacon)", c.moreNotes)
+		}
+		b.WriteString("</p>\n")
+		for _, n := range c.notes {
+			b.WriteString(`<p style="margin: 0 0 8px 0;"><span style="color: #475467;">` + e(n.head) + `</span><br><span style="white-space: pre-wrap;">` + e(n.body) + "</span></p>\n")
+		}
 	}
 	if len(c.links) > 0 {
 		var parts []string

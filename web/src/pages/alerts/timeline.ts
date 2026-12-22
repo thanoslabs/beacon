@@ -65,7 +65,13 @@ function party(entry: Record<string, unknown>): string {
   return line;
 }
 
-export function describeEvent(event: AlertEvent, zone: ZoneOptions = {}): Described {
+/**
+ * notes maps the identifier of each note that has not been deleted to its
+ * text, so that the event that added a note shows what it says now, or is
+ * undefined while the notes are not known. The timeline itself never holds
+ * the text of a note.
+ */
+export function describeEvent(event: AlertEvent, zone: ZoneOptions = {}, notes?: ReadonlyMap<string, string>): Described {
   const data = event.data;
   const actor = actorName(event.actor);
   switch (event.type) {
@@ -159,6 +165,15 @@ export function describeEvent(event: AlertEvent, zone: ZoneOptions = {}): Descri
         tone: "plain",
       };
     }
+    case "notification_inhibited": {
+      const source = text(data.source_alertname);
+      const rule = text(data.rule);
+      return {
+        title: `Held back by ${source !== undefined ? `the alert ${source}` : "a broader alert"}, which inhibits it`,
+        details: rule !== undefined ? [`Inhibition rule ${rule}. It pages if it still fires when that alert resolves.`] : [],
+        tone: "plain",
+      };
+    }
     case "notification_sent": {
       const what = reasons[text(data.reason) ?? ""] ?? "a notification";
       return { title: `Delivered ${what} to ${text(data.destination) ?? "its destination"}`, details: [], tone: "plain" };
@@ -168,9 +183,31 @@ export function describeEvent(event: AlertEvent, zone: ZoneOptions = {}): Descri
       details.push(data.will_retry === true ? "Beacon will try again." : "Beacon will not try again.");
       return { title: `Could not deliver to ${text(data.destination) ?? "its destination"}`, details, tone: "problem" };
     }
+    case "note_added": {
+      if (notes === undefined) {
+        return { title: `Note by ${actor}`, details: [], tone: "plain" };
+      }
+      const body = notes.get(text(data.note_id) ?? "");
+      return { title: `Note by ${actor}`, details: [body ?? "This note was deleted."], tone: "plain" };
+    }
+    case "note_edited":
+      return { title: `Note edited by ${actor}`, details: earlierText(data), tone: "plain" };
+    case "note_deleted":
+      return { title: `Note deleted by ${actor}`, details: earlierText(data), tone: "plain" };
+    case "note_purged":
+      return { title: `Note purged by ${actor}`, details: ["Its text and every earlier text of it were erased."], tone: "plain" };
     default:
       // A kind of event that is newer than this page: its name is all that
       // can be said.
       return { title: event.type, details: [], tone: "plain" };
   }
+}
+
+/** What an edit or a delete of a note replaced, unless an admin purged it. */
+function earlierText(data: Record<string, unknown>): string[] {
+  if (data.purged === true) {
+    return ["An admin purged the text it replaced."];
+  }
+  const was = text(data.was);
+  return was === undefined ? [] : [`Was: ${was}`];
 }

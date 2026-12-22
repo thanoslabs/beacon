@@ -89,6 +89,10 @@ Above the overrides, the page lists the shifts that are offered and the swaps th
 
 The buttons are those that the API lists for you (`actions`), so they differ from person to person: only a member of the rotation sees **Accept**, and only the two people of a swap see **Cancel**. When somebody gave you a shift in return, a notice at the top of the page says when you are on call because of it, until you pass it on. Beacon sends no message about swaps.
 
+### Notes
+
+The **Notes** card of an alert's page lists the [[notes]] on the alert and on its group, oldest first, with who wrote each and when, and adds one: about the alert, or, with the box ticked, about the whole group. The author of a note may edit it, and the author or an admin delete it, after a question. The timeline shows each note where it was added, what each edit or delete replaced, and "This note was deleted." where one was. An admin may **Purge** a note, on the card or, for a deleted one, on its timeline entry, after a question: its text and every earlier text are erased, for a secret that was pasted or for abuse.
+
 ## Silences
 
 ![The list of silences](images/web/silences-light.png)
@@ -114,6 +118,8 @@ Members and admins alike create and expire silences, including ones that someone
 **New maintenance window** asks for the matchers, when it starts (now when left empty), for how long or until when, whether it happens once, every day or every week, and why. A window that repeats also asks for the zone in which it keeps its time of day, your device's by default, and optionally until when it repeats; its times are then read on the clocks of that zone, and the form says so. The preview is the one of a new silence: it asks Beacon which open alerts the window would keep quiet now.
 
 **End** ends a window created in the app or the API now, with every occurrence it had to come, after asking: the alerts it was keeping quiet that still fire page at once.
+
+An alert that a broader one inhibits ([[inhibition]]) is marked **Inhibited** in the list and on its page, which links to the alert that inhibits it and names the rule.
 
 An alert that a window keeps quiet is marked **In maintenance** in the list of alerts and on its page, which also says which window, why, and until when. Its timeline says when a notification or a step waited for the window.
 

@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/thanoslabs/beacon/internal/alert"
+	"github.com/thanoslabs/beacon/internal/inhibit"
 	"github.com/thanoslabs/beacon/internal/maintenance"
 	"github.com/thanoslabs/beacon/internal/postgres"
 	"github.com/thanoslabs/beacon/internal/progress"
@@ -60,6 +61,12 @@ func (p *Pipeline) NotifyDueGroups(ctx context.Context) (n int, err error) {
 
 // notifyDueGroups tells worker what became of each group.
 func (p *Pipeline) notifyDueGroups(ctx context.Context, worker *progress.Worker) (n int, err error) {
+	if in := *p.inhibitor.Load(); in != nil && in.HasRules() {
+		if err := p.alerts.WakeGroupsWaitingOnResolved(ctx, p.db, inhibit.KeyPrefix); err != nil {
+			worker.Report(false, err)
+			return 0, err
+		}
+	}
 	for ctx.Err() == nil {
 		found, err := p.alerts.NotifyDueGroup(ctx, p.notifyGroup)
 		worker.Report(found, err)
@@ -87,6 +94,31 @@ type Windows interface {
 	Active(ctx context.Context, q silence.Querier, at time.Time) ([]maintenance.Occurrence, error)
 }
 
+// Inhibitor is what the pipeline needs to know which alerts a broader one
+// inhibits.
+type Inhibitor interface {
+	// Inhibited returns, for each of alerts that is inhibited, what
+	// inhibits it, read through q.
+	Inhibited(ctx context.Context, q alert.Reader, alerts []alert.Alert) (map[string]inhibit.Inhibition, error)
+	// HasRules reports whether any rule is in force. Without one nothing
+	// waits for an inhibition: the reload that removed the last rule woke
+	// whatever did.
+	HasRules() bool
+}
+
+// InhibitionRecheck is how long a group or an escalation that an inhibition
+// holds back waits before it is looked at again regardless. What wakes it is
+// its source resolving: every look for due groups and due steps first makes
+// due whatever waits for an inhibition whose source has resolved
+// (alert.Store.WakeGroupsWaitingOnResolved, wakeEscalationsOfResolved), so
+// nothing that resolves is missed, whichever transaction commits first. This
+// is a safety net, not the mechanism.
+const InhibitionRecheck = 5 * time.Minute
+
+// EventInhibited is written on the timeline of a group when an inhibition
+// keeps its notification back, with the rule and the source alert.
+const EventInhibited alert.EventType = "notification_inhibited"
+
 // EventSilenced is written on the timeline of a group when a silence keeps
 // its notification back, with the silence and when it ends.
 const EventSilenced alert.EventType = "notification_silenced"
@@ -100,14 +132,17 @@ const EventInMaintenance alert.EventType = "notification_in_maintenance"
 const (
 	heldSilence     = "silence"
 	heldMaintenance = "maintenance"
+	heldInhibition  = "inhibition"
 )
 
 // held says what keeps an alert quiet: among the silences that match it the
-// one that ends first, and every maintenance window in force that matches
-// it, the one whose occurrence ends first at the top. At least one is set.
+// one that ends first, every maintenance window in force that matches it,
+// the one whose occurrence ends first at the top, and the inhibition that
+// holds it back. At least one is set.
 type held struct {
 	silence     *silence.Silence
 	maintenance []*maintenance.Occurrence
+	inhibition  *inhibit.Inhibition
 }
 
 // quiet returns, for each alert that something keeps quiet, what does. It
@@ -117,9 +152,10 @@ func (p *Pipeline) quiet(ctx context.Context, q silence.Querier, alerts []alert.
 		return nil, nil
 	}
 	var (
-		silences []silence.Silence
-		windows  []maintenance.Occurrence
-		err      error
+		silences  []silence.Silence
+		windows   []maintenance.Occurrence
+		inhibited map[string]inhibit.Inhibition
+		err       error
 	)
 	if s := *p.silences.Load(); s != nil {
 		if silences, err = s.Active(ctx, q, at); err != nil {
@@ -131,7 +167,12 @@ func (p *Pipeline) quiet(ctx context.Context, q silence.Querier, alerts []alert.
 			return nil, err
 		}
 	}
-	if len(silences) == 0 && len(windows) == 0 {
+	if i := *p.inhibitor.Load(); i != nil {
+		if inhibited, err = i.Inhibited(ctx, q, alerts); err != nil {
+			return nil, err
+		}
+	}
+	if len(silences) == 0 && len(windows) == 0 && len(inhibited) == 0 {
 		return nil, nil
 	}
 	out := map[string]held{}
@@ -149,7 +190,10 @@ func (p *Pipeline) quiet(ctx context.Context, q silence.Querier, alerts []alert.
 				h.maintenance = append(h.maintenance, &windows[i])
 			}
 		}
-		if h.silence != nil || len(h.maintenance) > 0 {
+		if in, ok := inhibited[a.ID]; ok {
+			h.inhibition = &in
+		}
+		if h.silence != nil || len(h.maintenance) > 0 || h.inhibition != nil {
 			out[a.ID] = h
 		}
 	}
@@ -163,6 +207,7 @@ func (p *Pipeline) quiet(ctx context.Context, q silence.Querier, alerts []alert.
 type waits struct {
 	silence     *silence.Silence
 	maintenance map[string]*maintenance.Occurrence
+	inhibitions map[string]*inhibit.Inhibition
 }
 
 // add takes what keeps one alert quiet into account.
@@ -176,12 +221,22 @@ func (w *waits) add(h held) {
 		}
 		w.maintenance[m.Window.Key()] = m
 	}
+	if in := h.inhibition; in != nil {
+		if w.inhibitions == nil {
+			w.inhibitions = map[string]*inhibit.Inhibition{}
+		}
+		w.inhibitions[in.Key()] = in
+	}
 }
 
-// until returns when the first of what is waited for ends, or zero.
-func (w waits) until() time.Time {
+// until returns when the first of what is waited for ends, or zero. An
+// inhibition has no end: it is looked at again InhibitionRecheck after now.
+func (w waits) until(now time.Time) time.Time {
 	var t time.Time
-	if w.silence != nil {
+	if len(w.inhibitions) > 0 {
+		t = now.Add(InhibitionRecheck)
+	}
+	if w.silence != nil && (t.IsZero() || w.silence.EndsAt.Before(t)) {
 		t = w.silence.EndsAt
 	}
 	for _, m := range w.maintenance {
@@ -202,8 +257,11 @@ func (w waits) silenceID() string {
 // keys returns what is waited for besides a silence, as the group or the
 // escalation remembers it.
 func (w waits) keys() []string {
-	keys := make([]string, 0, len(w.maintenance))
+	keys := make([]string, 0, len(w.maintenance)+len(w.inhibitions))
 	for key := range w.maintenance {
+		keys = append(keys, key)
+	}
+	for key := range w.inhibitions {
 		keys = append(keys, key)
 	}
 	slices.Sort(keys)
@@ -228,6 +286,20 @@ func (p *Pipeline) recordWaits(ctx context.Context, tx pgx.Tx, groupID string, w
 	}
 	for _, key := range w.keys() {
 		if slices.Contains(keys, key) {
+			continue
+		}
+		if in, ok := w.inhibitions[key]; ok {
+			data := map[string]any{"rule": in.Rule, "source_alert_id": in.Source.ID}
+			if name := in.Source.Labels["alertname"]; name != "" {
+				data["source_alertname"] = name
+			}
+			if escalation {
+				data["escalation"] = true
+			}
+			if err := alert.AppendEvent(ctx, tx, &alert.Event{GroupID: groupID, Type: EventInhibited, Actor: alert.System(), OccurredAt: now, Data: data}); err != nil {
+				return err
+			}
+			postgres.AfterCommit(ctx, func() { p.held.WithLabelValues(heldInhibition).Inc() })
 			continue
 		}
 		m := w.maintenance[key]
@@ -294,7 +366,7 @@ func (p *Pipeline) notifyGroup(ctx context.Context, tx pgx.Tx, g alert.Group, al
 		shown[a.ID] = alert.ShownAs(a)
 		news = news || g.NotifiedAlerts[a.ID] != shown[a.ID]
 	}
-	out.RetryAt, out.SilenceID, out.Waiting = wait.until(), wait.silenceID(), wait.keys()
+	out.RetryAt, out.SilenceID, out.Waiting = wait.until(now), wait.silenceID(), wait.keys()
 	// What newly keeps an alert quiet goes on the timeline whether or not
 	// the others are told about, so that every quiet alert has its record.
 	if err := p.recordWaits(ctx, tx, g.ID, wait, g.SilenceID, g.Waiting, false); err != nil {
@@ -349,8 +421,8 @@ func shownAlerts(g alert.Group, alerts []alert.Alert, quiet map[string]held) []a
 // with the reason.
 const EventNotNotified alert.EventType = "not_notified"
 
-// immediate maps the state changes that are told at once, when a person or
-// Beacon itself made them, to whether they can end a group.
+// immediate holds the changes of state that are told at once when a person
+// or Beacon itself made them.
 var immediate = map[alert.EventType]bool{
 	alert.EventAcknowledged: true,
 	alert.EventSnoozed:      true,
@@ -358,9 +430,21 @@ var immediate = map[alert.EventType]bool{
 	alert.EventResolved:     true,
 }
 
+// noteEvents are the changes of notes. They refresh only the messages that
+// are edited in place in a shared destination (Editor): a note is not news
+// worth a new email, a new webhook delivery or a direct message, and those
+// show the notes in their next update.
+var noteEvents = map[alert.EventType]bool{
+	alert.EventNoteAdded:   true,
+	alert.EventNoteEdited:  true,
+	alert.EventNoteDeleted: true,
+	alert.EventNotePurged:  true,
+}
+
 // Observe is an alert observer. It stops and restarts the escalation of a
 // group as the state of its alerts changes, and it queues an update when a
-// person, or Beacon itself, changes the state of an alert. Register it with
+// person, or Beacon itself, changes the state of an alert, and when somebody
+// adds, edits or deletes a note. Register it with
 // alert.Store.Observe.
 //
 // It queues nothing for what a source reports: that is batched by the
@@ -372,7 +456,8 @@ func (p *Pipeline) Observe(ctx context.Context, tx pgx.Tx, ev alert.Event, _ ale
 	if err := p.observeEscalation(ctx, tx, ev); err != nil {
 		return err
 	}
-	if !immediate[ev.Type] || ev.Actor.Type == alert.ActorSource {
+	note := noteEvents[ev.Type]
+	if (!immediate[ev.Type] && !note) || ev.Actor.Type == alert.ActorSource {
 		return nil
 	}
 	var notified, resolved bool
@@ -383,11 +468,66 @@ func (p *Pipeline) Observe(ctx context.Context, tx pgx.Tx, ev alert.Event, _ ale
 	if !notified {
 		return nil
 	}
+	if note {
+		return p.enqueueEdit(ctx, tx, ev.GroupID)
+	}
 	reason := ReasonGroupUpdate
 	if resolved {
 		reason = ReasonResolved
 	}
 	return p.enqueueUpdate(ctx, tx, ev.GroupID, reason)
+}
+
+// Editor is implemented by a channel whose update edits the message it
+// delivered before, rather than deliver a new one. Only such a channel is
+// told about a change that is not worth a new message, such as a note.
+type Editor interface {
+	EditsInPlace() bool
+}
+
+// enqueueEdit queues an update about the group to every shared destination
+// of a channel that edits in place and has been told about the group. A
+// destination with a notification still waiting gets none, as in
+// enqueueUpdate, and the waiting one keeps its reason: a note changes no
+// state.
+func (p *Pipeline) enqueueEdit(ctx context.Context, tx pgx.Tx, groupID string) error {
+	editors := []string{}
+	// The interface is asked of the registered channel itself: a channel
+	// wrapped in another type (for metrics, say) loses its in-place edits
+	// unless the wrapper implements Editor too.
+	for id, ch := range *p.channels.Load() {
+		if e, ok := ch.(Editor); ok && e.EditsInPlace() {
+			editors = append(editors, id)
+		}
+	}
+	if len(editors) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `SELECT 1 FROM notifications
+		WHERE alert_group_id = $1 AND status = 'pending' AND attempts = 0 FOR UPDATE`, groupID)
+	if err != nil {
+		return fmt.Errorf("lock waiting notifications: %w", err)
+	}
+	now := p.now()
+	_, err = tx.Exec(ctx, `
+		INSERT INTO notifications (alert_group_id, integration_id, destination, reason, next_attempt_at, created_at)
+		SELECT n.alert_group_id, n.integration_id, n.destination, $2, $3::timestamptz, $3::timestamptz
+		FROM notifications n
+		WHERE n.alert_group_id = $1 AND n.integration_id::text = ANY($4)
+			AND NOT EXISTS (
+				SELECT 1 FROM notifications u
+				WHERE u.alert_group_id = n.alert_group_id AND u.integration_id = n.integration_id
+					AND u.destination = n.destination AND u.user_id IS NOT NULL)
+			AND NOT EXISTS (
+				SELECT 1 FROM notifications w
+				WHERE w.alert_group_id = n.alert_group_id AND w.integration_id = n.integration_id
+					AND w.destination = n.destination AND w.status = 'pending' AND w.attempts = 0)
+		GROUP BY n.alert_group_id, n.integration_id, n.destination`,
+		groupID, ReasonGroupUpdate, now, editors)
+	if err != nil {
+		return fmt.Errorf("queue edit: %w", err)
+	}
+	return nil
 }
 
 // enqueueUpdate queues a notification about the group to every destination

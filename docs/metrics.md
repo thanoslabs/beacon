@@ -247,7 +247,7 @@ Every metric Beacon exposes under the prefix `beacon_`. This part of the page is
 | `beacon_notifications_failed_total` | counter | `integration`, `type` | replica | Notifications that were given up: the failure was permanent, or every attempt failed. Each is a message somebody did not get. |
 | `beacon_notification_send_duration_seconds` | histogram | `type` | replica | Time one delivery attempt took, in seconds, by the type of the integration, whatever its outcome. Buckets from 5 ms to 10 s. |
 | `beacon_notifications_pending` | gauge | `integration` | global | Notifications in the queue that are neither delivered nor given up, by integration: the queue depth. It includes those that wait for their next attempt. |
-| `beacon_notifications_held_total` | counter | `reason` | replica | Times a silence or a maintenance window began to hold back what an alert group would have been told, its first page, an update or its next escalation step, by reason. Each is counted once, as the alert's timeline says it, and not again while the same silence or window lasts. |
+| `beacon_notifications_held_total` | counter | `reason` | replica | Times a silence, a maintenance window or an inhibition began to hold back what an alert group would have been told, its first page, an update or its next escalation step, by reason. Each is counted once, as the alert's timeline says it, and not again while the same silence, window or source alert lasts. |
 | `beacon_notifications_oldest_pending_age_seconds` | gauge | none | global | Age in seconds of the oldest notification in the queue that is neither delivered nor given up; 0 when the queue is empty. |
 
 ### People

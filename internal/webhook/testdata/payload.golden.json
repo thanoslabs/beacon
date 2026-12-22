@@ -62,5 +62,26 @@
         "Slack"
       ]
     }
-  ]
+  ],
+  "notes": [
+    {
+      "id": "a1d5c3e2-0b6f-4c1e-9a0d-6f1f3b2c4d5e",
+      "alert_id": null,
+      "body": "Rack 4 lost power; facilities are on it.",
+      "author_type": "api_token",
+      "author_name": "facilities-bot",
+      "created_at": "2026-03-01T12:01:00Z",
+      "edited_at": null
+    },
+    {
+      "id": "b2e6d4f3-1c7a-4d2f-8b1e-7a2a4c3d5e6f",
+      "alert_id": "9b2d6c1e-0a4f-4a57-8a0c-5f3c7d2e1b90",
+      "body": "Cleared old WAL files, 40% free now.",
+      "author_type": "user",
+      "author_name": "Ada Lovelace",
+      "created_at": "2026-03-01T12:02:00Z",
+      "edited_at": "2026-03-01T12:01:00Z"
+    }
+  ],
+  "notes_omitted": 0
 }

@@ -761,6 +761,7 @@ code,
 }
 
 .timeline-detail {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
@@ -1059,5 +1060,32 @@ textarea.input {
   border-radius: 4px;
   color: var(--text);
   user-select: all;
+  overflow-wrap: anywhere;
+}
+
+/* Notes: what people wrote, shown as they typed it. */
+.notes {
+  display: grid;
+  gap: 12px;
+}
+
+.note {
+  display: grid;
+  gap: 4px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.note:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.note-author {
+  color: var(--text);
+}
+
+.note-body {
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

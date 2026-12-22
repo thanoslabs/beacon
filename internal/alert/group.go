@@ -299,8 +299,11 @@ func (s *Store) NotifyDueGroup(ctx context.Context, notify func(ctx context.Cont
 	})
 	if failed != "" {
 		// Best effort: if this fails too, the group is simply tried again.
-		_, _ = s.db.Exec(context.WithoutCancel(ctx), `UPDATE alert_groups SET notify_at = $2 WHERE id = $1 AND notify_at IS NOT NULL`,
-			failed, s.now().Add(retryDueGroupAfter))
+		// A wait for a source that has resolved is forgotten, so that the
+		// wakes cannot make the group due again before the retry. The other
+		// waits are kept, so the retry records no event for them again.
+		_, _ = s.db.Exec(context.WithoutCancel(ctx), `UPDATE alert_groups SET notify_at = $2, waiting_for = `+WithoutResolvedSources+`
+			WHERE id = $1 AND notify_at IS NOT NULL`, failed, s.now().Add(retryDueGroupAfter), InhibitionKeyPrefix)
 	}
 	return found, err
 }
@@ -337,6 +340,34 @@ func (s *Store) WakeGroupsWaitingOn(ctx context.Context, q postgres.Execer, pref
 	}
 	return nil
 }
+
+// WakeGroupsWaitingOnResolved makes due every group that waits for a key
+// made of prefix and the identifier of an alert that has resolved since: the
+// groups that an inhibition held back, whose source is gone. It takes no
+// lock on the alerts, and only on the groups it changes.
+func (s *Store) WakeGroupsWaitingOnResolved(ctx context.Context, q postgres.Execer, prefix string) error {
+	now := s.now()
+	_, err := q.Exec(ctx, `UPDATE alert_groups g SET notify_at = $2
+		WHERE g.waiting_for <> '{}' AND (g.notify_at IS NULL OR g.notify_at > $2) AND g.status = 'open'
+			AND EXISTS (SELECT 1 FROM unnest(g.waiting_for) k JOIN alerts a ON a.id::text = substr(k, length($1) + 1)
+				WHERE starts_with(k, $1) AND a.status = 'resolved')`, prefix, now)
+	if err != nil {
+		return fmt.Errorf("wake the groups that wait for a resolved alert: %w", err)
+	}
+	return nil
+}
+
+// InhibitionKeyPrefix begins what a group or an escalation that an
+// inhibition holds back waits for, followed by the identifier of the source
+// alert (internal/inhibit).
+const InhibitionKeyPrefix = "inhibition:"
+
+// WithoutResolvedSources is the waiting_for of a row without the waits for
+// an inhibition whose source has resolved; $3 is InhibitionKeyPrefix. A row
+// whose attempt failed is left with it, so that the wakes do not make the
+// row due again before its retry, while what it still waits for is kept.
+const WithoutResolvedSources = `ARRAY(SELECT k FROM unnest(waiting_for) k WHERE NOT (starts_with(k, $3)
+	AND EXISTS (SELECT 1 FROM alerts a WHERE a.id::text = substr(k, length($3) + 1) AND a.status = 'resolved')))`
 
 func nonNilList(l []string) []string {
 	if l == nil {

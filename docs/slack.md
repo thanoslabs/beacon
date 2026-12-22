@@ -140,11 +140,13 @@ Under that, once the group's escalation policy has paged people, a line says who
 - A person who was to be paged and has no linked account ([People](#people)) is named in plain text, followed by **(Slack not connected)**, for example `Grace Hopper (Slack not connected)`. They were not notified. Whoever reads the message can see that and tell them.
 - A group that has only told channels has no such line.
 
+Under that come the three newest [[notes]] on the group and its alerts, with who wrote each and when, and how many older ones the alert's page has. A note that is added, edited or deleted updates the message in a channel; a direct message to a person who was paged shows it the next time the group changes.
+
 Alerts that a silence keeps quiet are left out of the message for as long as the silence covers them; see [[silences]].
 
 **When Beacon asks again, it says the alert again.** An edit to a message notifies nobody in Slack. So when a step of an escalation policy reaches a channel or a person that already has the group's message, because the policy repeats or because a snooze ran out ([[escalation]]), Beacon posts a new message and keeps that one up to date from then on. The old message is turned into a one-line pointer, "Beacon sent this alert again", without buttons.
 
-Text from an alert is escaped, so an alert cannot add links or mentions such as `@channel` to the message.
+Text from an alert, and the text of a note, is escaped, so neither can add links or mentions such as `@channel` to the message.
 
 A recurring [[summaries|summary]] of alerts, when the configuration asks for one, is a message of its own with no buttons.
 
@@ -157,8 +159,11 @@ A message carries a button for each thing that can be done to the alert in its c
 | **Acknowledge** | Marks the alert acknowledged | firing or snoozed |
 | **Snooze 1h** | Snoozes it for one hour, after which it fires again | firing or acknowledged |
 | **Resolve** | Resolves it | not yet resolved |
+| **Add note** | Opens a form in which you write a note on the group ([[notes]]) | always, resolved included |
 
 A press acts on the whole group: every alert of the group whose state allows the action takes it, and a button is offered when at least one alert does. The message then changes to show the new state, who acted and when, and the buttons that still apply. The action is recorded on the alert's timeline with the Slack user who pressed the button (see [[alert-lifecycle]]).
+
+**Add note** opens a form in Slack (`views.open`, which needs no scope beyond those above). What you type there becomes a note on the whole group, under your Beacon name, once you press **Add note** in the form; the message then shows it. Only a person whose Slack account is linked to a Beacon user may add a note, as for acknowledging; anybody else gets a note that says how to get linked. Editing and deleting a note happen in the web interface.
 
 If the alert has changed in the meantime, for example because someone else acknowledged it a moment earlier, nothing happens and Slack shows a note that only you can see, such as "Nothing changed: this alert is already acknowledged."
 

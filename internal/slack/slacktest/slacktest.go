@@ -77,6 +77,10 @@ type Server struct {
 	// userGroups maps the ID of each user group to its members.
 	userGroups map[string][]string
 	seq        int
+	// triggers holds the trigger IDs of the interactions sent, and whether
+	// each has been used to open a view.
+	triggers map[string]bool
+	views    []View
 
 	responses []map[string]any
 }
@@ -94,6 +98,7 @@ func New(t testing.TB, token string) *Server {
 		messages:   map[string]*Message{},
 		failures:   map[string][]Failure{},
 		userGroups: map[string][]string{},
+		triggers:   map[string]bool{},
 	}
 	srv := httptest.NewServer(http.HandlerFunc(s.serve))
 	t.Cleanup(srv.Close)
@@ -263,6 +268,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		reply(w, s.postMessage(body))
 	case method == "chat.update":
 		reply(w, s.update(body))
+	case method == "views.open":
+		reply(w, s.openView(body))
 	default:
 		reply(w, map[string]any{"ok": false, "error": "unknown_method"})
 	}
@@ -508,6 +515,8 @@ func (s *Server) InteractionBody(t testing.TB, m Message, actionID string, user 
 	s.mu.Lock()
 	s.seq++
 	n := s.seq
+	trigger := fmt.Sprintf("%d.1.abc", n)
+	s.triggers[trigger] = false
 	s.mu.Unlock()
 
 	payload, err := json.Marshal(map[string]any{
@@ -517,7 +526,7 @@ func (s *Server) InteractionBody(t testing.TB, m Message, actionID string, user 
 		"api_app_id": "A0FAKE",
 		"token":      "deprecated-verification-token",
 		"container":  map[string]any{"type": "message", "message_ts": m.TS, "channel_id": m.Channel, "is_ephemeral": false},
-		"trigger_id": fmt.Sprintf("%d.1.abc", n),
+		"trigger_id": trigger,
 		"channel":    map[string]any{"id": m.Channel, "name": "alerts"},
 		"message":    map[string]any{"type": "message", "ts": m.TS, "text": m.Text},
 		// A real response URL is on hooks.slack.com.
@@ -569,4 +578,135 @@ func (s *Server) Click(t testing.TB, requestURL, signingSecret string, m Message
 	defer resp.Body.Close() //nolint:errcheck // test helper
 	_, _ = io.Copy(io.Discard, resp.Body)
 	return resp.StatusCode
+}
+
+// View is a modal that Beacon opened with views.open.
+type View struct {
+	TriggerID string
+	View      map[string]any
+}
+
+// Views returns the modals Beacon opened, in order.
+func (s *Server) Views() []View {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]View(nil), s.views...)
+}
+
+// openView answers views.open. A trigger is used once, and only a trigger
+// that came with an interaction is accepted. The view is checked against
+// the limits of the reference of modals and of input blocks.
+func (s *Server) openView(body map[string]any) map[string]any {
+	trigger, _ := body["trigger_id"].(string)
+	used, issued := s.triggers[trigger]
+	switch {
+	case !issued:
+		return map[string]any{"ok": false, "error": "invalid_trigger_id"}
+	case used:
+		return map[string]any{"ok": false, "error": "exchanged_trigger_id"}
+	}
+	v, _ := body["view"].(map[string]any)
+	if !validView(v) {
+		return map[string]any{"ok": false, "error": "invalid_arguments"}
+	}
+	s.triggers[trigger] = true
+	s.views = append(s.views, View{TriggerID: trigger, View: v})
+	return map[string]any{"ok": true, "view": map[string]any{"id": fmt.Sprintf("V%d", len(s.views))}}
+}
+
+func validView(v map[string]any) bool {
+	if v == nil || v["type"] != "modal" || !validText(v["title"], 24, "plain_text") {
+		return false
+	}
+	for _, button := range []string{"submit", "close"} {
+		if v[button] != nil && !validText(v[button], 24, "plain_text") {
+			return false
+		}
+	}
+	callback, _ := v["callback_id"].(string)
+	metadata, _ := v["private_metadata"].(string)
+	blocks, _ := v["blocks"].([]any)
+	if len(callback) > 255 || len(metadata) > 3000 || len(blocks) < 1 || len(blocks) > 100 {
+		return false
+	}
+	inputs := 0
+	for _, rb := range blocks {
+		b, _ := rb.(map[string]any)
+		if b == nil || b["type"] != "input" {
+			if b == nil || !validBlock(b) {
+				return false
+			}
+			continue
+		}
+		inputs++
+		blockID, _ := b["block_id"].(string)
+		element, _ := b["element"].(map[string]any)
+		if len(blockID) > 255 || !validText(b["label"], 2000, "plain_text") || (b["hint"] != nil && !validText(b["hint"], 2000, "plain_text")) || element == nil {
+			return false
+		}
+		actionID, _ := element["action_id"].(string)
+		maxLength, _ := element["max_length"].(float64)
+		if element["type"] != "plain_text_input" || len(actionID) > 255 || maxLength < 0 || maxLength > 3000 {
+			return false
+		}
+	}
+	// A modal with an input block must have a submit button.
+	return inputs == 0 || v["submit"] != nil
+}
+
+// Submit submits view as user, with value typed into its one text field,
+// to requestURL, signed: the view_submission that Slack sends. It returns
+// the status and the body of the answer.
+func (s *Server) Submit(t testing.TB, requestURL, signingSecret string, v View, user User, value string) (int, map[string]any) {
+	t.Helper()
+	values := map[string]any{}
+	blocks, _ := v.View["blocks"].([]any)
+	for _, rb := range blocks {
+		b, _ := rb.(map[string]any)
+		if b["type"] != "input" {
+			continue
+		}
+		element, _ := b["element"].(map[string]any)
+		blockID, _ := b["block_id"].(string)
+		actionID, _ := element["action_id"].(string)
+		values[blockID] = map[string]any{actionID: map[string]any{"type": "plain_text_input", "value": value}}
+	}
+	view := map[string]any{}
+	for k, val := range v.View {
+		view[k] = val
+	}
+	view["id"] = "V0FAKE"
+	view["state"] = map[string]any{"values": values}
+	payload, err := json.Marshal(map[string]any{
+		"type":       "view_submission",
+		"team":       map[string]any{"id": "T0FAKE", "domain": "fake"},
+		"user":       map[string]any{"id": user.ID, "username": user.Username, "name": user.Username, "team_id": "T0FAKE"},
+		"api_app_id": "A0FAKE",
+		"token":      "deprecated-verification-token",
+		"trigger_id": v.TriggerID + ".submit",
+		"view":       view,
+	})
+	if err != nil {
+		t.Fatalf("encode payload: %v", err)
+	}
+	body := []byte(url.Values{"payload": {string(payload)}}.Encode())
+	req, err := http.NewRequest(http.MethodPost, requestURL, strings.NewReader(string(body)))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	timestamp, signature := Sign(signingSecret, time.Now(), body)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Slack-Request-Timestamp", timestamp)
+	req.Header.Set("X-Slack-Signature", signature)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("send view submission: %v", err)
+	}
+	defer resp.Body.Close() //nolint:errcheck // test helper
+	raw, _ := io.ReadAll(resp.Body)
+	var answer map[string]any
+	if len(strings.TrimSpace(string(raw))) > 0 {
+		_ = json.Unmarshal(raw, &answer)
+	}
+	return resp.StatusCode, answer
 }

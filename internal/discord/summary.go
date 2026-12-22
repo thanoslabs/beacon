@@ -6,14 +6,16 @@ import (
 	"github.com/thanoslabs/beacon/internal/notify"
 )
 
-// How much of each alert a summary shows. Twenty lines of 80 bytes of title,
-// 50 of labels and the notes stay within the 4096 characters of an embed. The
+// How much of each alert a summary shows. Twenty lines of 60 bytes of title,
+// 40 of labels, what Summary.Notes says and 30 of the latest note stay
+// within the 4096 characters of an embed. The
 // link comes on top of that and can be long, so it is left out when it does
 // not fit.
 const (
 	maxEmbedText     = 4096
-	maxSummaryTitle  = 80
-	maxSummaryLabels = 50
+	maxSummaryTitle  = 60
+	maxSummaryNote   = 30
+	maxSummaryLabels = 40
 	summaryColor     = 0x2E90FA
 )
 
@@ -29,7 +31,11 @@ func renderSummary(s notify.Summary) message {
 		if labels := labelLine(a.Labels, maxSummaryLabels); labels != "" {
 			line += " " + labels
 		}
-		lines = append(lines, line+" · "+s.Notes(a))
+		line += " · " + s.Notes(a)
+		if note := s.LatestNote(a); note != "" {
+			line += " · 📝 " + clip(escape(note), maxSummaryNote)
+		}
+		lines = append(lines, line)
 	}
 	if more := s.More(); more != "" {
 		lines = append(lines, more)

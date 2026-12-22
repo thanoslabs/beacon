@@ -16,14 +16,21 @@ Do not edit this page. Change `internal/api/openapi.yaml`, then run `go test ./i
 |---|---|---|
 | `GET /api/v1/alert-groups/<id>` | Member | Read an alert group with its alerts |
 | `POST /api/v1/alert-groups/<id>/acknowledge` | Member | Acknowledge every alert of a group that can be |
+| `GET /api/v1/alert-groups/<id>/notes` | Member | The notes of a group and of each of its alerts, oldest first |
+| `POST /api/v1/alert-groups/<id>/notes` | Member | Add a note to a whole group |
 | `POST /api/v1/alert-groups/<id>/resolve` | Member | Resolve every alert of a group by hand |
 | `POST /api/v1/alert-groups/<id>/snooze` | Member | Snooze every alert of a group that can be |
 | `GET /api/v1/alerts` | Member | List alerts, newest first |
 | `GET /api/v1/alerts/<id>` | Member | Read one alert |
 | `POST /api/v1/alerts/<id>/acknowledge` | Member | Acknowledge an alert |
+| `GET /api/v1/alerts/<id>/notes` | Member | The notes about an alert: its own and its group's, oldest first |
+| `POST /api/v1/alerts/<id>/notes` | Member | Add a note to an alert |
 | `POST /api/v1/alerts/<id>/resolve` | Member | Resolve an alert by hand |
 | `POST /api/v1/alerts/<id>/snooze` | Member | Snooze an alert |
 | `GET /api/v1/alerts/<id>/timeline` | Member | What happened to an alert and its group, oldest first |
+| `DELETE /api/v1/notes/<id>` | Member | Delete a note; its author or an admin may |
+| `PATCH /api/v1/notes/<id>` | Member | Replace the text of a note; only its author may |
+| `POST /api/v1/notes/<id>/purge` | Admin | Erase a note and every earlier text of it that the timeline kept |
 
 ## Silences
 

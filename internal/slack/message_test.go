@@ -264,10 +264,11 @@ func TestButtonsFollowTheState(t *testing.T) {
 		status alert.Status
 		want   []string
 	}{
-		{alert.StatusFiring, []string{"beacon_acknowledge", "beacon_snooze", "beacon_resolve"}},
-		{alert.StatusAcknowledged, []string{"beacon_snooze", "beacon_resolve"}},
-		{alert.StatusSnoozed, []string{"beacon_acknowledge", "beacon_resolve"}},
-		{alert.StatusResolved, nil},
+		{alert.StatusFiring, []string{"beacon_acknowledge", "beacon_snooze", "beacon_resolve", "beacon_note"}},
+		{alert.StatusAcknowledged, []string{"beacon_snooze", "beacon_resolve", "beacon_note"}},
+		{alert.StatusSnoozed, []string{"beacon_acknowledge", "beacon_resolve", "beacon_note"}},
+		// What was found is often written down after the alert resolved.
+		{alert.StatusResolved, []string{"beacon_note"}},
 	}
 	for _, tt := range tests {
 		t.Run(string(tt.status), func(t *testing.T) {
@@ -275,12 +276,6 @@ func TestButtonsFollowTheState(t *testing.T) {
 			a.Status, a.GroupID = tt.status, "0f8b1c1e-6a0e-4b0e-9a57-0d7f6d4f3c11"
 			msg, _ := rendered(t, notify.Message{Alerts: []alert.Alert{a}})
 			last := msg.Blocks[len(msg.Blocks)-1]
-			if tt.want == nil {
-				if last.Type == "actions" {
-					t.Fatalf("a %s alert has buttons: %+v", tt.status, last.Elements)
-				}
-				return
-			}
 			if last.Type != "actions" {
 				t.Fatalf("the last block is %q, want the buttons", last.Type)
 			}
@@ -381,8 +376,8 @@ func TestRenderGroup(t *testing.T) {
 	if strings.Contains(out, "only shown for one alert") {
 		t.Errorf("a group shows the description of one of its alerts:\n%s", out)
 	}
-	if len(msg.Blocks) != 5 || msg.Blocks[4].Type != "actions" || len(msg.Blocks[4].Elements) != 3 {
-		t.Fatalf("blocks = %+v, want head, labels, list, context and the three buttons", msg.Blocks)
+	if len(msg.Blocks) != 5 || msg.Blocks[4].Type != "actions" || len(msg.Blocks[4].Elements) != 4 {
+		t.Fatalf("blocks = %+v, want head, labels, list, context and the four buttons", msg.Blocks)
 	}
 	for _, e := range msg.Blocks[4].Elements {
 		if b := e.(button); b.Value != "group-1" {
@@ -405,20 +400,21 @@ func TestRenderGroupStates(t *testing.T) {
 			alerts:  []string{"db1 acknowledged warning", "db2 acknowledged critical", "db3 resolved critical", "db4 snoozed info"},
 			event:   alert.Event{AlertID: "alert-1", Type: alert.EventAcknowledged, Actor: alice},
 			want:    []string{":large_yellow_circle: *Acknowledged* · critical", "4 alerts: 2 acknowledged, 1 snoozed, 1 resolved", "Acknowledged by alice"},
-			buttons: []string{actionAcknowledge, actionSnooze, actionResolve},
+			buttons: []string{actionAcknowledge, actionSnooze, actionResolve, actionNote},
 		},
 		{
 			name:    "snoozed when the rest is resolved",
 			alerts:  []string{"db1 snoozed warning", "db2 resolved critical"},
 			event:   alert.Event{AlertID: "alert-0", Type: alert.EventSnoozed, Actor: alice},
 			want:    []string{":zzz: *Snoozed* · warning", "2 alerts: 1 snoozed, 1 resolved", "Snoozed by alice until"},
-			buttons: []string{actionAcknowledge, actionResolve},
+			buttons: []string{actionAcknowledge, actionResolve, actionNote},
 		},
 		{
-			name:   "resolved when all are",
-			alerts: []string{"db1 resolved warning", "db2 resolved critical"},
-			event:  alert.Event{AlertID: "alert-1", Type: alert.EventResolved, Actor: alert.Source("s")},
-			want:   []string{":large_green_circle: *Resolved* · critical", "2 alerts: 2 resolved", "Resolved by the source"},
+			name:    "resolved when all are",
+			alerts:  []string{"db1 resolved warning", "db2 resolved critical"},
+			event:   alert.Event{AlertID: "alert-1", Type: alert.EventResolved, Actor: alert.Source("s")},
+			want:    []string{":large_green_circle: *Resolved* · critical", "2 alerts: 2 resolved", "Resolved by the source"},
+			buttons: []string{actionNote},
 		},
 	}
 	for _, tt := range tests {
@@ -485,5 +481,56 @@ func TestRenderLargeGroup(t *testing.T) {
 	msg, _ = rendered(t, bare)
 	if msg.Text != "[FIRING] info: Alerts (2 alerts)" || !strings.Contains(msg.Blocks[1].Text.Text, "`alertname=DiskFull` `cluster=eu`") {
 		t.Errorf("bare group: text %q, blocks %+v", msg.Text, msg.Blocks)
+	}
+}
+
+func TestRenderNotes(t *testing.T) {
+	m := groupOf("db1 firing critical", "db2 firing warning")
+	at := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	edited := at.Add(time.Minute)
+	m.Notes = []alert.Note{
+		{ID: "n0", AlertID: "alert-0", Body: "oldest", Author: alert.User("u", "Grace"), CreatedAt: at},
+		{ID: "n1", AlertID: "alert-0", Body: "on db1", Author: alert.User("u", "Grace"), CreatedAt: at},
+		{ID: "n2", Body: "the whole rack", Author: alert.APIToken("t", "deploy"), CreatedAt: at, EditedAt: &edited},
+		{ID: "n3", AlertID: "gone", Body: "on an alert the message does not show", Author: alert.User("u", "Grace"), CreatedAt: at},
+		{ID: "n4", AlertID: "alert-1", Body: "<!here> & <https://x.example|y>", Author: alert.User("u", "<@U1>"), CreatedAt: at},
+	}
+	_, out := rendered(t, m)
+	for _, want := range []string{
+		":memo: *Notes* (1 older on the alert's page)",
+		"*Grace* on ", ": on db1",
+		"*deploy*, <!date^", " (edited): the whole rack",
+		"*&lt;@U1&gt;* on ", ": &lt;!here&gt; &amp; &lt;https://x.example|y&gt;",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("message does not contain %q:\n%s", want, out)
+		}
+	}
+	for _, unwanted := range []string{"oldest", "does not show", "<!here>", "<@U1>"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("message contains %q:\n%s", unwanted, out)
+		}
+	}
+
+	// The longest notes, by the longest names, on alerts with the longest
+	// titles, still fit in a section.
+	long := groupOf("db1 firing critical", "db2 firing warning")
+	long.Alerts[0].Annotations = map[string]string{notify.AnnotationSummary: strings.Repeat("<", 500)}
+	for i := range notify.MaxShownNotes {
+		long.Notes = append(long.Notes, alert.Note{
+			ID: fmt.Sprint(i), AlertID: "alert-0", Body: strings.Repeat("&", alert.MaxNoteLength),
+			Author: alert.User("u", strings.Repeat(">", 300)), CreatedAt: at, EditedAt: &edited,
+		})
+	}
+	rendered(t, long)
+}
+
+// TestButtonsWithoutAlerts: the buttons take the group from the message,
+// not from its first alert, so a message with no alerts cannot panic.
+func TestButtonsWithoutAlerts(t *testing.T) {
+	render(notify.Message{Group: alert.Group{ID: "6f9b6f4e-8a51-4c43-9d77-3f1c8d1f0a10"}})
+	b := actionsBlock("6f9b6f4e-8a51-4c43-9d77-3f1c8d1f0a10", nil)
+	if len(b.Elements) != 1 || b.Elements[0].(button).ActionID != actionNote || b.Elements[0].(button).Value != "6f9b6f4e-8a51-4c43-9d77-3f1c8d1f0a10" {
+		t.Errorf("buttons = %+v; want the note button for the group", b.Elements)
 	}
 }

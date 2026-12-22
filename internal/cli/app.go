@@ -26,6 +26,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/heartbeat"
 	"github.com/thanoslabs/beacon/internal/identity"
 	"github.com/thanoslabs/beacon/internal/ingest"
+	"github.com/thanoslabs/beacon/internal/inhibit"
 	"github.com/thanoslabs/beacon/internal/maintenance"
 	"github.com/thanoslabs/beacon/internal/metrics"
 	"github.com/thanoslabs/beacon/internal/notify"
@@ -76,10 +77,14 @@ type provisioner struct {
 	silences *silence.Handler
 	// windows are the maintenance windows, and maintenanceAPI serves those
 	// created through the API.
-	windows        *maintenance.Store
+	windows *maintenance.Store
+	// inhibitor holds the inhibition rules of the files.
+	inhibitor      *inhibit.Inhibitor
 	maintenanceAPI *maintenance.Handler
 	// alertsAPI serves the alerts and their groups.
 	alertsAPI *api.Alerts
+	// notesAPI serves the notes on alerts and groups.
+	notesAPI *api.Notes
 	// provisionedAPI shows what the configuration defines, and the users.
 	provisionedAPI *api.Provisioned
 	schedules      *schedule.Store
@@ -137,6 +142,7 @@ func (p *provisioner) routes() []access.Route {
 	routes = append(routes, p.auth.Routes()...)
 	// Members see alerts and respond to them.
 	routes = append(routes, p.alertsAPI.Routes()...)
+	routes = append(routes, p.notesAPI.Routes()...)
 	// Members read what the configuration defines; nobody changes it here.
 	routes = append(routes, p.provisionedAPI.Routes()...)
 	// Silences are runtime state that members create and end.
@@ -250,9 +256,14 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	// The maintenance windows of the files are read before anything is
-	// stored: if one cannot be, the configuration that was active stays.
+	// The maintenance windows and inhibition rules of the files are read
+	// before anything is stored: if one cannot be, the configuration that
+	// was active stays.
 	windows, err := maintenance.Configured(cfg.MaintenanceWindows)
+	if err != nil {
+		return err
+	}
+	inhibitions, err := inhibit.Rules(cfg.InhibitionRules)
 	if err != nil {
 		return err
 	}
@@ -279,6 +290,7 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 	}
 	p.teams.Store(&cfg.Teams)
 	p.applyWindows(ctx, windows)
+	p.applyInhibitions(ctx, inhibitions)
 	p.provisionedAPI.SetConfig(cfg)
 	p.countSkipped(cfg.Teams, rows.Skipped)
 
@@ -554,6 +566,21 @@ func (p *provisioner) applyWindows(ctx context.Context, windows []maintenance.Wi
 		// Logged and not a failure: what waits looks again when the window
 		// it knew of would have ended.
 		p.logger.ErrorContext(ctx, "wake what waited for the maintenance windows of the files", slog.Any("error", err))
+	}
+}
+
+// applyInhibitions makes the inhibition rules of the files the ones that
+// apply, and wakes what they held back, since a rule may have changed or
+// gone.
+func (p *provisioner) applyInhibitions(ctx context.Context, rules []inhibit.Rule) {
+	p.inhibitor.SetRules(rules)
+	for _, r := range rules {
+		p.logger.InfoContext(ctx, "inhibition rule configured", slog.String("rule", r.Name))
+	}
+	if err := p.inhibitor.Wake(ctx); err != nil {
+		// Logged and not a failure: what waits looks again within
+		// notify.InhibitionRecheck.
+		p.logger.ErrorContext(ctx, "wake what the inhibition rules held back", slog.Any("error", err))
 	}
 }
 

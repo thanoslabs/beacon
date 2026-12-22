@@ -232,7 +232,7 @@ dead_mans_switch: {url: "https://hc-ping.com/inline-secret-marker-3e9a", interva
 calendar_feeds: {ahead: soon, behind: 1d}
 `,
 		"e.yaml": "auth: {public_url: \"https://beacon.example.com\"}\ndead_mans_switch: {url: {env: A}, interval: 1m}\ncalendar_feeds: {ahead: 30d}\n",
-		"f.yaml": "maintenance_windows:\n  - name: mw\n    starts_at: soon\n    duration: 2 hours\n    colour: blue\n",
+		"f.yaml": "maintenance_windows:\n  - name: mw\n    starts_at: soon\n    duration: 2 hours\n    colour: blue\ninhibition_rules:\n  - name: ir\n    source: {match: [a]}\n    equal: cluster\n    target: {match: {a: b}, match_regex: {}}\n",
 		"c.yaml": "sources: [\n",
 		"d.yaml": "teams: []\n---\nteams: []\n",
 	})
@@ -279,6 +279,9 @@ calendar_feeds: {ahead: soon, behind: 1d}
 		`f.yaml:3: maintenance window "mw": starts_at: must be a date and time with a zone, such as 2026-01-05T09:00:00Z`,
 		`f.yaml:4: maintenance window "mw": duration: "2 hours" is not a duration such as 30s, 5m, 12h, 1d or 1w`,
 		`f.yaml:5: maintenance window "mw": colour: unknown field`,
+		`f.yaml:8: inhibition rule "ir": source: must be a mapping of names to values, not a list`,
+		`f.yaml:9: inhibition rule "ir": equal: must be a list, not a string`,
+		`f.yaml:10: inhibition rule "ir": target.match_regex: unknown field`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("errors:\n%s\n\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

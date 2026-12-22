@@ -34,6 +34,7 @@ type document struct {
 	Schedules          []Schedule          `yaml:"schedules"`
 	EscalationPolicies []EscalationPolicy  `yaml:"escalation_policies"`
 	MaintenanceWindows []MaintenanceWindow `yaml:"maintenance_windows"`
+	InhibitionRules    []InhibitionRule    `yaml:"inhibition_rules"`
 	Routing            *Routing            `yaml:"routing"`
 	Auth               *Auth               `yaml:"auth"`
 	DeadMansSwitch     *DeadMansSwitch     `yaml:"dead_mans_switch"`
@@ -49,6 +50,7 @@ const (
 	kindSchedule    = "schedule"
 	kindPolicy      = "escalation policy"
 	kindWindow      = "maintenance window"
+	kindInhibition  = "inhibition rule"
 	kindRouting     = "routing"
 	kindRule        = "routing rule"
 	kindAuth        = "auth"
@@ -65,6 +67,7 @@ var listKinds = map[string]string{
 	"schedules":           kindSchedule,
 	"escalation_policies": kindPolicy,
 	"maintenance_windows": kindWindow,
+	"inhibition_rules":    kindInhibition,
 }
 
 // Load reads the configuration at path: one YAML file, or a directory, which
@@ -108,6 +111,7 @@ func Load(path string, opts LoadOptions) (Config, error) {
 		cfg.Schedules = append(cfg.Schedules, doc.Schedules...)
 		cfg.EscalationPolicies = append(cfg.EscalationPolicies, doc.EscalationPolicies...)
 		cfg.MaintenanceWindows = append(cfg.MaintenanceWindows, doc.MaintenanceWindows...)
+		cfg.InhibitionRules = append(cfg.InhibitionRules, doc.InhibitionRules...)
 		switch {
 		case doc.Routing == nil:
 		case cfg.Routing != nil:
@@ -285,6 +289,10 @@ func parseFile(file string, raw []byte) (document, Errors) {
 	at = origin(kindWindow, len(doc.MaintenanceWindows))
 	for i := range doc.MaintenanceWindows {
 		doc.MaintenanceWindows[i].Origin = at(i)
+	}
+	at = origin(kindInhibition, len(doc.InhibitionRules))
+	for i := range doc.InhibitionRules {
+		doc.InhibitionRules[i].Origin = at(i)
 	}
 	if doc.Auth != nil {
 		doc.Auth.Origin = origin(kindAuth, 1)(0)

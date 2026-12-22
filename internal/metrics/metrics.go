@@ -278,7 +278,7 @@ var catalog = []Def{
 	},
 	{
 		Name: NotificationsHeld, Type: Counter, Scope: Replica, Group: GroupNotifications, Labels: []string{"reason"},
-		Help: "Times a silence or a maintenance window began to hold back what an alert group would have been told, its first page, an update or its next escalation step, by reason. Each is counted once, as the alert's timeline says it, and not again while the same silence or window lasts.",
+		Help: "Times a silence, a maintenance window or an inhibition began to hold back what an alert group would have been told, its first page, an update or its next escalation step, by reason. Each is counted once, as the alert's timeline says it, and not again while the same silence, window or source alert lasts.",
 	},
 	{
 		Name: NotificationsOldest, Type: Gauge, Scope: Global, Group: GroupNotifications,

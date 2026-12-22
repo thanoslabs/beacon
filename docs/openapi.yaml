@@ -404,6 +404,72 @@ paths:
         "200": {description: The group as it is afterwards, content: {application/json: {schema: {$ref: "#/components/schemas/AlertGroup"}}}}
         "409": {$ref: "#/components/responses/Error"}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/alerts/{id}/notes:
+    get:
+      tags: [alerts]
+      summary: "The notes about an alert: its own and its group's, oldest first"
+      x-beacon-access: member
+      parameters: [{$ref: "#/components/parameters/id"}]
+      responses:
+        "200": {description: The notes, content: {application/json: {schema: {$ref: "#/components/schemas/NoteList"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [alerts]
+      summary: Add a note to an alert
+      x-beacon-access: member
+      parameters: [{$ref: "#/components/parameters/id"}]
+      requestBody: {$ref: "#/components/requestBodies/Note"}
+      responses:
+        "201": {description: The note, content: {application/json: {schema: {$ref: "#/components/schemas/Note"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/alert-groups/{id}/notes:
+    get:
+      tags: [alerts]
+      summary: "The notes of a group and of each of its alerts, oldest first"
+      x-beacon-access: member
+      parameters: [{$ref: "#/components/parameters/id"}]
+      responses:
+        "200": {description: The notes, content: {application/json: {schema: {$ref: "#/components/schemas/NoteList"}}}}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [alerts]
+      summary: Add a note to a whole group
+      x-beacon-access: member
+      parameters: [{$ref: "#/components/parameters/id"}]
+      requestBody: {$ref: "#/components/requestBodies/Note"}
+      responses:
+        "201": {description: The note, content: {application/json: {schema: {$ref: "#/components/schemas/Note"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/notes/{id}:
+    patch:
+      tags: [alerts]
+      summary: "Replace the text of a note; only its author may"
+      x-beacon-access: member
+      parameters: [{$ref: "#/components/parameters/id"}]
+      requestBody: {$ref: "#/components/requestBodies/Note"}
+      responses:
+        "200": {description: The note as it is afterwards, content: {application/json: {schema: {$ref: "#/components/schemas/Note"}}}}
+        "403": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [alerts]
+      summary: "Delete a note; its author or an admin may"
+      x-beacon-access: member
+      parameters: [{$ref: "#/components/parameters/id"}]
+      responses:
+        "204": {description: "The note is deleted. The timeline keeps who deleted it and its last text, until it is purged."}
+        "403": {$ref: "#/components/responses/Error"}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/notes/{id}/purge:
+    post:
+      tags: [alerts]
+      summary: "Erase a note and every earlier text of it that the timeline kept"
+      description: "For a secret that was pasted, or for abuse. It takes a note that was deleted too. The timeline records who purged the note."
+      x-beacon-access: admin
+      parameters: [{$ref: "#/components/parameters/id"}]
+      responses:
+        "204": {description: The note and its earlier texts are blank.}
+        default: {$ref: "#/components/responses/Error"}
 
   /api/v1/sources:
     get:
@@ -820,9 +886,18 @@ components:
             properties:
               until: {type: string, format: date-time}
               duration: {type: string, description: "Such as 1h; 30 days at most"}
+    Note:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [body]
+            properties:
+              body: {type: string, description: "The text, 1 to 2000 characters; the space around it is dropped"}
   responses:
     Error:
-      description: "The request failed. 400: it cannot be carried out as written; 401: no valid credential; 403: the role is missing; 404: no such thing; 409: the state does not allow it; 500: Beacon failed."
+      description: "The request failed. 400: it cannot be carried out as written; 401: no valid credential; 403: the role is missing, or the note is somebody else's; 404: no such thing; 409: the state does not allow it; 500: Beacon failed."
       content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   schemas:
     Error:
@@ -945,7 +1020,7 @@ components:
     Alert:
       type: object
       additionalProperties: false
-      required: [id, group_id, source, fingerprint, status, severity, labels, annotations, links, team, service, routing_rule, started_at, last_received_at, acknowledged_at, snoozed_until, resolved_at, actions, maintenance]
+      required: [id, group_id, source, fingerprint, status, severity, labels, annotations, links, team, service, routing_rule, started_at, last_received_at, acknowledged_at, snoozed_until, resolved_at, actions, maintenance, inhibited_by]
       properties:
         id: {type: string}
         group_id: {type: string}
@@ -976,6 +1051,16 @@ components:
             name: {type: string, nullable: true, description: The name of a window of the configuration files}
             reason: {type: string}
             ends_at: {type: string, format: date-time, description: When the occurrence in force ends}
+        inhibited_by:
+          type: object
+          nullable: true
+          description: "The open alert that inhibits this one now, by an inhibition rule of the configuration; null when none does. A resolved alert is never inhibited."
+          additionalProperties: false
+          required: [alert_id, alertname, rule]
+          properties:
+            alert_id: {type: string, description: The identifier of the alert that inhibits it}
+            alertname: {type: string, nullable: true, description: "Its alertname label, or null"}
+            rule: {type: string, description: The name of the inhibition rule}
     AlertGroup:
       type: object
       additionalProperties: false
@@ -1000,7 +1085,7 @@ components:
         id: {type: integer}
         alert_id: {type: string, nullable: true, description: Null for an event about the whole group}
         group_id: {type: string}
-        type: {type: string, description: "fired, acknowledged, snoozed, snooze_ended, resolved, escalated, repaged, heartbeat_missed, notification_sent and others; show one you do not know by its name"}
+        type: {type: string, description: "fired, acknowledged, snoozed, snooze_ended, resolved, escalated, repaged, heartbeat_missed, notification_sent, note_added, note_edited, note_deleted, note_purged and others (note_edited and note_deleted carry the text they replaced as was, until the note is purged); show one you do not know by its name"}
         occurred_at: {type: string, format: date-time}
         actor:
           type: object
@@ -1013,6 +1098,33 @@ components:
             provider: {type: string, nullable: true}
             external_id: {type: string, nullable: true}
         data: {type: object, additionalProperties: true, description: Details that depend on the type}
+    Note:
+      type: object
+      additionalProperties: false
+      required: [id, group_id, alert_id, body, author, created_at, edited_at, actions]
+      properties:
+        id: {type: string}
+        group_id: {type: string}
+        alert_id: {type: string, nullable: true, description: Null for a note on the whole group}
+        body: {type: string, description: "What the author wrote. Show it as text: anybody who can sign in can write it"}
+        author:
+          type: object
+          additionalProperties: false
+          required: [type, id, name, provider]
+          properties:
+            type: {type: string, enum: [user, api_token]}
+            id: {type: string, nullable: true, description: The user or the API token}
+            name: {type: string, nullable: true, description: What the author was called when they wrote it}
+            provider: {type: string, nullable: true, description: "The chat service it was written from, such as slack, or null"}
+        created_at: {type: string, format: date-time}
+        edited_at: {type: string, format: date-time, nullable: true}
+        actions: {type: array, items: {type: string, enum: [edit, delete, purge]}, description: "What the person who asks may do: edit for the author, delete for the author and admins, purge for admins"}
+    NoteList:
+      type: object
+      additionalProperties: false
+      required: [notes]
+      properties:
+        notes: {type: array, items: {$ref: "#/components/schemas/Note"}}
     Matcher:
       type: object
       additionalProperties: false

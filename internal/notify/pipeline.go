@@ -74,6 +74,9 @@ type Pipeline struct {
 	// windows is where it learns which alerts are in maintenance. It holds
 	// nil until SetWindows is called, and then none is.
 	windows atomic.Pointer[Windows]
+	// inhibitor is where it learns which alerts a broader one inhibits. It
+	// holds nil until SetInhibitor is called, and then none is.
+	inhibitor atomic.Pointer[Inhibitor]
 	// people resolves the people targets of escalation steps. It holds nil
 	// until SetPeople is called.
 	people atomic.Pointer[People]
@@ -90,7 +93,8 @@ type Pipeline struct {
 	// escalations that nobody responded to.
 	steps     *prometheus.CounterVec
 	exhausted *prometheus.CounterVec
-	// held counts what a silence or a maintenance window held back.
+	// held counts what a silence, a maintenance window or an inhibition
+	// held back.
 	held *prometheus.CounterVec
 }
 
@@ -122,7 +126,7 @@ func New(db *pgxpool.Pool, alerts *alert.Store, logger *slog.Logger, cfg Config)
 		held: metrics.NewCounterVec(metrics.NotificationsHeld),
 	}
 	// Every reason exists from the start, so a rate over them is never empty.
-	for _, reason := range []string{heldSilence, heldMaintenance} {
+	for _, reason := range []string{heldSilence, heldMaintenance, heldInhibition} {
 		p.held.WithLabelValues(reason)
 	}
 	p.SetIntegrations(nil)
@@ -130,6 +134,7 @@ func New(db *pgxpool.Pool, alerts *alert.Store, logger *slog.Logger, cfg Config)
 	p.SetPolicies(nil)
 	p.SetSilences(nil)
 	p.SetWindows(nil)
+	p.SetInhibitor(nil)
 	return p
 }
 
@@ -252,6 +257,13 @@ func (p *Pipeline) SetSilences(s Silences) {
 // pipeline is used.
 func (p *Pipeline) SetWindows(w Windows) {
 	p.windows.Store(&w)
+}
+
+// SetInhibitor makes the pipeline keep quiet about the alerts that a
+// broader open alert inhibits, as the rules of i say. Call it before the
+// pipeline is used.
+func (p *Pipeline) SetInhibitor(i Inhibitor) {
+	p.inhibitor.Store(&i)
 }
 
 // Enqueue queues n for delivery through tx, so the notification exists if and
@@ -404,6 +416,9 @@ func (p *Pipeline) send(ctx context.Context, n Notification) (ref string, err er
 	}
 	if m.Events, err = p.alerts.GroupTimeline(ctx, n.GroupID); err != nil {
 		return "", ownFault{fmt.Errorf("load timeline: %w", err)}
+	}
+	if m.Notes, err = alert.GroupNotes(ctx, p.db, n.GroupID); err != nil {
+		return "", ownFault{fmt.Errorf("load notes: %w", err)}
 	}
 	if m.Alerts, err = p.unsilenced(ctx, m.Group, m.Alerts); err != nil {
 		return "", ownFault{fmt.Errorf("load silences: %w", err)}

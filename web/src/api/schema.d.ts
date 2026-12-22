@@ -1364,6 +1364,239 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/alerts/{id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The notes about an alert: its own and its group's, oldest first */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description An identifier */
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The notes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NoteList"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        /** Add a note to an alert */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description An identifier */
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: components["requestBodies"]["Note"];
+            responses: {
+                /** @description The note */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Note"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alert-groups/{id}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The notes of a group and of each of its alerts, oldest first */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description An identifier */
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The notes */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NoteList"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        /** Add a note to a whole group */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description An identifier */
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: components["requestBodies"]["Note"];
+            responses: {
+                /** @description The note */
+                201: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Note"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/notes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a note; its author or an admin may */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description An identifier */
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The note is deleted. The timeline keeps who deleted it and its last text, until it is purged. */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                403: components["responses"]["Error"];
+                default: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        /** Replace the text of a note; only its author may */
+        patch: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description An identifier */
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody: components["requestBodies"]["Note"];
+            responses: {
+                /** @description The note as it is afterwards */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Note"];
+                    };
+                };
+                403: components["responses"]["Error"];
+                default: components["responses"]["Error"];
+            };
+        };
+        trace?: never;
+    };
+    "/api/v1/notes/{id}/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Erase a note and every earlier text of it that the timeline kept
+         * @description For a secret that was pasted, or for abuse. It takes a note that was deleted too. The timeline records who purged the note.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description An identifier */
+                    id: components["parameters"]["id"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The note and its earlier texts are blank. */
+                204: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sources": {
         parameters: {
             query?: never;
@@ -2773,6 +3006,15 @@ export interface components {
                  */
                 ends_at: string;
             } | null;
+            /** @description The open alert that inhibits this one now, by an inhibition rule of the configuration; null when none does. A resolved alert is never inhibited. */
+            inhibited_by: {
+                /** @description The identifier of the alert that inhibits it */
+                alert_id: string;
+                /** @description Its alertname label, or null */
+                alertname: string | null;
+                /** @description The name of the inhibition rule */
+                rule: string;
+            } | null;
         };
         AlertGroup: {
             id: string;
@@ -2796,7 +3038,7 @@ export interface components {
             /** @description Null for an event about the whole group */
             alert_id: string | null;
             group_id: string;
-            /** @description fired, acknowledged, snoozed, snooze_ended, resolved, escalated, repaged, heartbeat_missed, notification_sent and others; show one you do not know by its name */
+            /** @description fired, acknowledged, snoozed, snooze_ended, resolved, escalated, repaged, heartbeat_missed, notification_sent, note_added, note_edited, note_deleted, note_purged and others (note_edited and note_deleted carry the text they replaced as was, until the note is purged); show one you do not know by its name */
             type: string;
             /** Format: date-time */
             occurred_at: string;
@@ -2812,6 +3054,33 @@ export interface components {
             data: {
                 [key: string]: unknown;
             };
+        };
+        Note: {
+            id: string;
+            group_id: string;
+            /** @description Null for a note on the whole group */
+            alert_id: string | null;
+            /** @description What the author wrote. Show it as text: anybody who can sign in can write it */
+            body: string;
+            author: {
+                /** @enum {string} */
+                type: "user" | "api_token";
+                /** @description The user or the API token */
+                id: string | null;
+                /** @description What the author was called when they wrote it */
+                name: string | null;
+                /** @description The chat service it was written from, such as slack, or null */
+                provider: string | null;
+            };
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            edited_at: string | null;
+            /** @description What the person who asks may do: edit for the author, delete for the author and admins, purge for admins */
+            actions: ("edit" | "delete" | "purge")[];
+        };
+        NoteList: {
+            notes: components["schemas"]["Note"][];
         };
         Matcher: {
             label: string;
@@ -3100,7 +3369,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description The request failed. 400: it cannot be carried out as written; 401: no valid credential; 403: the role is missing; 404: no such thing; 409: the state does not allow it; 500: Beacon failed. */
+        /** @description The request failed. 400: it cannot be carried out as written; 401: no valid credential; 403: the role is missing, or the note is somebody else's; 404: no such thing; 409: the state does not allow it; 500: Beacon failed. */
         Error: {
             headers: {
                 [name: string]: unknown;
@@ -3132,6 +3401,14 @@ export interface components {
                     until?: string;
                     /** @description Such as 1h; 30 days at most */
                     duration?: string;
+                };
+            };
+        };
+        Note: {
+            content: {
+                "application/json": {
+                    /** @description The text, 1 to 2000 characters; the space around it is dropped */
+                    body: string;
                 };
             };
         };
