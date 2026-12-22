@@ -163,7 +163,6 @@ Beacon separates what is provisioned from what happens at runtime. Provisioned o
 | Stateless server process, so more replicas can be added later | MVP |
 | Frontend assets embedded in the binary for releases, so an install is still one binary | MVP |
 | Self-monitoring dead man's switch: pings an outside service while Beacon is healthy ([[dead-mans-switch]]) | MVP |
-| Helm chart | Later |
 | High availability with multiple replicas | Later |
 
 ## Metrics and insight
@@ -196,6 +195,7 @@ Beacon exposes a Prometheus `/metrics` endpoint. It covers both how Beacon is ru
 | Source of truth for configuration | Code for provisioned objects (sources, integrations, routing, escalation policies); the database for runtime state | Changes are reviewed and versioned, and alert state stays queryable |
 | Notification channels in the MVP | Slack and Discord first, with email and outbound webhook; SMS and voice later | Chat is where teams already respond, and it avoids a paid provider at the start |
 | Storage | Postgres from the start | Scalability is accounted for from the beginning, with no later migration |
+| Helm chart | Not planned. Beacon ships a container image and a Compose file; how it is deployed on Kubernetes is left to the operator | Operators who run Kubernetes usually have their own way of managing charts, and the image, the probes and a configuration directory that a ConfigMap can fill are what they need from Beacon |
 | Incident management | Out of scope for now | It is a separate product; the gap is in alerting and paging |
 | Users and teams | Users live in the database; teams are defined in configuration as lists of users, and unknown users are skipped and logged | People come and go through the identity provider, while team structure is reviewed like other configuration |
 | Authentication | OAuth 2.0 and OpenID Connect first, with roles and team membership mapped from the provider's roles and groups | Access follows the organisation's existing identity provider |

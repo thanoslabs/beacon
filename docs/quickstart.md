@@ -178,5 +178,5 @@ Beacon does alerting and paging. These are planned and not built; the [[requirem
 - **Round-robin and conditional escalation steps.**
 - **Local users with passwords, SCIM, fine-grained roles, an audit log and multi-tenancy.** People sign in through an OpenID Connect provider and are admins or members.
 - **Editing the configuration in the web interface**, a Terraform provider and Kubernetes resources. Sources, routing, policies, teams and schedules are YAML files.
-- **A Helm chart**, and built-in reports. There is a container image, a Compose file, and metrics with a dashboard.
+- **Built-in reports.** There are metrics with a dashboard. Beacon is deployed from its container image or the Compose file.
 - **Incidents, postmortems and status pages.** Beacon is not an incident management tool.
