@@ -49,6 +49,7 @@ These hold for every route.
 | `413` | The body is larger than the route accepts |
 | `422` | Only from the reload route: the configuration files have problems |
 | `500` | Beacon failed. The answer says `internal error`; the cause is in Beacon's log, under the request's identifier. |
+| `499` | The request ended before its answer was ready, because its client went away or Beacon is stopping. Nobody reads it: it is for the access log, where it is not counted as a failure of Beacon, and it is logged as information, not as an error. |
 
 Every answer carries `X-Request-Id`, which is also on each log record of the request.
 
@@ -124,7 +125,7 @@ All routes of alerts are open to members: seeing alerts and responding to them i
 | `last_received_at` | When the source last reported the alert as firing |
 | `maintenance` | The maintenance window that keeps the alert quiet now, `{"id", "name", "reason", "ends_at"}`, or `null` ([[maintenance-windows#On an alert]]). A window of the files has a `name` and no `id`; one of the API the other way round. |
 | `inhibited_by` | What inhibits the alert now, `{"alert_id", "alertname", "rule"}`, or `null` ([[inhibition#On an alert]]) |
-| `paging` | Whether Beacon is paging someone about the alert and nobody has responded yet: it is firing, and its group's escalation has run a step and waits for the next, or has run them all ([[escalation]]). `false` once someone acknowledges or snoozes it, before the first step, and for an alert that joined a group whose escalation someone had already stopped. The home page of the [[web]] calls such an alert an active incident. |
+| `paging` | Whether Beacon is paging someone about the alert and nobody has responded yet: it is firing, and its group's escalation has run a step and waits for the next, or has run them all ([[escalation]]). `false` once someone acknowledges or snoozes it, before the first step, after a snooze ran out until the first step of the new start, for an alert that joined a group whose escalation someone had already stopped, and while a silence, a maintenance window or an inhibition keeps it quiet, because the next step would wait. The home page of the [[web]] calls such an alert an active incident. |
 | `actions` | What can be done to the alert in its state. An action that is not listed answers `409`. |
 
 ### List
@@ -135,7 +136,7 @@ All routes of alerts are open to members: seeing alerts and responding to them i
 |---|---|
 | `status` | `firing`, `acknowledged`, `snoozed`, `resolved`, or `open` for everything that is not resolved. Several may be given. |
 | `severity` | `critical`, `warning`, `info`. Several may be given. |
-| `paging` | `true` for the alerts that are `paging`, `false` for the others |
+| `paging` | `true` for the alerts that are `paging`, `false` for the others. `paging=true` is cheap enough to ask every few seconds: it walks the index of open alerts. |
 | `team` | The name of a team |
 | `service` | The name of a service |
 | `source` | The name of a source |
@@ -205,6 +206,10 @@ Alerts are told about in groups ([[configuration#Grouping]]), and an action from
 
 `status` is `open`, or `resolved` once every alert of the group is. `alerts` holds the alerts of the group, oldest first, each as above. An action on a group is taken by every alert whose state allows it and answers the group as it is afterwards; it answers `409` only when no alert could take it.
 
+### Mood
+
+`GET /api/v1/mood` answers how Beacon feels about the alerts, which the face of the web interface shows: `{"mood": "asleep"}` when no alert is open, `"alarmed"` while an alert is `paging`, and `"calm"` otherwise. It is what the list answers with `status=open` and with `paging=true`, in one request, for a page that asks every few seconds in every tab.
+
 ### Notes
 
 People write notes on an alert or on a whole group ([[notes]]). A note:
@@ -245,7 +250,7 @@ Sources, integrations, teams, schedules, escalation policies, routing and inhibi
 | `GET /api/v1/integrations`, `…/<name>` | `{"integrations": [...]}`: `name`, `type`, `interactions_path` for Slack and Discord, and `settings` |
 | `GET /api/v1/escalation-policies`, `…/<name>` | `{"escalation_policies": [...]}`: `name`, `repeat`, and `steps`, each with its `timeout` and whom it notifies |
 | `GET /api/v1/routing` | The routing block: the grouping, the `default` route, and the `rules` in the order they are tried. `404` when the configuration has none. |
-| `GET /api/v1/inhibition-rules` | `{"inhibition_rules": [...]}`: `name`, the `source` and `target` matchers and the `equal` labels ([[inhibition]]) |
+| `GET /api/v1/inhibition-rules`, `…/<name>` | `{"inhibition_rules": [...]}`: `name`, the `source` and `target` matchers and the `equal` labels ([[inhibition]]) |
 | `GET /api/v1/teams`, `…/<name>` | `{"teams": [...]}`: what the files say and who belongs now |
 | `GET /api/v1/schedules`, `…/<name>` | Schedules, with who is on call: [[schedules#Who is on call]] |
 
@@ -301,8 +306,9 @@ Users are created by signing in and cannot be changed through the API.
 
 | Routes | Described in |
 |---|---|
-| `/api/v1/alerts`, `/api/v1/alert-groups` | This page |
-| `/api/v1/sources`, `/api/v1/integrations`, `/api/v1/escalation-policies`, `/api/v1/routing`, `/api/v1/teams`, `/api/v1/users` | This page |
+| `/api/v1/alerts`, `/api/v1/alert-groups`, `/api/v1/mood` | This page |
+| `/api/v1/sources`, `/api/v1/integrations`, `/api/v1/escalation-policies`, `/api/v1/routing`, `/api/v1/inhibition-rules`, `/api/v1/teams`, `/api/v1/users` | This page |
+| `/api/v1/search` | [[search]] |
 | `/api/v1/silences` | [[silences#API]] |
 | `/api/v1/maintenance-windows` | [[maintenance-windows#API]] |
 | `/api/v1/schedules`, `/api/v1/teams/<name>/on-call` | [[schedules#Who is on call]], [[schedules#Overrides]], [[shift-swaps#API]] |

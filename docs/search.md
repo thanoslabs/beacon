@@ -4,7 +4,7 @@ tags: [interface, api]
 date: 2026-12-22
 ---
 
-One box finds what Beacon knows about: alerts, the notes on them, people, and what the configuration defines. It is the box of the home page of the [[web|web interface]], which **Cmd+K** (or **Ctrl+K**) opens from any page, and the route `GET /api/v1/search` of the [[api]].
+One box finds what Beacon knows about: alerts, the notes on them, people, and what the configuration defines. It is the box of the home page of the [[web|web interface]], which **Cmd+K** on Apple devices (**Ctrl+K** elsewhere) opens from any page that is not being typed in, and the route `GET /api/v1/search` of the [[api]].
 
 ![The search of the home page](images/web/home-search-light.png)
 
@@ -27,7 +27,7 @@ The text is found anywhere, in any case, in:
 
 At most five results of each kind are answered (`limit`, up to 20), in that order of kinds: alerts and notes newest first, the others with an exact match first, then a match at the start, then one inside. `%` and `_` are only characters.
 
-In the app, the arrow keys move through the results, **Enter** opens one and **Escape** closes the list, then empties the box. An alert and a note open the alert's page; a schedule its page; anything else the page of its kind, at the object.
+In the app, the arrow keys move through the results, **Enter** opens one and **Escape** closes the list, then empties the box. While the results on show are still those of what was typed before, Enter opens nothing. An alert and a note open the alert's page; a schedule its page; anything else the page of its kind, scrolled to the object.
 
 ## What it never answers
 
@@ -39,7 +39,11 @@ Search answers what the other routes of the API answer to a member, and nothing 
 
 ## Bounds
 
-The text is 1 to 200 characters. The reads of Postgres take at most two seconds together: a kind that could not be searched in that time is left out, and the answer says `"complete": false`; what the configuration defines is always answered. A search of alerts walks them newest first and stops at the limit, so a word that many alerts have is answered at once; a word that none has reads them all, which the bound keeps short.
+The text is 1 to 200 characters, without the character NUL; spaces around it are ignored.
+
+Alerts, notes, people and maintenance windows are read from Postgres at once, each in a read-only transaction of its own whose statements Postgres cancels after two seconds (`statement_timeout`). A kind that is slow therefore costs the others nothing, and the work stops in Postgres too, rather than going on for nobody once the answer has left. A kind that could not be searched in time is left out, and the answer says `"complete": false`; what the configuration defines is always answered. A search of alerts walks them newest first and stops at the limit, so a word that many alerts have is answered at once; a word that none has reads them all, which the bound keeps short. A request whose client goes away is not a failure: it is logged as information and recorded with the status 499.
+
+Search uses `ILIKE`, with no index of its own. A trigram index would make a word that no alert has cheap, but it needs the `pg_trgm` extension, which only a privileged role may create: a migration that creates it would stop Beacon from starting where its role may not ([[requirements]]).
 
 Search keeps nothing between requests. Every replica answers from Postgres and from the configuration it applied, so replicas answer alike once a reload has reached them all ([[replicas]]).
 
@@ -55,4 +59,4 @@ Search keeps nothing between requests. Every replica answers from Postgres and f
 }
 ```
 
-`id` is the identifier of an alert, a note, a user or a maintenance window created through the API, and the name of anything the configuration defines. `alert_id` is the alert whose page shows the result; `team` is the team of a schedule or a routing rule, or the first team of a person. [[api-reference]] has the schema.
+`id` is the identifier of an alert, a note, a user or a maintenance window created through the API, and the name of anything the configuration defines. `alert_id` is the alert whose page shows the result; `team` is the team that routing gave an alert, the team of a schedule or a routing rule, or the first team of a person. [[api-reference]] has the schema.

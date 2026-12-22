@@ -49,21 +49,24 @@ The home page is the fire of Beacon's icon, drawn in particles, above one search
 |---|---|
 | Asleep: `u u`, a small `o` and a drifting `zzz` | No alert is open |
 | A smile | Alerts are open, and none is paging: someone has them, or nobody needs to be paged for them |
-| `> o <` | An active incident: Beacon is paging someone about an alert and nobody has responded yet (`paging` in [[api#Alerts]]) |
+| `> o <` | An active incident: Beacon is paging someone about an alert and nobody has responded yet (`paging` in [[api#Alerts]]). The sentence under the fire leads to those alerts. |
+| Grey, with dots for eyes and a flat mouth | The app cannot see the alerts: the last question to Beacon failed, or its answer is too old. It never says all is quiet when it cannot know. |
 
-| Asleep | Smiling | Active incident |
-|---|---|---|
-| ![Asleep](images/web/home-sleep-dark.png) | ![Smiling](images/web/home-calm-dark.png) | ![Active incident](images/web/home-fire-dark.png) |
+Beacon decides the mood (`GET /api/v1/mood` in [[api#Mood]]); the app only shows it.
+
+| Asleep | Smiling | Active incident | Cannot see |
+|---|---|---|---|
+| ![Asleep](images/web/home-sleep-dark.png) | ![Smiling](images/web/home-calm-dark.png) | ![Active incident](images/web/home-fire-dark.png) | ![Cannot see the alerts](images/web/home-unknown-dark.png) |
 
 The sentence under the fire says the same in words, for whoever cannot see it: the fire is decoration, and the page works without it. Move the pointer through it and the particles make way; click it to stoke it. When the device asks for less motion, it is drawn still. It stops while its tab is hidden or it is scrolled away.
 
-**Cmd+K**, or **Ctrl+K**, brings you to the search from any page. It finds alerts, notes, people and what the configuration defines; the arrow keys move through what it found, **Enter** opens one and **Escape** closes the list. [[search]] says what it looks at and what it never answers.
+**Cmd+K** on a Mac, iPhone or iPad, and **Ctrl+K** elsewhere, brings you to the search from any page, unless you are typing in a field. It finds alerts, notes, people and what the configuration defines; the arrow keys move through what it found, **Enter** opens one and **Escape** closes the list. A result opens its page scrolled to it. [[search]] says what it looks at and what it never answers.
 
 ## Alerts
 
 ![The list of alerts](images/web/alerts-light.png)
 
-The list opens on the alerts that are not resolved. **State**, **Severity** and **Team** narrow it, and are part of the address, so a filtered list can be bookmarked or sent to someone. The list asks Beacon again every few seconds and when you come back to its tab: a new alert appears, and one that its source resolved goes, without a reload. If a refresh fails, the list stays and says that it may be out of date.
+The list opens on the alerts that are not resolved. **State**, **Severity** and **Team** narrow it; the state **Paging (active incident)** is the alerts that Beacon is paging someone about with nobody responding yet, which also carry a **Paging** badge. The filters are part of the address, so a filtered list can be bookmarked or sent to someone. The list asks Beacon again every few seconds and when you come back to its tab: a new alert appears, and one that its source resolved goes, without a reload. If a refresh fails, the list stays and says that it may be out of date.
 
 Each alert shows the buttons that its state allows ([[alert-lifecycle]]): **Acknowledge**, **Snooze** (for 30 minutes, 1 hour, 4 hours or a day) and **Resolve**. They do what the same buttons do in chat ([[slack#Who can act]]), for the one alert, as you: the timeline names you. If someone else was quicker, the page says what Beacon answered and shows the alert as it is.
 
@@ -179,7 +182,7 @@ A member is not offered the page, is told that it is for admins when they open i
 
 - **Themes.** Light and dark. The app follows the device until you choose one under **Theme**; the choice is kept in the browser.
 - **Small screens.** Every page works at the width of a phone; the navigation is behind **Menu** there.
-- **Keyboard.** Everything can be reached and used with the keyboard. The first stop of the Tab key on every page skips the navigation, and **Cmd+K** or **Ctrl+K** goes to the search.
+- **Keyboard.** Everything can be reached and used with the keyboard. The first stop of the Tab key on every page skips the navigation, and **Cmd+K** (**Ctrl+K** but on Apple devices) goes to the search.
 - **Times** are shown in the time zone of your device, with the zone named.
 
 ![The page of an alert in the dark theme](images/web/alert-dark.png)
