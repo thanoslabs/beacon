@@ -8,8 +8,10 @@ type Rule = Routing["rules"][number];
 /** How an alert finds its team and its escalation policy. */
 export function RoutingPage() {
   const routing = useRouting();
+  // A link to an inhibition rule waits for them too: they come apart.
+  const inhibitions = useInhibitionRules();
   return (
-    <ConfigurationPage title="Routing" query={routing}>
+    <ConfigurationPage title="Routing" query={routing} ready={!inhibitions.isPending}>
       {(data) =>
         data === null ? (
           <>

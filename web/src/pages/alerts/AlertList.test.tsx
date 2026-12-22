@@ -58,6 +58,20 @@ describe("the list of alerts", () => {
     await waitFor(() => expect(beacon.callsTo("GET /api/v1/alerts").at(-1)?.search.has("status")).toBe(false));
   });
 
+  it("lists the active incidents, and marks the alerts that are paging", async () => {
+    const paging = alertOf({ paging: true, labels: { alertname: "HostDown", host: "db1" } });
+    const beacon = fakeApi({ "GET /api/v1/teams": teams, "GET /api/v1/alerts": { alerts: [paging, alertOf({ labels: { alertname: "DiskFull", host: "db2" } })] } });
+    renderApp(<AlertList />, { as: grace, at: "/alerts?status=paging" });
+
+    expect(await screen.findByRole("link", { name: "HostDown" })).toBeInTheDocument();
+    expect(screen.getByLabelText("State")).toHaveValue("paging");
+    const last = beacon.callsTo("GET /api/v1/alerts").at(-1)?.search;
+    expect(last?.get("paging")).toBe("true");
+    expect(last?.has("status")).toBe(false);
+    expect(within(row("HostDown")).getByText("Paging")).toBeInTheDocument();
+    expect(within(row("DiskFull")).queryByText("Paging")).not.toBeInTheDocument();
+  });
+
   it("says that all is quiet when nothing is open", async () => {
     fakeApi({ "GET /api/v1/teams": teams, "GET /api/v1/alerts": { alerts: [] } });
     renderApp(<AlertList />, { as: grace, at: "/alerts" });

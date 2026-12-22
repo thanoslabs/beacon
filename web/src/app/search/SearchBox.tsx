@@ -23,6 +23,9 @@ export function SearchBox({ inputRef }: { inputRef?: Ref<HTMLInputElement> }) {
 
   const typed = text.trim() !== "";
   const answer = typed ? search.data : undefined;
+  // Whether the results are for what is in the box now. Until they are,
+  // the last ones stay on show, and Enter opens none of them.
+  const fresh = answer !== undefined && answer.q === text.trim();
   const results: SearchResult[] = answer?.results ?? [];
   const groups = groupResults(results);
   // The order in which the arrow keys move: the order shown.
@@ -60,7 +63,9 @@ export function SearchBox({ inputRef }: { inputRef?: Ref<HTMLInputElement> }) {
       case "Enter":
         if (open) {
           event.preventDefault();
-          openResult(shown[current]);
+          if (fresh) {
+            openResult(shown[current]);
+          }
         }
         break;
       case "Escape":
@@ -80,7 +85,7 @@ export function SearchBox({ inputRef }: { inputRef?: Ref<HTMLInputElement> }) {
   if (open && search.isError) {
     said = "The search failed.";
   } else if (open && answer !== undefined) {
-    said = shown.length === 0 ? `Nothing found for ${settled.trim()}.` : `${shown.length} ${shown.length === 1 ? "result" : "results"}.`;
+    said = shown.length === 0 ? `Nothing found for ${answer.q}.` : `${shown.length} ${shown.length === 1 ? "result" : "results"}.`;
   }
 
   let index = -1;
@@ -127,8 +132,15 @@ export function SearchBox({ inputRef }: { inputRef?: Ref<HTMLInputElement> }) {
       </p>
       <div className="search-panel" hidden={!open}>
         {open && search.isError && <p className="search-note">{errorMessage(search.error)}</p>}
-        {open && answer !== undefined && shown.length === 0 && <p className="search-note">Nothing found for “{settled.trim()}”.</p>}
-        <div className="search-results" id={`${id}-results`} role="listbox" aria-label="Search results" hidden={shown.length === 0}>
+        {open && answer !== undefined && shown.length === 0 && <p className="search-note">Nothing found for “{answer.q}”.</p>}
+        <div
+          className="search-results"
+          id={`${id}-results`}
+          role="listbox"
+          aria-label="Search results"
+          aria-busy={!fresh}
+          hidden={shown.length === 0}
+        >
           {open &&
             groups.map((group) => (
               <ul key={group.kind} role="group" aria-labelledby={`${id}-${group.kind}`} className="search-group">

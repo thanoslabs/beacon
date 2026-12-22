@@ -1,11 +1,11 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Route, Routes, useLocation } from "react-router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fakeApi, status } from "../../test/api";
 import { grace, renderApp } from "../../test/render";
 import { SearchBox } from "./SearchBox";
-import { groupResults, isSearchShortcut, pathOf, shortcutLabel, type SearchResult } from "./results";
+import { groupResults, isApple, isSearchShortcut, pathOf, shortcutLabel, type SearchResult } from "./results";
 
 function result(over: Partial<SearchResult> & Pick<SearchResult, "kind" | "id" | "title">): SearchResult {
   return { detail: null, alert_id: null, status: null, team: null, ...over };
@@ -88,6 +88,62 @@ describe("search", () => {
     expect(screen.getByTestId("where")).toHaveTextContent("/schedules/platform%20primary");
   });
 
+  it("opens nothing with Enter while the results are still those of what was typed before", async () => {
+    let release: (() => void) | undefined;
+    fakeApi({
+      "GET /api/v1/search": (request: Request) => {
+        const q = new URL(request.url).searchParams.get("q");
+        if (q === "db1") {
+          return answer;
+        }
+        // The answer for the new text is slow to come.
+        return new Promise((resolve) => {
+          release = () => resolve({ complete: true, results: [result({ kind: "team", id: "storage", title: "Storage" })] });
+        });
+      },
+    });
+    const user = userEvent.setup();
+    renderSearch();
+    const box = screen.getByRole("combobox", { name: "Search Beacon" });
+    await user.type(box, "db1");
+    await screen.findByRole("option", { name: /^DiskFull/ });
+
+    await user.type(box, "x");
+    await vi.waitFor(() => expect(release).toBeDefined());
+    // The old results are still shown, and marked as busy.
+    expect(screen.getByRole("listbox", { name: "Search results" })).toHaveAttribute("aria-busy", "true");
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/);
+
+    release?.();
+    await screen.findByRole("option", { name: /^Storage/ });
+    expect(screen.getByRole("listbox", { name: "Search results" })).toHaveAttribute("aria-busy", "false");
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("where")).toHaveTextContent("/teams#team-storage");
+  });
+
+  it("says nothing was found for the text it searched, while newer text is on its way", async () => {
+    let release: (() => void) | undefined;
+    fakeApi({
+      "GET /api/v1/search": (request: Request) =>
+        new URL(request.url).searchParams.get("q") === "nothing"
+          ? { results: [], complete: true }
+          : new Promise((resolve) => {
+              release = () => resolve({ results: [], complete: true });
+            }),
+    });
+    const user = userEvent.setup();
+    renderSearch();
+    const box = screen.getByRole("combobox", { name: "Search Beacon" });
+    await user.type(box, "nothing");
+    expect(await screen.findByText("Nothing found for “nothing”.")).toBeInTheDocument();
+    await user.type(box, " else");
+    await vi.waitFor(() => expect(release).toBeDefined());
+    expect(screen.getByText("Nothing found for “nothing”.")).toBeInTheDocument();
+    release?.();
+    expect(await screen.findByText("Nothing found for “nothing else”.")).toBeInTheDocument();
+  });
+
   it("closes with Escape, then empties the box", async () => {
     fakeApi({ "GET /api/v1/search": answer });
     const user = userEvent.setup();
@@ -156,8 +212,8 @@ describe("where a result leads", () => {
     [result({ kind: "routing_rule", id: "db", title: "x" }), "/routing#rule-db"],
     [result({ kind: "inhibition_rule", id: "host-down", title: "x" }), "/routing#inhibition-host-down"],
     [result({ kind: "maintenance_window", id: "w", title: "x" }), "/maintenance"],
-    [result({ kind: "source", id: "s", title: "x" }), "/integrations#sources"],
-    [result({ kind: "integration", id: "i", title: "x" }), "/integrations#integrations"],
+    [result({ kind: "source", id: "s", title: "x" }), "/integrations#source-s"],
+    [result({ kind: "integration", id: "i", title: "x" }), "/integrations#integration-i"],
   ] as const)("%o leads to %s", (r, path) => {
     expect(pathOf(r)).toBe(path);
   });
@@ -172,17 +228,46 @@ describe("where a result leads", () => {
 });
 
 describe("the shortcut", () => {
-  it("is Cmd+K or Ctrl+K, and nothing else", () => {
-    const key = (over: Partial<KeyboardEvent>) => isSearchShortcut({ key: "k", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...over });
-    expect(key({ metaKey: true })).toBe(true);
+  const key = (over: Partial<KeyboardEvent>, apple = false) =>
+    isSearchShortcut({ code: "KeyK", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target: document.body, ...over }, apple);
+
+  it("is Ctrl+K, or Cmd+K on Apple devices, and nothing else", () => {
     expect(key({ ctrlKey: true })).toBe(true);
-    expect(key({ ctrlKey: true, key: "K" })).toBe(true);
+    expect(key({ metaKey: true })).toBe(false);
+    expect(key({ metaKey: true }, true)).toBe(true);
+    expect(key({ ctrlKey: true }, true)).toBe(false);
+    expect(key({ ctrlKey: true, metaKey: true })).toBe(false);
     expect(key({})).toBe(false);
     expect(key({ ctrlKey: true, shiftKey: true })).toBe(false);
     expect(key({ ctrlKey: true, altKey: true })).toBe(false);
-    expect(key({ ctrlKey: true, key: "j" })).toBe(false);
+    expect(key({ ctrlKey: true, code: "KeyJ" })).toBe(false);
+    expect(isApple("Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0)")).toBe(true);
+    expect(isApple("Mozilla/5.0 (X11; Linux x86_64)")).toBe(false);
     expect(shortcutLabel("Mozilla/5.0 (Macintosh; Intel Mac OS X 15_0)")).toBe("⌘K");
     expect(shortcutLabel("Mozilla/5.0 (X11; Linux x86_64)")).toBe("Ctrl K");
+  });
+
+  it("is the key in the place of K, whatever the layout writes there", () => {
+    // On a Russian layout the key of K writes "л".
+    const press = { code: "KeyK", key: "л", metaKey: false, ctrlKey: true, altKey: false, shiftKey: false, target: document.body };
+    expect(isSearchShortcut(press, false)).toBe(true);
+  });
+
+  it("is left to a field that someone types in", () => {
+    const element = (tag: string, editable?: string) => {
+      const el = document.createElement(tag);
+      if (editable !== undefined) {
+        el.setAttribute("contenteditable", editable);
+      }
+      return el;
+    };
+    const inside = (parent: HTMLElement) => parent.appendChild(document.createElement("p"));
+    expect(key({ ctrlKey: true, target: element("input") })).toBe(false);
+    expect(key({ ctrlKey: true, target: element("textarea") })).toBe(false);
+    expect(key({ ctrlKey: true, target: element("select") })).toBe(false);
+    expect(key({ ctrlKey: true, target: inside(element("div", "true")) })).toBe(false);
+    expect(key({ ctrlKey: true, target: inside(element("div", "false")) })).toBe(true);
+    expect(key({ ctrlKey: true, target: element("button") })).toBe(true);
   });
 });
 

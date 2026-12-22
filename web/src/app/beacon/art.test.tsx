@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BeaconIcon } from "./BeaconIcon";
-import { drawFace, faceShapes, iconSvg, inks, moods, type Pen } from "./art";
+import { drawFace, faceShapes, iconSvg, inks, moods, tabInk, type Pen } from "./art";
 import { faviconPaths } from "./mood";
 
 const publicDir = resolve(import.meta.dirname, "../../../public");
@@ -12,7 +12,13 @@ const publicDir = resolve(import.meta.dirname, "../../../public");
 describe("the icon files", () => {
   // scripts/icons.ts writes them; run it after changing the drawing.
   it.each(moods)("of %s are the drawing as it is", (mood) => {
-    expect(readFileSync(resolve(publicDir, `.${faviconPaths[mood]}`), "utf8")).toBe(iconSvg(mood, inks.tab));
+    expect(readFileSync(resolve(publicDir, `.${faviconPaths[mood]}`), "utf8")).toBe(iconSvg(mood, tabInk(mood)));
+  });
+
+  it("are grey when Beacon cannot see the alerts, and orange otherwise", () => {
+    expect(iconSvg("unknown", tabInk("unknown"))).toContain(inks.unknown);
+    expect(iconSvg("unknown", tabInk("unknown"))).not.toContain(inks.tab);
+    expect(tabInk("calm")).toBe(inks.tab);
   });
 
   it("are line art only: no fill but the eyes and mouth, and no text", () => {
@@ -26,7 +32,9 @@ describe("the icon files", () => {
 });
 
 describe("the faces", () => {
-  it("are u u with an o asleep, two dots and a smile when calm, > o < in an incident", () => {
+  it("are u u with an o asleep, two dots and a smile when calm, > o < in an incident, and neutral when unknown", () => {
+    expect(faceShapes("unknown").dots.map(([, , rx]) => rx)).toEqual([1.2, 1.2]);
+    expect(faceShapes("unknown").strokes).toMatch(/h4\.8$/);
     expect(faceShapes("sleep").strokes).toMatch(/q2\.4 3\.4 4\.8 0.*q2\.4 3\.4 4\.8 0/);
     expect(faceShapes("sleep").dots).toHaveLength(1);
     expect(faceShapes("calm").dots).toHaveLength(2);
@@ -54,6 +62,9 @@ describe("the faces", () => {
     calls.length = 0;
     drawFace(pen, "calm", "mouth");
     expect(calls).toEqual(["begin", "move", "curve", "stroke"]);
+    calls.length = 0;
+    drawFace(pen, "unknown", "mouth");
+    expect(calls).toEqual(["begin", "move", "line", "stroke"]);
   });
 
   it("show in the icon of the app, which is decoration", () => {

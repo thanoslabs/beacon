@@ -192,4 +192,18 @@ describe("the palette", () => {
       }
     }
   });
+
+  it("is grey when Beacon cannot see the alerts", () => {
+    const greys = palette(true);
+    expect(greys).toHaveLength(STOKES);
+    for (const row of greys) {
+      expect(row).toHaveLength(COLOURS);
+      for (const colour of row) {
+        const [r, g, b] = (/^rgba\((\d+),(\d+),(\d+),/.exec(colour) ?? []).slice(1);
+        expect(r).toBe(g);
+        expect(g).toBe(b);
+      }
+    }
+    expect(palette()[0]?.[0]).not.toBe(greys[0]?.[0]);
+  });
 });

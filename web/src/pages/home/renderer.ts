@@ -41,6 +41,7 @@ export class FireRenderer {
   private particles: Particles | undefined;
   private readonly sparks: Sparks = sparksOf(256);
   private readonly colours = palette();
+  private readonly greys = palette(true);
   private glows: CanvasGradient[] = [];
   private zzzFont = "";
   private readonly pointer: Pointer = { x: 0, y: 0, present: false };
@@ -75,7 +76,7 @@ export class FireRenderer {
     this.layout();
   }
 
-  /** Changes the face; the flame stays as it is. */
+  /** Changes the face; the flame stays as it is, but for its colour when unknown. */
   setMood(mood: Mood): void {
     if (mood === this.mood) {
       return;
@@ -208,8 +209,13 @@ export class FireRenderer {
     for (let k = 0; k < STOKES; k++) {
       const stoke = k / (STOKES - 1);
       const glow = this.context.createRadialGradient(scene.faceX, scene.faceY, 10, scene.faceX, scene.faceY, Math.min(edge, 240 + stoke * 90));
-      glow.addColorStop(0, `rgba(255,130,40,${0.18 + stoke * 0.18 + (this.mood === "fire" ? 0.1 : 0)})`);
-      glow.addColorStop(1, "rgba(255,120,30,0)");
+      if (this.mood === "unknown") {
+        glow.addColorStop(0, `rgba(150,150,150,${0.1 + stoke * 0.1})`);
+        glow.addColorStop(1, "rgba(150,150,150,0)");
+      } else {
+        glow.addColorStop(0, `rgba(255,130,40,${0.18 + stoke * 0.18 + (this.mood === "fire" ? 0.1 : 0)})`);
+        glow.addColorStop(1, "rgba(255,120,30,0)");
+      }
       this.glows.push(glow);
     }
     this.zzzFont = `700 ${Math.round(scene.scale * 2.2)}px ui-monospace, monospace`;
@@ -244,7 +250,8 @@ export class FireRenderer {
       return;
     }
     c.globalCompositeOperation = "lighter";
-    const colours = this.colours[k] ?? [];
+    const grey = this.mood === "unknown";
+    const colours = (grey ? this.greys : this.colours)[k] ?? [];
     let current = -1;
     for (let i = 0; i < p.count; i++) {
       const colour = at(p.colour, i);
@@ -256,7 +263,7 @@ export class FireRenderer {
       c.fillRect(at(p.x, i), at(p.y, i), size, size);
     }
     const s = this.sparks;
-    c.fillStyle = "rgb(255,200,120)";
+    c.fillStyle = grey ? "rgb(170,170,170)" : "rgb(255,200,120)";
     for (let i = 0; i < s.capacity; i++) {
       const life = at(s.life, i);
       if (life > 0) {

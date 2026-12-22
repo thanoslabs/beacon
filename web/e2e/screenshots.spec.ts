@@ -56,6 +56,14 @@ test.describe("screenshots", () => {
     await settleFire(page);
     await capture(page, "home-calm");
 
+    // Beacon cannot be reached: the fire goes grey, and nothing says all is quiet.
+    await page.route("**/api/v1/mood", (route) => route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"unavailable"}' }));
+    await expect(page.getByText(/^Beacon cannot reach the alerts/)).toBeVisible();
+    await settleFire(page);
+    await capture(page, "home-unknown");
+    await page.unroute("**/api/v1/mood");
+    await expect(page.getByText("Alerts are open, and nobody is waiting to be paged.")).toBeVisible();
+
     await page.getByRole("combobox", { name: "Search Beacon" }).fill("platform");
     await expect(page.getByRole("listbox", { name: "Search results" })).toBeVisible();
     await capture(page, "home-search");

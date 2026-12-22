@@ -5,8 +5,12 @@ import { SearchBox } from "../../app/search/SearchBox";
 import { useTitle } from "../../app/ui";
 import { Fire } from "./Fire";
 
+/** The list of the alerts that Beacon is paging someone about: the active incidents. */
+export const pagingPath = "/alerts?status=paging";
+
 /** Where the quick filters lead. */
 export const quickFilters: readonly { to: string; label: string }[] = [
+  { to: pagingPath, label: "Paging now" },
   { to: "/alerts?status=firing", label: "Firing alerts" },
   { to: "/alerts", label: "Open alerts" },
   { to: "/on-call", label: "Who is on call" },
@@ -16,8 +20,8 @@ export const quickFilters: readonly { to: string; label: string }[] = [
 ];
 
 /** What the face shows, in words, for whoever cannot see the fire. */
-export function moodSentence({ mood, open, paging }: MoodState): string {
-  if (open === undefined && paging === undefined) {
+export function moodSentence({ mood, loading }: MoodState): string {
+  if (loading) {
     return "Looking at the alerts…";
   }
   switch (mood) {
@@ -27,6 +31,8 @@ export function moodSentence({ mood, open, paging }: MoodState): string {
       return "Active incident: Beacon is paging someone and nobody has responded yet.";
     case "calm":
       return "Alerts are open, and nobody is waiting to be paged.";
+    case "unknown":
+      return "Beacon cannot reach the alerts just now, so this page cannot say how things are. It keeps trying.";
   }
 }
 
@@ -36,8 +42,8 @@ export function moodSentence({ mood, open, paging }: MoodState): string {
  */
 export function Home() {
   useTitle("Home");
-  // The same queries as the frame's, which asks them for the favicon: they
-  // are asked once.
+  // The same query as the frame's, which asks it for the favicon: it is
+  // asked once.
   const mood = useMood();
   const input = useRef<HTMLInputElement>(null);
   const location = useLocation();
@@ -56,6 +62,12 @@ export function Home() {
       <Fire mood={mood.mood} />
       <p className="home-mood" role="status">
         {moodSentence(mood)}
+        {mood.mood === "fire" && (
+          <>
+            {" "}
+            <Link to={pagingPath}>See the alerts that are paging</Link>
+          </>
+        )}
       </p>
       <SearchBox inputRef={input} />
       <nav className="chips" aria-label="Quick filters">

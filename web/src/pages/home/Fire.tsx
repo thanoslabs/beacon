@@ -5,6 +5,14 @@ import { FireRenderer } from "./renderer";
 const reducedMotion = "(prefers-reduced-motion: reduce)";
 
 /**
+ * How long the size must stay the same, after a change that followed
+ * another closely, before the particles are placed again: placing them
+ * samples a mask, which is too much for every step of a drag. Meanwhile
+ * the canvas is stretched as it was.
+ */
+export const RESIZE_SETTLE = 150;
+
+/**
  * The fire of the home page, in particles. It is decoration: hidden from
  * assistive technology, and the page says in words what its face shows. It
  * runs only while it can be seen, stands still for a person who asks for
@@ -32,9 +40,52 @@ export function Fire({ mood }: { mood: Mood }) {
         fire.stop();
       }
     };
-    const resize = () => {
+    // Where the canvas is on the page, measured when the layout changes, so
+    // that a move of the pointer asks the browser for no layout.
+    let left = 0;
+    let top = 0;
+    const measure = () => {
       const box = element.getBoundingClientRect();
+      left = box.left + window.scrollX;
+      top = box.top + window.scrollY;
+      return box;
+    };
+    const resize = () => {
+      const box = measure();
       fire.resize(box.width, box.height, window.devicePixelRatio);
+    };
+    // The first change after a pause is placed at once, as when a phone
+    // turns; the changes that follow it closely, as in a drag, are placed
+    // once they pause.
+    let settling = 0;
+    let behind = false;
+    const resizeSoon = () => {
+      measure();
+      if (settling === 0) {
+        resize();
+      } else {
+        behind = true;
+      }
+      window.clearTimeout(settling);
+      settling = window.setTimeout(() => {
+        settling = 0;
+        if (behind) {
+          behind = false;
+          resize();
+        }
+      }, RESIZE_SETTLE);
+    };
+    // A move to a screen of another density, or a zoom, changes the ratio
+    // without changing the size: a query for the ratio in force says so.
+    let ratio: MediaQueryList | null = null;
+    const onRatio = () => {
+      watchRatio();
+      resize();
+    };
+    const watchRatio = () => {
+      ratio?.removeEventListener("change", onRatio);
+      ratio = typeof window.matchMedia === "function" ? window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`) : null;
+      ratio?.addEventListener("change", onRatio);
     };
     const onMotion = () => {
       fire.setStill(motion?.matches === true);
@@ -43,16 +94,18 @@ export function Fire({ mood }: { mood: Mood }) {
     // The eyes follow the pointer anywhere on the page; only what is within
     // a line's thickness of it is pushed.
     const onPointer = (event: PointerEvent) => {
-      const box = element.getBoundingClientRect();
-      fire.point(event.clientX - box.left, event.clientY - box.top, true);
+      fire.point(event.pageX - left, event.pageY - top, true);
     };
     const onAway = () => fire.point(0, 0, false);
     const onClick = () => fire.stokeUp();
 
     resize();
+    watchRatio();
     fire.setStill(motion?.matches === true);
     run();
-    const resizes = typeof ResizeObserver === "function" ? new ResizeObserver(resize) : null;
+    // The renderer does nothing for a size it has already placed, such as
+    // the one the observer reports first.
+    const resizes = typeof ResizeObserver === "function" ? new ResizeObserver(resizeSoon) : null;
     resizes?.observe(element);
     const sight =
       typeof IntersectionObserver === "function"
@@ -65,11 +118,15 @@ export function Fire({ mood }: { mood: Mood }) {
     motion?.addEventListener("change", onMotion);
     document.addEventListener("visibilitychange", run);
     window.addEventListener("pointermove", onPointer, { passive: true });
+    window.addEventListener("resize", measure);
     document.documentElement.addEventListener("pointerleave", onAway);
     element.addEventListener("click", onClick);
     return () => {
       fire.stop();
       renderer.current = null;
+      window.clearTimeout(settling);
+      ratio?.removeEventListener("change", onRatio);
+      window.removeEventListener("resize", measure);
       resizes?.disconnect();
       sight?.disconnect();
       motion?.removeEventListener("change", onMotion);

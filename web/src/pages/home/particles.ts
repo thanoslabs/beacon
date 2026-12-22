@@ -260,7 +260,7 @@ export function sparksOf(capacity: number): Sparks {
 }
 
 /** How likely a spark is to leave the flame, each try, by mood. */
-export const sparkRate: Readonly<Record<Mood, number>> = { sleep: 0.15, calm: 0.4, fire: 0.7 };
+export const sparkRate: Readonly<Record<Mood, number>> = { sleep: 0.15, calm: 0.4, fire: 0.7, unknown: 0.08 };
 
 /** Starts new sparks at the top of the flame and moves the others up. */
 export function stepSparks(s: Sparks, scene: Scene, t: number, stoke: number, mood: Mood, random: () => number): void {
@@ -322,23 +322,34 @@ export function colourOf(part: Part, homeY: number, shade: number, scene: Scene)
   }
 }
 
-/** The fill styles, by step of stoking and colour. Made once. */
-export function palette(): string[][] {
+/**
+ * The fill styles, by step of stoking and colour. Made once. grey is the
+ * fire of a Beacon that cannot see the alerts: the same light, without its
+ * colour, so that nobody takes it for a fire that burns as it should.
+ */
+export function palette(grey = false): string[][] {
+  const style = (r: number, g: number, b: number, a: number) => {
+    if (grey) {
+      const l = Math.round((0.3 * r + 0.59 * g + 0.11 * b) * 0.72);
+      return `rgba(${l},${l},${l},${a})`;
+    }
+    return `rgba(${Math.round(r)},${Math.round(g)},${Math.round(b)},${a})`;
+  };
   const out: string[][] = [];
   for (let k = 0; k < STOKES; k++) {
     const stoke = k / (STOKES - 1);
     const row: string[] = [];
     for (let h = 0; h < HEIGHTS; h++) {
       const height = (h + 0.5) / HEIGHTS;
-      row.push(`rgba(255,${Math.round(70 + 150 * height + stoke * 30)},${Math.round(25 + 90 * height * height)},0.95)`);
+      row.push(style(255, 70 + 150 * height + stoke * 30, 25 + 90 * height * height, 0.95));
     }
     for (let s = 0; s < SHADES; s++) {
       const shade = (s + 0.5) / SHADES;
-      row.push(`rgba(${Math.round(205 + shade * 40)},${Math.round(135 + shade * 30)},70,0.9)`);
+      row.push(style(205 + shade * 40, 135 + shade * 30, 70, 0.9));
     }
     for (let s = 0; s < SHADES; s++) {
       const shade = (s + 0.5) / SHADES;
-      row.push(`rgba(255,${Math.round(236 + shade * 19)},${Math.round(200 + shade * 40)},0.95)`);
+      row.push(style(255, 236 + shade * 19, 200 + shade * 40, 0.95));
     }
     out.push(row);
   }

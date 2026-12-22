@@ -956,7 +956,7 @@ export interface paths {
                     source?: string;
                     /** @description The identifier of an alert group */
                     group?: string;
-                    /** @description true for the alerts that Beacon is paging someone about with nobody responding yet, false for the others */
+                    /** @description true for the alerts that Beacon is paging someone about with nobody responding yet (paging), false for the others */
                     paging?: boolean;
                     /** @description How many entries a page holds */
                     limit?: components["parameters"]["limit"];
@@ -1230,6 +1230,48 @@ export interface paths {
                     };
                     content: {
                         "application/json": components["schemas"]["AlertGroup"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mood": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How Beacon feels about the alerts: the face of the web interface
+         * @description asleep when no alert is open; alarmed while an alert is paging (Beacon is paging someone about it and nobody has responded yet); calm otherwise. It is what GET /api/v1/alerts answers with status=open and paging=true, in one request.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The mood */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            mood: components["schemas"]["Mood"];
+                        };
                     };
                 };
                 default: components["responses"]["Error"];
@@ -1912,6 +1954,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/inhibition-rules/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one inhibition rule */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description The name of the object, as in the configuration */
+                    name: components["parameters"]["name"];
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The inhibition rule */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["InhibitionRule"];
+                    };
+                };
+                default: components["responses"]["Error"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/teams": {
         parameters: {
             query?: never;
@@ -2091,12 +2173,12 @@ export interface paths {
         };
         /**
          * Find alerts, notes, people and what the configuration defines
-         * @description Finds, in any case, the text of q anywhere in: the labels, annotations and source of alerts; the text of notes that are not deleted; the names and addresses of users who are not disabled; and the names of teams, schedules, escalation policies, routing rules, maintenance windows (and their reasons and matchers), inhibition rules, sources and integrations. It answers only what other routes answer a member, the same to an admin, and never a credential. At most limit results of each kind are answered, in the order of the kinds; alerts and notes newest first, the others best match first. The reads are bounded in time: a kind that could not be read in time is left out, and complete is false.
+         * @description Finds, in any case, the text of q anywhere in: the labels, annotations and source of alerts; the text of notes that are not deleted; the names and addresses of users who are not disabled; and the names of teams, schedules, escalation policies, routing rules, maintenance windows (and their reasons and matchers), inhibition rules, sources and integrations. It answers only what other routes answer a member, the same to an admin, and never a credential. At most limit results of each kind are answered, in the order of the kinds; alerts and notes newest first, the others best match first. The reads are bounded in time: a kind that could not be read in time is left out, and complete is false. A request without q, with more than 200 characters, or with the character NUL is refused with 400.
          */
         get: {
             parameters: {
                 query: {
-                    /** @description What to find: 1 to 200 characters */
+                    /** @description What to find: 1 to 200 characters, without the character NUL. Spaces around it are ignored. */
                     q: string;
                     /** @description The most results of each kind: 1 to 20, 5 when absent */
                     limit?: number;
@@ -2994,6 +3076,11 @@ export interface components {
             match: components["schemas"]["Labels"];
             match_re: components["schemas"]["Labels"];
         };
+        /**
+         * @description asleep when no alert is open; alarmed while an alert is paging; calm otherwise
+         * @enum {string}
+         */
+        Mood: "asleep" | "calm" | "alarmed";
         SearchResult: {
             /** @enum {string} */
             kind: "alert" | "note" | "user" | "team" | "schedule" | "escalation_policy" | "routing_rule" | "maintenance_window" | "inhibition_rule" | "source" | "integration";
@@ -3008,7 +3095,7 @@ export interface components {
              * @enum {string|null}
              */
             status: "firing" | "acknowledged" | "snoozed" | "resolved" | null;
-            /** @description The team of a schedule or a routing rule, or the first team of a user */
+            /** @description The team that routing gave an alert, the team of a schedule or a routing rule, or the first team of a user by name; null for every other kind and when there is none */
             team: string | null;
         };
         Me: {
@@ -3135,7 +3222,7 @@ export interface components {
                 /** @description The name of the inhibition rule */
                 rule: string;
             } | null;
-            /** @description Whether Beacon is paging someone about the alert and nobody has responded yet: the alert is firing, and its group's escalation has run a step and is waiting for the next or has run them all. False once someone acknowledges or snoozes it, and for an alert that joined a group whose escalation someone had already stopped. */
+            /** @description Whether Beacon is paging someone about the alert and nobody has responded yet: the alert is firing, and its group's escalation has run a step and is waiting for the next or has run them all. False once someone acknowledges or snoozes it, for an alert that joined a group whose escalation someone had already stopped, while a silence, a maintenance window or an inhibition keeps it quiet (its next step would wait), and between a snooze running out and the first step of the new start. */
             paging: boolean;
         };
         AlertGroup: {

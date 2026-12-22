@@ -68,7 +68,7 @@ describe("a stranger", () => {
 
 describe("someone who is signed in", () => {
   it("lands on the home page, and the alerts are a link away", async () => {
-    fakeApi({ "GET /api/v1/me": grace, "GET /api/v1/alerts": { alerts: [] }, "GET /api/v1/teams": { teams: [] } });
+    fakeApi({ "GET /api/v1/me": grace, "GET /api/v1/mood": { mood: "asleep" }, "GET /api/v1/alerts": { alerts: [] }, "GET /api/v1/teams": { teams: [] } });
     const user = userEvent.setup();
     renderApp(<App />);
 
@@ -94,6 +94,25 @@ describe("someone who is signed in", () => {
     await waitFor(() => expect(box).toHaveFocus());
     await user.keyboard("{Meta>}k{/Meta}");
     expect(box).toHaveFocus();
+  });
+
+  it("leaves the shortcut to a field that someone types in", async () => {
+    fakeApi({ "GET /api/v1/me": grace, "GET /api/v1/alerts": { alerts: [] }, "GET /api/v1/teams": { teams: [] } });
+    const user = userEvent.setup();
+    renderApp(<App />, { at: "/alerts" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Alerts" })).toBeInTheDocument();
+    const note = document.createElement("textarea");
+    note.setAttribute("aria-label", "A note");
+    document.body.append(note);
+    try {
+      await user.click(note);
+      await user.keyboard("{Control>}k{/Control}");
+      expect(note).toHaveFocus();
+      expect(screen.getByRole("heading", { level: 1, name: "Alerts" })).toBeInTheDocument();
+      expect(screen.queryByRole("combobox", { name: "Search Beacon" })).not.toBeInTheDocument();
+    } finally {
+      note.remove();
+    }
   });
 
   it("sees who they are on the account page, inside the frame", async () => {

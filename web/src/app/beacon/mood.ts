@@ -1,65 +1,87 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { api, unwrap } from "../../api/client";
+import type { components } from "../../api/schema";
 import { alertKeys, pollInterval } from "../../pages/alerts/queries";
 import type { Mood } from "./art";
 
-/**
- * What the face says, from two facts about the alerts:
- *
- * - asleep when no alert is open (every alert is resolved, or there is none);
- * - alarmed during an active incident: an alert that Beacon is paging
- *   someone about, with nobody responding yet (the API's `paging`: it fires,
- *   and its group's escalation has run a step and still waits);
- * - calm otherwise: alerts are open and someone has them, or nobody needs to
- *   be paged for them.
- *
- * A fact that is not known yet counts as calm, so that the face neither
- * sleeps nor alarms before the API has answered.
- */
-export function moodOf({ open, paging }: { open: boolean | undefined; paging: boolean | undefined }): Mood {
-  if (paging === true) {
-    return "fire";
-  }
-  if (open === false) {
-    return "sleep";
-  }
-  return "calm";
-}
+/** The mood as the API answers it (GET /api/v1/mood). */
+export type ApiMood = components["schemas"]["Mood"];
 
-/** What moodOf says now, and what it was told. */
+/**
+ * The face of each mood that the API answers. The API decides the mood:
+ * asleep when no alert is open, alarmed while an alert is paging (Beacon is
+ * paging someone about it and nobody has responded yet), calm otherwise.
+ */
+export const faceOf: Readonly<Record<ApiMood, Mood>> = { asleep: "sleep", calm: "calm", alarmed: "fire" };
+
+/** What the face shows, and whether it is still being found out. */
 export interface MoodState {
+  /**
+   * The mood. unknown when the app cannot see the alerts: the last question
+   * failed, or the last answer is too old. Never a guess.
+   */
   mood: Mood;
-  /** Whether any alert is open, when known. */
-  open: boolean | undefined;
-  /** Whether any alert is paging, when known. */
-  paging: boolean | undefined;
+  /** True until the first answer, or the first failure. */
+  loading: boolean;
 }
 
 // A tab in the background asks less often: its favicon still follows.
 const interval = () => (document.visibilityState === "hidden" ? pollInterval * 6 : pollInterval);
 
 /**
+ * How old the last answer may be before the mood is unknown: a few missed
+ * questions, at the pace of the tab. A question that hangs ends no other
+ * way.
+ */
+export const staleAfter = () => interval() * 3;
+
+/**
+ * What the mood is, from the state of its question: the API's answer while
+ * it is fresh, unknown when the question failed or the answer is too old,
+ * and loading before the first answer, for at most staleAfter.
+ */
+export function moodOf(query: { data: ApiMood | undefined; failed: boolean; answeredAt: number; askedSince: number; now: number }): MoodState {
+  const last = Math.max(query.answeredAt, query.askedSince);
+  if (query.failed || query.now - last > staleAfter()) {
+    return { mood: "unknown", loading: false };
+  }
+  if (query.data === undefined) {
+    return { mood: "calm", loading: true };
+  }
+  return { mood: faceOf[query.data], loading: false };
+}
+
+/** The time, again every few seconds, so that an answer can grow old. */
+function useNow(every: number): number {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setNow(Date.now());
+    }, every);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [every]);
+  return now;
+}
+
+/**
  * The mood, kept up to date the way the views of alerts are: asked again
- * every few seconds, and at once when anyone acts on an alert, because the
- * keys are under alertKeys.all. When a refresh fails, what was known stays.
+ * every few seconds, in one request, and at once when anyone acts on an
+ * alert, because the key is under alertKeys.all.
  */
 export function useMood(): MoodState {
-  const open = useQuery({
-    queryKey: [...alertKeys.all, "mood", "open"],
-    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/alerts", { params: { query: { status: ["open"], limit: 1 } }, signal })),
-    select: (answer) => answer.alerts.length > 0,
+  const [askedSince] = useState(Date.now);
+  const query = useQuery({
+    queryKey: [...alertKeys.all, "mood"],
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/mood", { signal })),
+    select: (answer) => answer.mood,
     refetchInterval: interval,
     refetchIntervalInBackground: true,
   });
-  const paging = useQuery({
-    queryKey: [...alertKeys.all, "mood", "paging"],
-    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/alerts", { params: { query: { paging: true, limit: 1 } }, signal })),
-    select: (answer) => answer.alerts.length > 0,
-    refetchInterval: interval,
-    refetchIntervalInBackground: true,
-  });
-  return { mood: moodOf({ open: open.data, paging: paging.data }), open: open.data, paging: paging.data };
+  const now = useNow(pollInterval);
+  return moodOf({ data: query.data, failed: query.isError, answeredAt: query.dataUpdatedAt, askedSince, now: Math.max(now, query.dataUpdatedAt) });
 }
 
 /** The favicon of each mood, served from the binary. */
@@ -67,14 +89,22 @@ export const faviconPaths: Readonly<Record<Mood, string>> = {
   sleep: "/icons/beacon-sleep.svg",
   calm: "/favicon.svg",
   fire: "/icons/beacon-fire.svg",
+  unknown: "/icons/beacon-unknown.svg",
 };
 
-/** Makes the favicon of the page show the mood. */
+/**
+ * Makes the favicon of the page show the mood, and puts the plain one back
+ * when the component that shows it goes, as at sign-out.
+ */
 export function useFavicon(mood: Mood): void {
   useEffect(() => {
     const link = document.querySelector<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]');
-    if (link !== null) {
-      link.href = faviconPaths[mood];
+    if (link === null) {
+      return;
     }
+    link.href = faviconPaths[mood];
+    return () => {
+      link.href = faviconPaths.calm;
+    };
   }, [mood]);
 }

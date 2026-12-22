@@ -3,10 +3,14 @@
 // particles of the home page are placed on, so it is written once, here, in
 // the units of a 64 by 64 box.
 
-/** How Beacon feels about the alerts. Only the face changes with it. */
-export type Mood = "sleep" | "calm" | "fire";
+/**
+ * How Beacon feels about the alerts. Only the face changes with it, apart
+ * from unknown: when the app cannot see the alerts, the fire is grey too, so
+ * that nobody takes it for all quiet.
+ */
+export type Mood = "sleep" | "calm" | "fire" | "unknown";
 
-export const moods: readonly Mood[] = ["sleep", "calm", "fire"];
+export const moods: readonly Mood[] = ["sleep", "calm", "fire", "unknown"];
 
 /** The side of the box that the drawing is in. */
 export const BOX = 64;
@@ -46,10 +50,10 @@ export const FLAME_TOP = BASE - 37 * FLAME_SCALE;
 export const FLAME_SCALE_X = 0.92 + 0.08 * FLAME_SCALE;
 
 export interface Face {
-  /** Closed is "u u", round is two dots, squeezed is "> <". */
-  eyes: "closed" | "round" | "squeezed";
-  /** A small round "o", or a smile. */
-  mouth: "o" | "smile";
+  /** Closed is "u u", round is two dots, squeezed is "> <", dot two small dots. */
+  eyes: "closed" | "round" | "squeezed" | "dot";
+  /** A small round "o", a smile, or a flat line. */
+  mouth: "o" | "smile" | "flat";
   /** Whether a "zzz" drifts up beside the flame. */
   zzz: boolean;
   /** Whether the eyes blink now and then. */
@@ -60,7 +64,12 @@ export const faces: Readonly<Record<Mood, Face>> = {
   sleep: { eyes: "closed", mouth: "o", zzz: true, blinks: false },
   calm: { eyes: "round", mouth: "smile", zzz: false, blinks: true },
   fire: { eyes: "squeezed", mouth: "o", zzz: false, blinks: false },
+  unknown: { eyes: "dot", mouth: "flat", zzz: false, blinks: false },
 };
+
+/** The radius of round eyes, and of the small dots of a neutral face. */
+const EYE_R = 1.8;
+const DOT_R = 1.2;
 
 /** The transform of the flame, as SVG writes it. */
 export const flameTransform = `translate(32 ${BASE}) scale(${round(FLAME_SCALE_X)} ${FLAME_SCALE}) translate(-32 -${BASE})`;
@@ -94,13 +103,22 @@ export function faceShapes(mood: Mood): FaceShapes {
       strokes.push(`M${round(left - 2)} ${round(FACE_Y - 2.6)}l3.6 2.6l-3.6 2.6`, `M${round(right + 2)} ${round(FACE_Y - 2.6)}l-3.6 2.6l3.6 2.6`);
       break;
     case "round":
-      dots.push([left, FACE_Y, 1.8, 1.8], [right, FACE_Y, 1.8, 1.8]);
+    case "dot": {
+      const r = face.eyes === "round" ? EYE_R : DOT_R;
+      dots.push([left, FACE_Y, r, r], [right, FACE_Y, r, r]);
       break;
+    }
   }
-  if (face.mouth === "smile") {
-    strokes.push(`M29.6 ${round(mouthY)}q2.4 2.2 4.8 0`);
-  } else {
-    dots.push([FACE_X, mouthY + 0.4, 1.8, 2.1]);
+  switch (face.mouth) {
+    case "smile":
+      strokes.push(`M29.6 ${round(mouthY)}q2.4 2.2 4.8 0`);
+      break;
+    case "flat":
+      strokes.push(`M29.6 ${round(mouthY + 0.6)}h4.8`);
+      break;
+    case "o":
+      dots.push([FACE_X, mouthY + 0.4, 1.8, 2.1]);
+      break;
   }
   return { strokes: strokes.join(""), dots };
 }
@@ -147,26 +165,37 @@ export function drawFace(pen: Pen, mood: Mood, part: "eyes" | "mouth"): void {
           break;
         }
         case "round":
-          pen.moveTo(x + 1.8, FACE_Y);
-          pen.ellipse(x, FACE_Y, 1.8, 1.8, 0, 0, Math.PI * 2);
+        case "dot": {
+          const r = face.eyes === "round" ? EYE_R : DOT_R;
+          pen.moveTo(x + r, FACE_Y);
+          pen.ellipse(x, FACE_Y, r, r, 0, 0, Math.PI * 2);
           break;
+        }
       }
     }
-    if (face.eyes === "round") {
+    if (face.eyes === "round" || face.eyes === "dot") {
       pen.fill();
     } else {
       pen.stroke();
     }
     return;
   }
-  if (face.mouth === "o") {
-    pen.moveTo(FACE_X + 1.8, mouthY + 0.4);
-    pen.ellipse(FACE_X, mouthY + 0.4, 1.8, 2.1, 0, 0, Math.PI * 2);
-    pen.fill();
-  } else {
-    pen.moveTo(29.6, mouthY);
-    pen.quadraticCurveTo(32, mouthY + 2.2, 34.4, mouthY);
-    pen.stroke();
+  switch (face.mouth) {
+    case "o":
+      pen.moveTo(FACE_X + 1.8, mouthY + 0.4);
+      pen.ellipse(FACE_X, mouthY + 0.4, 1.8, 2.1, 0, 0, Math.PI * 2);
+      pen.fill();
+      break;
+    case "smile":
+      pen.moveTo(29.6, mouthY);
+      pen.quadraticCurveTo(32, mouthY + 2.2, 34.4, mouthY);
+      pen.stroke();
+      break;
+    case "flat":
+      pen.moveTo(29.6, mouthY + 0.6);
+      pen.lineTo(34.4, mouthY + 0.6);
+      pen.stroke();
+      break;
   }
 }
 
@@ -178,7 +207,14 @@ export const inks = {
   dark: "#ff9a3c",
   /** In a browser tab, which may be either. */
   tab: "#e8691f",
+  /** In a browser tab, when the app cannot see the alerts. */
+  unknown: "#8a8580",
 } as const;
+
+/** The ink of the favicon of a mood. */
+export function tabInk(mood: Mood): string {
+  return mood === "unknown" ? inks.unknown : inks.tab;
+}
 
 /**
  * The icon as an SVG document: the favicons are these, written to files by

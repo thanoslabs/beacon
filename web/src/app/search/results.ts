@@ -43,9 +43,9 @@ export function pathOf(result: SearchResult): string {
     case "maintenance_window":
       return "/maintenance";
     case "source":
-      return "/integrations#sources";
+      return `/integrations#source-${id}`;
     case "integration":
-      return "/integrations#integrations";
+      return `/integrations#integration-${id}`;
   }
 }
 
@@ -62,12 +62,34 @@ export function groupResults(results: readonly SearchResult[]): ResultGroup[] {
     .filter((group) => group.results.length > 0);
 }
 
-/** Whether a key press is the shortcut to search: Cmd+K, or Ctrl+K. */
-export function isSearchShortcut(event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">): boolean {
-  return event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
+/** Whether the device is one whose shortcuts use Cmd rather than Ctrl. */
+export function isApple(userAgent: string): boolean {
+  return /mac|iphone|ipad/i.test(userAgent);
+}
+
+/** Whether a key press is meant for a field that is being typed in. */
+function typing(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
+}
+
+/**
+ * Whether a key press is the shortcut to search: Cmd+K on Apple devices and
+ * Ctrl+K elsewhere, by the key's place on the keyboard, so that it is the
+ * same key in every layout. It is left alone while someone types in a
+ * field, where the browser or the field may have a use for it.
+ */
+export function isSearchShortcut(
+  event: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "target">,
+  apple: boolean,
+): boolean {
+  if (event.code !== "KeyK" || event.altKey || event.shiftKey) {
+    return false;
+  }
+  const modifier = apple ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  return modifier && !typing(event.target);
 }
 
 /** How the shortcut is written on this device. */
 export function shortcutLabel(userAgent: string): string {
-  return /mac|iphone|ipad/i.test(userAgent) ? "⌘K" : "Ctrl K";
+  return isApple(userAgent) ? "⌘K" : "Ctrl K";
 }

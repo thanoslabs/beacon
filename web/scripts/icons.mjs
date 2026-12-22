@@ -9,13 +9,13 @@
 import { writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { chromium } from "@playwright/test";
-import { iconSvg, inks, moods } from "../src/app/beacon/art.ts";
+import { iconSvg, inks, moods, tabInk } from "../src/app/beacon/art.ts";
 
 const publicDir = resolve(import.meta.dirname, "../public");
-const files = { sleep: "icons/beacon-sleep.svg", calm: "favicon.svg", fire: "icons/beacon-fire.svg" };
+const files = { sleep: "icons/beacon-sleep.svg", calm: "favicon.svg", fire: "icons/beacon-fire.svg", unknown: "icons/beacon-unknown.svg" };
 
 for (const mood of moods) {
-  writeFileSync(resolve(publicDir, files[mood]), iconSvg(mood, inks.tab));
+  writeFileSync(resolve(publicDir, files[mood]), iconSvg(mood, tabInk(mood)));
 }
 
 const pngs = [

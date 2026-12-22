@@ -1,12 +1,13 @@
 import { Link, useSearchParams } from "react-router";
 import { Empty, ErrorNotice, Loading, PageHead, RelativeTime, useTitle } from "../../app/ui";
 import { AlertActions } from "./AlertActions";
-import { InhibitedBadge, MaintenanceBadge, SeverityBadge, StatusBadge } from "./Badges";
+import { InhibitedBadge, MaintenanceBadge, PagingBadge, SeverityBadge, StatusBadge } from "./Badges";
 import { useAlerts, useTeams, type AlertFilters, type SeverityFilter, type StatusFilter } from "./queries";
 import { alertSummary, alertTitle, type Alert } from "./text";
 
 const statuses: { value: StatusFilter; label: string }[] = [
   { value: "open", label: "Open (not resolved)" },
+  { value: "paging", label: "Paging (active incident)" },
   { value: "firing", label: "Firing" },
   { value: "acknowledged", label: "Acknowledged" },
   { value: "snoozed", label: "Snoozed" },
@@ -144,6 +145,7 @@ function AlertRow({ alert }: { alert: Alert }) {
         {summary !== undefined && <p className="alert-row-summary">{summary}</p>}
         <p className="row muted alert-row-meta">
           <StatusBadge status={alert.status} />
+          <PagingBadge alert={alert} />
           <SeverityBadge severity={alert.severity} />
           <MaintenanceBadge alert={alert} />
           <InhibitedBadge alert={alert} />

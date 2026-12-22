@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, NavigationType, Outlet, useLocation, useNavigate, useNavigationType } from "react-router";
 import { BeaconIcon } from "./beacon/BeaconIcon";
 import { useFavicon, useMood } from "./beacon/mood";
-import { isSearchShortcut } from "./search/results";
+import { isApple, isSearchShortcut } from "./search/results";
 import { ErrorNotice } from "./ui";
 import { useSession, useSignOut } from "./session";
 import { useTheme, type Theme } from "./theme";
@@ -64,7 +64,7 @@ export function Layout() {
   // Cmd+K or Ctrl+K, anywhere: to the search of the home page.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (!isSearchShortcut(event)) {
+      if (!isSearchShortcut(event, isApple(navigator.userAgent))) {
         return;
       }
       event.preventDefault();

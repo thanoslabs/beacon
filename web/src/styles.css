@@ -426,6 +426,11 @@ code,
   color: var(--flame);
 }
 
+/* Grey, like the favicon, while the app cannot see the alerts. */
+.brand-icon[data-mood="unknown"] {
+  color: var(--text-muted);
+}
+
 .menu-button {
   display: none;
 }
@@ -609,9 +614,16 @@ code,
 /* States and severities. Each is a colour and a word, never a colour alone. */
 
 .status-firing,
-.severity-critical {
+.severity-critical,
+.badge-paging {
   color: var(--critical);
   background: var(--critical-bg);
+}
+
+/* An active incident: drawn like a critical alert, with an edge of its own. */
+.badge-paging {
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
 .status-acknowledged,
@@ -1133,6 +1145,10 @@ textarea.input {
   margin: 0;
   color: var(--home-muted);
   text-align: center;
+}
+
+.home-mood a {
+  color: var(--home-focus);
 }
 
 .search {

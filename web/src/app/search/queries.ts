@@ -16,14 +16,15 @@ export function useSettled(text: string, delay = searchDelay): string {
 }
 
 /**
- * The results for some text. Nothing is asked for empty text. While new
- * results come, the last ones stay, so the list does not flicker.
+ * The results for some text, with the text they are for (q). Nothing is
+ * asked for empty text. While new results come, the last ones stay, so the
+ * list does not flicker: q says that they are for other text.
  */
 export function useSearch(text: string) {
   const q = text.trim();
   return useQuery({
     queryKey: ["search", q],
-    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/search", { params: { query: { q } }, signal })),
+    queryFn: async ({ signal }) => ({ q, ...(await unwrap(api.GET("/api/v1/search", { params: { query: { q } }, signal }))) }),
     enabled: q !== "",
     placeholderData: keepPreviousData,
     staleTime: 10_000,

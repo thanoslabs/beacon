@@ -31,3 +31,18 @@ export function InhibitedBadge({ alert }: { alert: Alert }) {
     </span>
   );
 }
+
+/**
+ * "Paging", for an alert that Beacon is paging someone about while nobody
+ * has responded yet, as the API says (paging), or nothing.
+ */
+export function PagingBadge({ alert }: { alert: Alert }) {
+  if (!alert.paging) {
+    return null;
+  }
+  return (
+    <span className="badge badge-paging" title="Beacon is paging someone about this alert, and nobody has responded yet">
+      Paging
+    </span>
+  );
+}
