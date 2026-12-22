@@ -2,6 +2,7 @@ package e2e_test
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -29,10 +30,24 @@ func TestHeartbeat(t *testing.T) {
 		t.Fatalf("the check-in after the miss = %d %v, want the alert resolved", code, res)
 	}
 	b.message("the recovery in Slack", contains("*Resolved*", "Resolved by the source"))
-	got := strings.Join(b.timeline(res["alert_id"], 7), ", ")
-	for _, want := range []string{"fired by source, heartbeat_missed by system", "heartbeat_recovered by source, resolved by source"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("timeline = %s, want %s in it", got, want)
+	// Other events of the group, such as a notification or a step of its
+	// policy, are written by other transactions and may fall between these,
+	// so only their order is checked.
+	got := b.timeline(res["alert_id"], 4)
+	if !onceInOrder(got, "fired by source", "heartbeat_missed by system", "heartbeat_recovered by source", "resolved by source") {
+		t.Errorf("timeline = %s, want fired, heartbeat_missed, heartbeat_recovered and resolved once each, in that order", strings.Join(got, ", "))
+	}
+}
+
+// onceInOrder reports whether each of want is among events exactly once,
+// and in the order given, whatever else lies between them.
+func onceInOrder(events []string, want ...string) bool {
+	at := make([]int, len(want))
+	for i, w := range want {
+		at[i] = slices.Index(events, w)
+		if at[i] < 0 || slices.Index(events[at[i]+1:], w) >= 0 || (i > 0 && at[i] < at[i-1]) {
+			return false
 		}
 	}
+	return true
 }
