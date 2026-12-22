@@ -89,8 +89,7 @@ func TestReplicasApplyDifferentConfigurations(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The heartbeat has checked in, so it has a timer for the files to set.
-	backup := heartbeat.Heartbeat{SourceID: st.rows.IDs[provision.Sources]["backup"], Interval: time.Hour, Grace: time.Minute}
-	if err := first.heartbeats.CheckIn(ctx, backup, nil); err != nil {
+	if err := first.heartbeats.CheckIn(ctx, st.rows.IDs[provision.Sources]["backup"], nil); err != nil {
 		t.Fatal(err)
 	}
 
