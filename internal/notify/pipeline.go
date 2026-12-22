@@ -417,6 +417,9 @@ func (p *Pipeline) send(ctx context.Context, n Notification) (ref string, err er
 	if m.Events, err = p.alerts.GroupTimeline(ctx, n.GroupID); err != nil {
 		return "", ownFault{fmt.Errorf("load timeline: %w", err)}
 	}
+	if m.Notes, err = alert.GroupNotes(ctx, p.db, n.GroupID); err != nil {
+		return "", ownFault{fmt.Errorf("load notes: %w", err)}
+	}
 	if m.Alerts, err = p.unsilenced(ctx, m.Group, m.Alerts); err != nil {
 		return "", ownFault{fmt.Errorf("load silences: %w", err)}
 	}

@@ -421,8 +421,8 @@ func shownAlerts(g alert.Group, alerts []alert.Alert, quiet map[string]held) []a
 // with the reason.
 const EventNotNotified alert.EventType = "not_notified"
 
-// immediate maps the state changes that are told at once, when a person or
-// Beacon itself made them, to whether they can end a group.
+// immediate holds the changes of state that are told at once when a person
+// or Beacon itself made them.
 var immediate = map[alert.EventType]bool{
 	alert.EventAcknowledged: true,
 	alert.EventSnoozed:      true,
@@ -430,9 +430,21 @@ var immediate = map[alert.EventType]bool{
 	alert.EventResolved:     true,
 }
 
+// noteEvents are the changes of notes. They refresh only the messages that
+// are edited in place in a shared destination (Editor): a note is not news
+// worth a new email, a new webhook delivery or a direct message, and those
+// show the notes in their next update.
+var noteEvents = map[alert.EventType]bool{
+	alert.EventNoteAdded:   true,
+	alert.EventNoteEdited:  true,
+	alert.EventNoteDeleted: true,
+	alert.EventNotePurged:  true,
+}
+
 // Observe is an alert observer. It stops and restarts the escalation of a
 // group as the state of its alerts changes, and it queues an update when a
-// person, or Beacon itself, changes the state of an alert. Register it with
+// person, or Beacon itself, changes the state of an alert, and when somebody
+// adds, edits or deletes a note. Register it with
 // alert.Store.Observe.
 //
 // It queues nothing for what a source reports: that is batched by the
@@ -444,7 +456,8 @@ func (p *Pipeline) Observe(ctx context.Context, tx pgx.Tx, ev alert.Event, _ ale
 	if err := p.observeEscalation(ctx, tx, ev); err != nil {
 		return err
 	}
-	if !immediate[ev.Type] || ev.Actor.Type == alert.ActorSource {
+	note := noteEvents[ev.Type]
+	if (!immediate[ev.Type] && !note) || ev.Actor.Type == alert.ActorSource {
 		return nil
 	}
 	var notified, resolved bool
@@ -455,11 +468,66 @@ func (p *Pipeline) Observe(ctx context.Context, tx pgx.Tx, ev alert.Event, _ ale
 	if !notified {
 		return nil
 	}
+	if note {
+		return p.enqueueEdit(ctx, tx, ev.GroupID)
+	}
 	reason := ReasonGroupUpdate
 	if resolved {
 		reason = ReasonResolved
 	}
 	return p.enqueueUpdate(ctx, tx, ev.GroupID, reason)
+}
+
+// Editor is implemented by a channel whose update edits the message it
+// delivered before, rather than deliver a new one. Only such a channel is
+// told about a change that is not worth a new message, such as a note.
+type Editor interface {
+	EditsInPlace() bool
+}
+
+// enqueueEdit queues an update about the group to every shared destination
+// of a channel that edits in place and has been told about the group. A
+// destination with a notification still waiting gets none, as in
+// enqueueUpdate, and the waiting one keeps its reason: a note changes no
+// state.
+func (p *Pipeline) enqueueEdit(ctx context.Context, tx pgx.Tx, groupID string) error {
+	editors := []string{}
+	// The interface is asked of the registered channel itself: a channel
+	// wrapped in another type (for metrics, say) loses its in-place edits
+	// unless the wrapper implements Editor too.
+	for id, ch := range *p.channels.Load() {
+		if e, ok := ch.(Editor); ok && e.EditsInPlace() {
+			editors = append(editors, id)
+		}
+	}
+	if len(editors) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `SELECT 1 FROM notifications
+		WHERE alert_group_id = $1 AND status = 'pending' AND attempts = 0 FOR UPDATE`, groupID)
+	if err != nil {
+		return fmt.Errorf("lock waiting notifications: %w", err)
+	}
+	now := p.now()
+	_, err = tx.Exec(ctx, `
+		INSERT INTO notifications (alert_group_id, integration_id, destination, reason, next_attempt_at, created_at)
+		SELECT n.alert_group_id, n.integration_id, n.destination, $2, $3::timestamptz, $3::timestamptz
+		FROM notifications n
+		WHERE n.alert_group_id = $1 AND n.integration_id::text = ANY($4)
+			AND NOT EXISTS (
+				SELECT 1 FROM notifications u
+				WHERE u.alert_group_id = n.alert_group_id AND u.integration_id = n.integration_id
+					AND u.destination = n.destination AND u.user_id IS NOT NULL)
+			AND NOT EXISTS (
+				SELECT 1 FROM notifications w
+				WHERE w.alert_group_id = n.alert_group_id AND w.integration_id = n.integration_id
+					AND w.destination = n.destination AND w.status = 'pending' AND w.attempts = 0)
+		GROUP BY n.alert_group_id, n.integration_id, n.destination`,
+		groupID, ReasonGroupUpdate, now, editors)
+	if err != nil {
+		return fmt.Errorf("queue edit: %w", err)
+	}
+	return nil
 }
 
 // enqueueUpdate queues a notification about the group to every destination

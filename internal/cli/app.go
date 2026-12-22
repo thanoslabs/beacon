@@ -83,6 +83,8 @@ type provisioner struct {
 	maintenanceAPI *maintenance.Handler
 	// alertsAPI serves the alerts and their groups.
 	alertsAPI *api.Alerts
+	// notesAPI serves the notes on alerts and groups.
+	notesAPI *api.Notes
 	// provisionedAPI shows what the configuration defines, and the users.
 	provisionedAPI *api.Provisioned
 	schedules      *schedule.Store
@@ -140,6 +142,7 @@ func (p *provisioner) routes() []access.Route {
 	routes = append(routes, p.auth.Routes()...)
 	// Members see alerts and respond to them.
 	routes = append(routes, p.alertsAPI.Routes()...)
+	routes = append(routes, p.notesAPI.Routes()...)
 	// Members read what the configuration defines; nobody changes it here.
 	routes = append(routes, p.provisionedAPI.Routes()...)
 	// Silences are runtime state that members create and end.

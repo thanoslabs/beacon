@@ -80,6 +80,11 @@ const (
 	maxPaged     = 20
 	maxPagedName = 80
 	maxPagedLine = 1000
+	// The notes: how much of each part of a note, and of the field.
+	maxNoteBody   = 180
+	maxNoteAuthor = 50
+	maxNoteOn     = 50
+	maxNotes      = 1024
 )
 
 // appearance is how each state is shown. The emoji are Unicode characters,
@@ -148,11 +153,40 @@ func render(m notify.Message) message {
 	if paged := pagedLine(m); paged != "" {
 		e.Fields = append(e.Fields, field{Name: "Paged", Value: paged})
 	}
+	if notes := notesField(m); notes != "" {
+		e.Fields = append(e.Fields, field{Name: "Notes", Value: notes})
+	}
 	out.Embeds = append(out.Embeds, e)
 	if row, ok := actionRowFor(m.Alerts); ok {
 		out.Components = append(out.Components, row)
 	}
 	return out
+}
+
+// notesField shows the newest notes of the group, a line each, or returns
+// "" when it has none. Notes are typed by people, so they are escaped and
+// kept to one line like the text of an alert.
+func notesField(m notify.Message) string {
+	notes, more := notify.ShownNotes(m)
+	if len(notes) == 0 {
+		return ""
+	}
+	var lines []string
+	if more > 0 {
+		lines = append(lines, fmt.Sprintf("%d older on the alert's page", more))
+	}
+	for _, n := range notes {
+		line := "**" + clip(escape(oneLine(n.Author)), maxNoteAuthor) + "**"
+		if n.On != "" {
+			line += " on " + clip(escape(oneLine(n.On)), maxNoteOn)
+		}
+		line += ", " + when(&n.At)
+		if n.Edited {
+			line += " (edited)"
+		}
+		lines = append(lines, line+": "+clip(escape(oneLine(n.Body)), maxNoteBody))
+	}
+	return clip(strings.Join(lines, "\n"), maxNotes)
 }
 
 // The identifiers of the buttons. Discord sends the custom ID of a button

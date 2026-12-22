@@ -18,7 +18,7 @@ func hostileSummary(destination string) notify.Summary {
 	s := notify.Summary{
 		ID: "summary-1", Destination: destination, Policy: "platform", From: at.AddDate(0, 0, -7), To: at, At: at, Location: time.UTC,
 		Overview: alert.Overview{Fired: 40, Resolved: 12, Open: map[alert.Status]int{alert.StatusFiring: 20, alert.StatusSnoozed: 5}},
-		Silenced: map[string]bool{}, URL: "https://beacon.example.com/alerts",
+		Silenced: map[string]bool{}, LatestNotes: map[string]alert.Note{}, URL: "https://beacon.example.com/alerts",
 	}
 	for i := range notify.MaxSummaryAlerts {
 		s.Overview.Oldest = append(s.Overview.Oldest, alert.Alert{
@@ -28,6 +28,7 @@ func hostileSummary(destination string) notify.Summary {
 			StartedAt:   at.AddDate(0, 0, -300),
 		})
 		s.Silenced[string(rune('a'+i))] = true
+		s.LatestNotes[string(rune('a'+i))] = alert.Note{Body: "<script>alert(1)</script>\r\nBcc: x@example.invalid " + strings.Repeat("&", 400), Author: alert.User("u", "Grace")}
 	}
 	return s
 }
@@ -44,13 +45,13 @@ func TestSendSummary(t *testing.T) {
 		t.Errorf("subject = %q", m.Subject)
 	}
 	for _, want := range []string{"Mon 2 Mar 09:00 to Mon 9 Mar 2026 09:00 UTC", "40 fired, 12 resolved, 25 still firing (5 snoozed)",
-		"Still firing, oldest first:", "critical, for 300 days, snoozed, silenced", "… and 5 more", "Open in Beacon: https://beacon.example.com/alerts",
+		"Still firing, oldest first:", "critical, for 300 days, snoozed, silenced. Latest note: Grace: <script>alert(1)</script> Bcc: x@example.invalid &&", "… and 5 more", "Open in Beacon: https://beacon.example.com/alerts",
 		"because the configuration asks for a summary of alerts"} {
 		if !strings.Contains(m.Text, want) {
 			t.Errorf("the text does not contain %q:\n%s", want, m.Text)
 		}
 	}
-	if strings.Contains(m.HTML, "<!channel>") || strings.Contains(m.HTML, "<@U0ADA>") {
+	if strings.Contains(m.HTML, "<!channel>") || strings.Contains(m.HTML, "<@U0ADA>") || strings.Contains(m.HTML, "<script>") {
 		t.Errorf("the HTML form holds markup from an alert:\n%s", m.HTML)
 	}
 	// A summary answers no earlier message: it is about no group.

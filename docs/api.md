@@ -202,6 +202,36 @@ Alerts are told about in groups ([[configuration#Grouping]]), and an action from
 
 `status` is `open`, or `resolved` once every alert of the group is. `alerts` holds the alerts of the group, oldest first, each as above. An action on a group is taken by every alert whose state allows it and answers the group as it is afterwards; it answers `409` only when no alert could take it.
 
+### Notes
+
+People write notes on an alert or on a whole group ([[notes]]). A note:
+
+```json
+{
+  "id": "b2e6d4f3-1c7a-4d2f-8b1e-7a2a4c3d5e6f",
+  "group_id": "3f0e9a0c-6f6e-4a53-9a5e-0d6a4b0c2a11",
+  "alert_id": "9b2d6c1e-0a4f-4a57-8a0c-5f3c7d2e1b90",
+  "body": "Cleared old WAL files, 40% free now.",
+  "author": {"type": "user", "id": "7a0d0000-0000-4000-8000-000000000001", "name": "Ada Lovelace", "provider": null},
+  "created_at": "2026-12-01T10:20:00Z",
+  "edited_at": null,
+  "actions": ["edit", "delete"]
+}
+```
+
+`alert_id` is `null` for a note on the whole group. `author.provider` names the chat service the note was written from, such as `slack`. `actions` says what the person who asks may do: `edit` for the author, `delete` for the author and admins, `purge` for admins.
+
+| Route | What it does |
+|---|---|
+| `GET /api/v1/alerts/<id>/notes` | The notes of the alert and of its group, oldest first: `{"notes": [...]}` |
+| `GET /api/v1/alert-groups/<id>/notes` | The notes of the group and of each of its alerts |
+| `POST /api/v1/alerts/<id>/notes`, `POST /api/v1/alert-groups/<id>/notes` | Add a note: `{"body": "…"}`, 1 to 2000 characters. Answers `201` with the note |
+| `PATCH /api/v1/notes/<id>` | Replace the text: `{"body": "…"}`. Answers `200` with the note |
+| `DELETE /api/v1/notes/<id>` | Delete the note. Answers `204`. The timeline keeps its text until it is purged |
+| `POST /api/v1/notes/<id>/purge` | Admins only: erase the note and every earlier text of it on the timeline, also for a note that was deleted. Answers `204` |
+
+Every member may read and add notes. Only the author edits a note, whatever their role; the author or an admin deletes one; anybody else gets `403`. A note that does not exist, or was deleted, is `404`. Whoever writes is recorded, as for an action: the signed-in user, or the API token by its name.
+
 ## What the configuration defines
 
 Sources, integrations, teams, schedules, escalation policies and routing are defined in the files, and the API shows the configuration that is active, to members, for reading. Each object carries `"provisioned": true`, which says that it is managed in the configuration and cannot be changed here. A list is in the order of the files; one object is read by its name, and a name that the configuration does not have answers `404`.

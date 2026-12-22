@@ -412,5 +412,12 @@ func (s *Store) attempt(ctx context.Context, d due, last bool) error {
 			out.Inhibited[id] = true
 		}
 	}
+	ids := make([]string, 0, len(overview.Oldest))
+	for _, a := range overview.Oldest {
+		ids = append(ids, a.ID)
+	}
+	if out.LatestNotes, err = alert.LatestNotes(ctx, s.db, ids); err != nil {
+		return err
+	}
 	return s.sender.SendSummary(ctx, d.integrationID, out, last)
 }

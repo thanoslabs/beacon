@@ -386,6 +386,13 @@ const diskFull = `{
 
 const diskFullResolved = `{"status": "resolved", "labels": {"alertname": "DiskFull", "host": "db1", "severity": "critical"}}`
 
+// hasAlertButtons reports whether a message offers a button that changes
+// the alert. Adding a note is offered in every state.
+func hasAlertButtons(m slacktest.Message) bool {
+	j := m.JSON()
+	return strings.Contains(j, "beacon_acknowledge") || strings.Contains(j, "beacon_snooze") || strings.Contains(j, "beacon_resolve")
+}
+
 func contains(substrings ...string) func(slacktest.Message) bool {
 	return func(m slacktest.Message) bool {
 		for _, s := range substrings {
@@ -473,7 +480,7 @@ func TestFirstPath(t *testing.T) {
 		t.Fatalf("resolve webhook = %d %v, want the alert resolved", code, res)
 	}
 	msg = b.message("the resolution in Slack", contains("*Resolved*", "Resolved by the source"))
-	if msg.Updates != 2 || msg.Text != "[RESOLVED] critical: Disk is full on db1" || strings.Contains(msg.JSON(), `"actions"`) {
+	if msg.Updates != 2 || msg.Text != "[RESOLVED] critical: Disk is full on db1" || hasAlertButtons(msg) {
 		t.Errorf("final message: %d updates, text %q, want two updates and no buttons:\n%s", msg.Updates, msg.Text, msg.JSON())
 	}
 
@@ -602,7 +609,7 @@ func TestSourceResolvesAnAlertNobodyTook(t *testing.T) {
 		t.Fatalf("resolve webhook = %d %v", code, res)
 	}
 	resolved := b.message("the resolution in Slack", contains("*Resolved*", "Resolved by the source"))
-	if resolved.Updates != 1 || strings.Contains(resolved.JSON(), `"actions"`) {
+	if resolved.Updates != 1 || hasAlertButtons(resolved) {
 		t.Errorf("resolved message: %d updates, want one and no buttons:\n%s", resolved.Updates, resolved.JSON())
 	}
 	if got := b.status(alertID); got != "resolved" {
@@ -717,7 +724,7 @@ func TestAlertmanagerSource(t *testing.T) {
 		t.Fatalf("all resolved = %v", got)
 	}
 	msg = b.message("the resolved group in Slack", contains("*Resolved*", "2 alerts: 2 resolved", "Resolved by the source"))
-	if strings.Contains(msg.JSON(), `"actions"`) {
+	if hasAlertButtons(msg) {
 		t.Errorf("the resolved message still has buttons:\n%s", msg.JSON())
 	}
 
@@ -959,7 +966,7 @@ func TestGrouping(t *testing.T) {
 	resolve("DiskFull", "db1")
 	resolve("DiskFull", "db2")
 	msg = b.find("the resolved group in Slack", diskFull("*Resolved*", "3 alerts: 3 resolved"))
-	if strings.Contains(msg.JSON(), `"actions"`) {
+	if hasAlertButtons(msg) {
 		t.Errorf("the resolved message still has buttons:\n%s", msg.JSON())
 	}
 

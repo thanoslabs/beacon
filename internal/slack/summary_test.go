@@ -19,7 +19,7 @@ func hostileSummary(destination string) notify.Summary {
 	s := notify.Summary{
 		ID: "summary-1", Destination: destination, Policy: "platform", From: at.AddDate(0, 0, -7), To: at, At: at, Location: time.UTC,
 		Overview: alert.Overview{Fired: 40, Resolved: 12, Open: map[alert.Status]int{alert.StatusFiring: 20, alert.StatusSnoozed: 5}},
-		Silenced: map[string]bool{}, URL: "https://beacon.example.com/alerts",
+		Silenced: map[string]bool{}, LatestNotes: map[string]alert.Note{}, URL: "https://beacon.example.com/alerts",
 	}
 	for i := range notify.MaxSummaryAlerts {
 		s.Overview.Oldest = append(s.Overview.Oldest, alert.Alert{
@@ -29,6 +29,7 @@ func hostileSummary(destination string) notify.Summary {
 			StartedAt:   at.AddDate(0, 0, -300),
 		})
 		s.Silenced[string(rune('a'+i))] = true
+		s.LatestNotes[string(rune('a'+i))] = alert.Note{Body: "<!channel> @everyone\n# note " + strings.Repeat("&<>*_`", 400), Author: alert.User("u", strings.Repeat("<@U0ADA>", 40))}
 	}
 	return s
 }
@@ -48,7 +49,7 @@ func TestSendSummary(t *testing.T) {
 		t.Errorf("text = %q, want %q", got, want)
 	}
 	body := fmt.Sprint(posts[0].Body)
-	for _, want := range []string{"Mon 2 Mar 09:00 to Mon 9 Mar 2026 09:00 UTC", "Still firing, oldest first", "critical, for 300 days, snoozed, silenced", "… and 5 more", "<https://beacon.example.com/alerts|Open in Beacon>"} {
+	for _, want := range []string{"Mon 2 Mar 09:00 to Mon 9 Mar 2026 09:00 UTC", "Still firing, oldest first", "critical, for 300 days, snoozed, silenced", ":memo: &lt;@U0ADA&gt;", "… and 5 more", "<https://beacon.example.com/alerts|Open in Beacon>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the message does not contain %q:\n%s", want, body)
 		}

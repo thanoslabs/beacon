@@ -89,6 +89,10 @@ Above the overrides, the page lists the shifts that are offered and the swaps th
 
 The buttons are those that the API lists for you (`actions`), so they differ from person to person: only a member of the rotation sees **Accept**, and only the two people of a swap see **Cancel**. When somebody gave you a shift in return, a notice at the top of the page says when you are on call because of it, until you pass it on. Beacon sends no message about swaps.
 
+### Notes
+
+The **Notes** card of an alert's page lists the [[notes]] on the alert and on its group, oldest first, with who wrote each and when, and adds one: about the alert, or, with the box ticked, about the whole group. The author of a note may edit it, and the author or an admin delete it, after a question. The timeline shows each note where it was added, what each edit or delete replaced, and "This note was deleted." where one was. An admin may **Purge** a note, on the card or, for a deleted one, on its timeline entry, after a question: its text and every earlier text are erased, for a secret that was pasted or for abuse.
+
 ## Silences
 
 ![The list of silences](images/web/silences-light.png)

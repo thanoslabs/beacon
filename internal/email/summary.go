@@ -17,7 +17,11 @@ func describeSummary(s notify.Summary) content {
 		if labels := labelPairs(a.Labels); len(labels) > 0 {
 			line += " (" + clip(strings.Join(labels, ", "), maxLabel) + ")"
 		}
-		c.listed = append(c.listed, line+": "+s.Notes(a))
+		line += ": " + s.Notes(a)
+		if note := s.LatestNote(a); note != "" {
+			line += ". Latest note: " + clip(note, maxSummary)
+		}
+		c.listed = append(c.listed, line)
 	}
 	if more := s.More(); more != "" {
 		c.listed = append(c.listed, more)

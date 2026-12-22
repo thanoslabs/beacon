@@ -25,6 +25,7 @@ export const alertKeys = {
   detail: (id: string) => ["alerts", "detail", id] as const,
   timeline: (id: string) => ["alerts", "timeline", id] as const,
   group: (id: string) => ["alerts", "group", id] as const,
+  notes: (id: string) => ["alerts", "notes", id] as const,
 };
 
 const pageSize = 50;
@@ -137,6 +138,57 @@ export function useAlertAction(id: string) {
       queryClient.setQueryData(alertKeys.detail(id), alert);
     },
     // Also after a refusal: a 409 means the page was behind.
+    onSettled: () => queryClient.invalidateQueries({ queryKey: alertKeys.all }),
+  });
+}
+
+export type Note = Schemas["Note"];
+
+/** The notes about an alert: its own and its group's, oldest first. */
+export function useNotes(alertId: string) {
+  return useQuery({
+    queryKey: alertKeys.notes(alertId),
+    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/alerts/{id}/notes", { params: { path: { id: alertId } }, signal })),
+    refetchInterval: pollInterval,
+  });
+}
+
+export interface NewNote {
+  body: string;
+  /** Whether the note is about the whole group rather than the alert. */
+  onGroup: boolean;
+}
+
+/**
+ * Adds, edits and deletes notes. Each makes every view of alerts ask again,
+ * the notes and the timeline among them.
+ */
+export function useNoteChanges(alert: Alert) {
+  const queryClient = useQueryClient();
+  const onSettled = () => queryClient.invalidateQueries({ queryKey: alertKeys.all });
+  const add = useMutation({
+    mutationFn: ({ body, onGroup }: NewNote) =>
+      onGroup
+        ? unwrap(api.POST("/api/v1/alert-groups/{id}/notes", { params: { path: { id: alert.group_id } }, body: { body } }))
+        : unwrap(api.POST("/api/v1/alerts/{id}/notes", { params: { path: { id: alert.id } }, body: { body } })),
+    onSettled,
+  });
+  const edit = useMutation({
+    mutationFn: ({ id, body }: { id: string; body: string }) => unwrap(api.PATCH("/api/v1/notes/{id}", { params: { path: { id } }, body: { body } })),
+    onSettled,
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => unwrap(api.DELETE("/api/v1/notes/{id}", { params: { path: { id } } })),
+    onSettled,
+  });
+  return { add, edit, remove };
+}
+
+/** Purging a note erases it and what the timeline kept of it; for admins. */
+export function usePurgeNote() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => unwrap(api.POST("/api/v1/notes/{id}/purge", { params: { path: { id } } })),
     onSettled: () => queryClient.invalidateQueries({ queryKey: alertKeys.all }),
   });
 }
