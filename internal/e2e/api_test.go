@@ -67,7 +67,7 @@ func TestAlertsAPI(t *testing.T) {
 		t.Fatalf("resolve the group = %d %v", code, group)
 	}
 	final := b.message("the resolution in Slack", contains("*Resolved*", "Resolved by Bootstrap admin"))
-	if strings.Contains(final.JSON(), `"actions"`) {
+	if hasAlertButtons(final) {
 		t.Errorf("the resolved message has buttons: %s", final.JSON())
 	}
 

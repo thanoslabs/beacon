@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -38,4 +39,10 @@ func AfterCommit(ctx context.Context, do func()) {
 		return
 	}
 	do()
+}
+
+// Execer is what a pool and a transaction have in common for statements
+// that return no rows.
+type Execer interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }

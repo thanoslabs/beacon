@@ -19,7 +19,7 @@ func hostileSummary(destination string) notify.Summary {
 	s := notify.Summary{
 		ID: "summary-1", Destination: destination, Policy: "platform", From: at.AddDate(0, 0, -7), To: at, At: at, Location: time.UTC,
 		Overview: alert.Overview{Fired: 40, Resolved: 12, Open: map[alert.Status]int{alert.StatusFiring: 20, alert.StatusSnoozed: 5}},
-		Silenced: map[string]bool{}, URL: "https://beacon.example.com/alerts",
+		Silenced: map[string]bool{}, LatestNotes: map[string]alert.Note{}, URL: "https://beacon.example.com/alerts",
 	}
 	for i := range notify.MaxSummaryAlerts {
 		s.Overview.Oldest = append(s.Overview.Oldest, alert.Alert{
@@ -29,6 +29,7 @@ func hostileSummary(destination string) notify.Summary {
 			StartedAt:   at.AddDate(0, 0, -300),
 		})
 		s.Silenced[string(rune('a'+i))] = true
+		s.LatestNotes[string(rune('a'+i))] = alert.Note{Body: "<!channel> @everyone\n# note " + strings.Repeat("&<>*_`", 400), Author: alert.User("u", strings.Repeat("<@U0ADA>", 40))}
 	}
 	return s
 }

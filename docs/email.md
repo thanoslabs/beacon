@@ -84,6 +84,8 @@ Text from an alert cannot add headers, recipients or a second message: the subje
 
 A recurring [[summaries|summary]] of alerts, when the configuration asks for one, is an email outside these conversations.
 
+The three newest [[notes]] on the group and its alerts follow the status, with who wrote each and when (UTC). A note sends no email by itself: it is in the next email about the group.
+
 ## People
 
 A person is reached at **the email address they have in Beacon**, which comes from the identity provider at sign-in ([[access#Users]]). Nothing has to be linked: everyone who has signed in can be sent email.

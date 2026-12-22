@@ -29,6 +29,15 @@ type Summary struct {
 	// Silenced are the identifiers of the listed alerts that a silence
 	// matches.
 	Silenced map[string]bool
+	// InMaintenance are the identifiers of the listed alerts that a
+	// maintenance window in force matches.
+	InMaintenance map[string]bool
+	// Inhibited are the identifiers of the listed alerts that a broader
+	// open alert inhibits.
+	Inhibited map[string]bool
+	// LatestNotes holds the newest note on each listed alert, or on its
+	// group, by the alert's identifier.
+	LatestNotes map[string]alert.Note
 	// URL is where Beacon lists its alerts, or empty.
 	URL string
 }
@@ -128,7 +137,7 @@ func (s Summary) Counts() string {
 }
 
 // Notes says of a listed alert what its title does not: its severity, for
-// how long it has fired, and whether it is silenced.
+// how long it has fired, and whether it is silenced or in maintenance.
 func (s Summary) Notes(a alert.Alert) string {
 	out := string(a.Severity) + ", for " + age(s.At.Sub(a.StartedAt))
 	if a.Status != alert.StatusFiring {
@@ -137,7 +146,27 @@ func (s Summary) Notes(a alert.Alert) string {
 	if s.Silenced[a.ID] {
 		out += ", silenced"
 	}
+	if s.InMaintenance[a.ID] {
+		out += ", in maintenance"
+	}
+	if s.Inhibited[a.ID] {
+		out += ", inhibited"
+	}
 	return out
+}
+
+// LatestNote is the newest note about a listed alert, as "author: text"
+// on one line, or empty. It comes from people and is not escaped.
+func (s Summary) LatestNote(a alert.Alert) string {
+	n, ok := s.LatestNotes[a.ID]
+	if !ok {
+		return ""
+	}
+	author := n.Author.Name
+	if author == "" {
+		author = "someone"
+	}
+	return strings.Join(strings.Fields(author+": "+n.Body), " ")
 }
 
 // More is the line for the open alerts that are not listed, or empty.

@@ -13,6 +13,8 @@ import { Teams } from "../pages/configuration/Teams";
 import { Login } from "../pages/Login";
 import { OnCall } from "../pages/schedules/OnCall";
 import { SchedulePage } from "../pages/schedules/SchedulePage";
+import { MaintenanceList } from "../pages/maintenance/MaintenanceList";
+import { NewMaintenance } from "../pages/maintenance/NewMaintenance";
 import { NewSilence } from "../pages/silences/NewSilence";
 import { SilenceList } from "../pages/silences/SilenceList";
 import { NotFound } from "../pages/NotFound";
@@ -69,6 +71,8 @@ export function App() {
           <Route path="schedules/:name" element={<SchedulePage />} />
           <Route path="silences" element={<SilenceList />} />
           <Route path="silences/new" element={<NewSilence />} />
+          <Route path="maintenance" element={<MaintenanceList />} />
+          <Route path="maintenance/new" element={<NewMaintenance />} />
           <Route path="escalation-policies" element={<Policies />} />
           <Route path="routing" element={<RoutingPage />} />
           <Route path="teams" element={<Teams />} />

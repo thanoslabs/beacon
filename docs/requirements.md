@@ -37,8 +37,8 @@ Each requirement is marked **MVP** (needed for the first usable release) or **La
 | Label-based routing to a team or service | MVP |
 | Severity levels | MVP |
 | Manual silences | MVP |
-| Inhibition | Later |
-| Scheduled maintenance windows | Later |
+| Inhibition ([[inhibition]]) | MVP |
+| Scheduled maintenance windows ([[maintenance-windows]]) | MVP |
 | Flap detection | Later |
 | Correlation of related alerts | Later |
 
@@ -103,7 +103,7 @@ Each requirement is marked **MVP** (needed for the first usable release) or **La
 | Acknowledge and resolve from Slack and Discord | MVP |
 | Acknowledging and snoozing from chat need a chat account that is linked to a Beacon user; anyone who can see the message may resolve | MVP |
 | Per-alert timeline of events and notifications | MVP |
-| Notes and comments | Later |
+| Notes on an alert or a group, from the web interface, the API and Slack, on the timeline and in the messages; only the author edits one, the author or an admin deletes one, the timeline keeps earlier texts and an admin can purge them ([[notes]]) | MVP |
 | Incidents with roles and postmortems | Later |
 | Status pages | Later |
 

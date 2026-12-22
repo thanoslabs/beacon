@@ -74,6 +74,28 @@ routing:
       service: postgres
       escalation_policy: platform
 
+# A window of the files, which the app shows and offers no control over. It
+# matches no alert that a test sends.
+maintenance_windows:
+  - name: nightly-reindex
+    reason: The nightly reindex of the search cluster
+    match:
+      service: search-reindex
+    starts_at: 2026-01-01T01:00:00Z
+    duration: 1h
+    repeat: daily
+    time_zone: Europe/Berlin
+
+# An alert named E2EHostDown holds back the other alerts of its host. Only
+# the test of inhibition sends one, for a host of its own.
+inhibition_rules:
+  - name: host-down
+    source:
+      match: {alertname: E2EHostDown}
+    target:
+      match_re: {severity: "critical|warning"}
+    equal: [host]
+
 auth:
   public_url: http://127.0.0.1:18080
   session_lifetime: 1h

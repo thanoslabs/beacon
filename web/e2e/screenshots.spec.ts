@@ -61,6 +61,10 @@ test.describe("screenshots", () => {
     await expect(page.getByRole("region", { name: "Timeline" })).toContainText("Escalation step 1 of 2");
     await page.getByRole("button", { name: "Acknowledge DiskFull" }).click();
     await expect(page.getByRole("region", { name: "Timeline" })).toContainText("Acknowledged by Ada Example");
+    const notes = page.getByRole("region", { name: "Notes" });
+    await notes.getByLabel("Add a note").fill("Old WAL files are filling the disk. Clearing them now.");
+    await notes.getByRole("button", { name: "Add the note" }).click();
+    await expect(notes.getByRole("listitem")).toContainText("Clearing them now.");
     await capture(page, "alert");
     await signOut(page);
   });
@@ -126,6 +130,24 @@ test.describe("screenshots", () => {
     await page.getByLabel("Why").fill("The backup window is being moved");
     await expect(page.getByRole("region", { name: "Open alerts this would silence now" })).toContainText("2 open alerts match.");
     await capture(page, "silence-new");
+    await signOut(page);
+  });
+
+  test("maintenance windows", async ({ page }) => {
+    await signIn(page, "ada");
+    const window = { matchers: [{ label: "service", operator: "=", value: "checkout" }], starts_at: new Date(Date.now() + 26 * 3600 * 1000).toISOString(), duration: "2h", repeat: "weekly", time_zone: "Europe/Berlin", reason: "Weekly deploy of the checkout service" };
+    expect((await page.request.post("/api/v1/maintenance-windows", { data: window })).status()).toBe(201);
+    await page.goto("/maintenance");
+    await expect(page.getByRole("list", { name: "Maintenance windows" }).getByRole("listitem").filter({ hasText: "Weekly deploy" })).toBeVisible();
+    await capture(page, "maintenance");
+
+    await page.goto("/maintenance/new");
+    await page.getByLabel("Label of matcher 1").fill("host");
+    await page.getByLabel("Value of matcher 1").fill("db1");
+    await page.getByLabel("Happens").selectOption("daily");
+    await page.getByLabel("Why").fill("Nightly vacuum of db1");
+    await expect(page.getByRole("region", { name: "Open alerts this would keep quiet now" })).toContainText(/open alerts? match/);
+    await capture(page, "maintenance-new");
     await signOut(page);
   });
 

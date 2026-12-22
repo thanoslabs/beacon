@@ -42,6 +42,127 @@ type Alerts struct {
 	logger *slog.Logger
 	store  AlertStore
 	now    func() time.Time
+	// maintenance says which alerts are in maintenance. It holds nil until
+	// SetMaintenance is called, and then none is.
+	maintenance Maintenance
+	// inhibitions says which alerts a broader one inhibits. It holds nil
+	// until SetInhibitions is called, and then none is.
+	inhibitions Inhibitions
+}
+
+// InhibitionRef is what inhibits an alert, as the API answers: the rule and
+// the open alert that matched its source.
+type InhibitionRef struct {
+	AlertID   string  `json:"alert_id"`
+	Alertname *string `json:"alertname"`
+	Rule      string  `json:"rule"`
+}
+
+// Inhibitions is what the alerts API needs from inhibition.
+type Inhibitions interface {
+	// Find returns, for each alert, what inhibits it now, or nil.
+	Find(ctx context.Context, alerts []alert.Alert) ([]*InhibitionRef, error)
+}
+
+// SetInhibitions makes the answers say which alerts are inhibited. Call it
+// before the handler is used.
+func (h *Alerts) SetInhibitions(i Inhibitions) { h.inhibitions = i }
+
+// MaintenanceRef is the maintenance window that keeps an alert quiet, as
+// the API answers: by identifier when it was created through the API, by
+// name when it is defined in the files.
+type MaintenanceRef struct {
+	ID     *string   `json:"id"`
+	Name   *string   `json:"name"`
+	Reason string    `json:"reason"`
+	EndsAt time.Time `json:"ends_at"`
+}
+
+// Maintenance is what the alerts API needs from maintenance windows.
+type Maintenance interface {
+	// Find returns, for each set of labels, the window in force now that
+	// matches them, the one that ends first, or nil.
+	Find(ctx context.Context, labels []map[string]string) ([]*MaintenanceRef, error)
+}
+
+// SetMaintenance makes the answers say which alerts are in maintenance.
+// Call it before the handler is used.
+func (h *Alerts) SetMaintenance(m Maintenance) { h.maintenance = m }
+
+// Mark says in each open alert of bodies whether a maintenance window keeps
+// it quiet now, and whether a broader alert inhibits it.
+func (h *Alerts) Mark(ctx context.Context, bodies []AlertBody) error {
+	if err := h.markInhibited(ctx, bodies); err != nil {
+		return err
+	}
+	if h.maintenance == nil || len(bodies) == 0 {
+		return nil
+	}
+	var (
+		labels []map[string]string
+		at     []int
+	)
+	for i, b := range bodies {
+		if b.Status != alert.StatusResolved {
+			labels, at = append(labels, b.Labels), append(at, i)
+		}
+	}
+	if len(labels) == 0 {
+		return nil
+	}
+	found, err := h.maintenance.Find(ctx, labels)
+	if err != nil {
+		return err
+	}
+	for j, i := range at {
+		bodies[i].Maintenance = found[j]
+	}
+	return nil
+}
+
+// markInhibited says in each open alert of bodies what inhibits it.
+func (h *Alerts) markInhibited(ctx context.Context, bodies []AlertBody) error {
+	if h.inhibitions == nil || len(bodies) == 0 {
+		return nil
+	}
+	var (
+		alerts []alert.Alert
+		at     []int
+	)
+	for i, b := range bodies {
+		if b.Status != alert.StatusResolved {
+			alerts, at = append(alerts, alert.Alert{ID: b.ID, Labels: b.Labels, Status: b.Status}), append(at, i)
+		}
+	}
+	if len(alerts) == 0 {
+		return nil
+	}
+	found, err := h.inhibitions.Find(ctx, alerts)
+	if err != nil {
+		return err
+	}
+	for j, i := range at {
+		bodies[i].InhibitedBy = found[j]
+	}
+	return nil
+}
+
+// bodies returns alerts as the API answers them.
+func (h *Alerts) bodies(ctx context.Context, views ...alert.View) ([]AlertBody, error) {
+	out := make([]AlertBody, 0, len(views))
+	for _, v := range views {
+		out = append(out, AlertOf(v))
+	}
+	return out, h.Mark(ctx, out)
+}
+
+// body returns one alert as the API answers it.
+func (h *Alerts) body(ctx context.Context, v alert.View) (AlertBody, error) {
+	out, err := h.bodies(ctx, v)
+	if err != nil {
+		return AlertBody{}, err
+	}
+	return out[0], nil
 }
 
 // NewAlerts returns a handler that reads and changes alerts through store.
@@ -94,6 +215,12 @@ type AlertBody struct {
 	ResolvedAt     *time.Time `json:"resolved_at"`
 	// Actions are what can be done to the alert in its state.
 	Actions []alert.Action `json:"actions"`
+	// Maintenance is the maintenance window that keeps the alert quiet now,
+	// or null. A resolved alert is never in maintenance.
+	Maintenance *MaintenanceRef `json:"maintenance"`
+	// InhibitedBy is what inhibits the alert now, or null. A resolved alert
+	// is never inhibited.
+	InhibitedBy *InhibitionRef `json:"inhibited_by"`
 }
 
 func optional(s string) *string {
@@ -220,14 +347,15 @@ func (h *Alerts) list(w http.ResponseWriter, r *http.Request) {
 	body := struct {
 		Alerts     []AlertBody `json:"alerts"`
 		NextCursor string      `json:"next_cursor,omitempty"`
-	}{Alerts: make([]AlertBody, 0, min(len(views), limit))}
-	for i, v := range views {
-		if i == limit {
-			last := views[limit-1]
-			body.NextCursor = Cursor(alertCursor{StartedAt: last.StartedAt, ID: last.ID})
-			break
-		}
-		body.Alerts = append(body.Alerts, AlertOf(v))
+	}{}
+	if len(views) > limit {
+		last := views[limit-1]
+		body.NextCursor = Cursor(alertCursor{StartedAt: last.StartedAt, ID: last.ID})
+		views = views[:limit]
+	}
+	if body.Alerts, err = h.bodies(r.Context(), views...); err != nil {
+		Internal(h.logger, w, r, "list alerts", err)
+		return
 	}
 	Write(h.logger, w, r, http.StatusOK, body)
 }
@@ -242,7 +370,12 @@ func (h *Alerts) get(w http.ResponseWriter, r *http.Request) {
 		Internal(h.logger, w, r, "read alert", err)
 		return
 	}
-	Write(h.logger, w, r, http.StatusOK, AlertOf(v))
+	body, err := h.body(r.Context(), v)
+	if err != nil {
+		Internal(h.logger, w, r, "read alert", err)
+		return
+	}
+	Write(h.logger, w, r, http.StatusOK, body)
 }
 
 // eventBody is an entry of a timeline, as the API answers.
@@ -360,12 +493,13 @@ func (h *Alerts) groupOf(ctx context.Context, id string) (groupBody, error) {
 	body := groupBody{
 		ID: g.ID, Status: g.Status, Labels: nonNil(g.Labels), Team: optional(g.Team), RoutingRule: optional(g.RoutingRule),
 		EscalationPolicy: optional(g.EscalationPolicy), CreatedAt: g.CreatedAt.UTC(), NotifiedAt: utc(g.NotifiedAt), ResolvedAt: utc(g.ResolvedAt),
-		Alerts: make([]AlertBody, 0, len(views)), Actions: []alert.Action{},
+		Actions: []alert.Action{},
+	}
+	if body.Alerts, err = h.bodies(ctx, views...); err != nil {
+		return groupBody{}, err
 	}
 	allowed := map[alert.Action]bool{}
-	for _, v := range views {
-		a := AlertOf(v)
-		body.Alerts = append(body.Alerts, a)
+	for _, a := range body.Alerts {
 		for _, action := range a.Actions {
 			allowed[action] = true
 		}
@@ -521,6 +655,11 @@ func (h *Alerts) act(action alert.Action, group bool) http.Handler {
 			Internal(h.logger, w, r, "read alert", err)
 			return
 		}
-		Write(h.logger, w, r, http.StatusOK, AlertOf(v))
+		body, err := h.body(ctx, v)
+		if err != nil {
+			Internal(h.logger, w, r, "read alert", err)
+			return
+		}
+		Write(h.logger, w, r, http.StatusOK, body)
 	})
 }

@@ -152,7 +152,11 @@ func TestAnAlertCannotAddHeadersOrMessages(t *testing.T) {
 	a.Labels["note"] = "x\r\nTo: " + victim
 	a.Annotations["runbook_url"] = "https://runbooks.example.com/x\r\nX-Injected: yes"
 	a.Links[alert.LinkGenerator] = "javascript:alert(1)"
-	if _, err := ch.Send(context.Background(), message(to, a)); err != nil {
+	m0 := message(to, a)
+	// A note is typed by a person and travels like the text of an alert.
+	m0.Notes = []alert.Note{{ID: "n1", Body: "note\r\n.\r\nRCPT TO:<" + victim + ">\r\n<img src=x onerror=alert(2)>", CreatedAt: t0,
+		Author: alert.User("u", "Mallory\r\nBcc: "+victim)}}
+	if _, err := ch.Send(context.Background(), m0); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 	msgs := server.Wait(t, to, 1)
@@ -175,10 +179,15 @@ func TestAnAlertCannotAddHeadersOrMessages(t *testing.T) {
 	for _, want := range []string{
 		"line one\n.\nMAIL FROM:<attacker@example.invalid>\nRCPT TO:<" + victim + ">\nDATA\nSubject: smuggled\n\nhello\n.\nbare\ncarriage return, and <script>alert(1)</script> & é ✓\n.\n..leading dots",
 		"  note = x To: " + victim,
+		"Notes:\n  Mallory Bcc: " + victim + ", 2026",
+		"    note\n    .\n    RCPT TO:<" + victim + ">\n    <img src=x onerror=alert(2)>",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the text does not contain %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(m.HTML, "<img") || !strings.Contains(m.HTML, "&lt;img src=x onerror=alert(2)&gt;") {
+		t.Errorf("the HTML form does not escape a note:\n%s", m.HTML)
 	}
 	if strings.Contains(m.HTML, "<script>") || !strings.Contains(m.HTML, "&lt;script&gt;alert(1)&lt;/script&gt; &amp; é ✓") {
 		t.Errorf("the HTML form does not escape the alert's text:\n%s", m.HTML)

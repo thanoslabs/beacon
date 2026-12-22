@@ -39,9 +39,11 @@ const maxSignatureAge = 5 * time.Minute
 // Alerts is what the handler needs from the alert store.
 type Alerts interface {
 	ApplyToGroup(ctx context.Context, groupID string, action alert.Action, actor alert.Actor, opts alert.Options) ([]alert.Alert, error)
+	AddNote(ctx context.Context, n alert.NewNote) (alert.Note, error)
 }
 
-// Interactions handles the button presses that Slack sends. Every request is
+// Interactions handles the button presses that Slack sends, and the form in
+// which a note is written. Every request is
 // verified with the signing secret of the integration named in its path.
 type Interactions struct {
 	logger *slog.Logger
@@ -196,6 +198,7 @@ type interaction struct {
 		Name     string `json:"name"`
 	} `json:"user"`
 	ResponseURL string `json:"response_url"`
+	TriggerID   string `json:"trigger_id"`
 	Actions     []struct {
 		ActionID string `json:"action_id"`
 		Value    string `json:"value"`
@@ -228,10 +231,19 @@ func (h *Interactions) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Slack needs a 200 for every interaction, including kinds Beacon does
 	// not use.
-	if in.Type != "block_actions" {
+	switch in.Type {
+	case "view_submission":
+		h.addNote(ctx, w, r.PathValue("name"), in, []byte(form.Get("payload")))
+		return
+	case "block_actions":
+	default:
 		return
 	}
 	for _, pressed := range in.Actions {
+		if pressed.ActionID == actionNote {
+			h.openNoteForm(ctx, r.PathValue("name"), in, pressed.Value)
+			return
+		}
 		for _, b := range buttons {
 			if pressed.ActionID == b.id {
 				h.apply(ctx, w, r.PathValue("name"), in, b.action, pressed.Value)

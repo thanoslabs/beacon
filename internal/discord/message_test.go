@@ -199,7 +199,14 @@ func TestRenderStaysWithinDiscordLimits(t *testing.T) {
 		b.Labels = map[string]string{"alertname": long, "host": long + fmt.Sprint(i)}
 		many = append(many, b)
 	}
-	msg, body := rendered(t, notify.Message{Alerts: many, Group: alert.Group{Labels: map[string]string{"alertname": long}}})
+	var notes []alert.Note
+	for i := range 5 {
+		notes = append(notes, alert.Note{ID: fmt.Sprint(i), AlertID: "a0", Body: long, Author: alert.User("u", long), CreatedAt: t0, EditedAt: &at})
+	}
+	msg, body := rendered(t, notify.Message{Alerts: many, Group: alert.Group{Labels: map[string]string{"alertname": long}}, Events: events, Notes: notes})
+	if f := msg.Embeds[0].Fields[len(msg.Embeds[0].Fields)-1]; f.Name != "Notes" || !strings.HasPrefix(f.Value, "2 older") || strings.Count(f.Value, "\n") != 3 {
+		t.Errorf("the notes are not the newest three, one line each: %+v", f)
+	}
 	if !strings.Contains(body, "200 alerts: 200 firing") || !strings.Contains(body, "… and 190 more") || !strings.Contains(msg.Content, "(200 alerts)") {
 		t.Errorf("the group message does not count its alerts:\n%.600s", body)
 	}

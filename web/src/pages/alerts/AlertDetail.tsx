@@ -1,9 +1,12 @@
+import { useState } from "react";
 import { Link, useParams } from "react-router";
 import { ApiError } from "../../api/client";
+import { useIsAdmin } from "../../app/session";
 import { ErrorNotice, Loading, PageHead, RelativeTime, Time, useTitle } from "../../app/ui";
 import { AlertActions } from "./AlertActions";
-import { SeverityBadge, StatusBadge } from "./Badges";
-import { useAlert, useAlertGroup, useTimeline } from "./queries";
+import { InhibitedBadge, MaintenanceBadge, SeverityBadge, StatusBadge } from "./Badges";
+import { NotesSection, PurgeNote } from "./Notes";
+import { useAlert, useAlertGroup, useNotes, useTimeline } from "./queries";
 import { alertSummary, alertTitle, linkName, safeHref, type Alert } from "./text";
 import { describeEvent } from "./timeline";
 
@@ -46,8 +49,22 @@ function Detail({ alert, stale }: { alert: Alert; stale: boolean }) {
       <PageHead title={alertTitle(alert)}>
         <StatusBadge status={alert.status} />
         <SeverityBadge severity={alert.severity} />
+        <MaintenanceBadge alert={alert} />
+        <InhibitedBadge alert={alert} />
       </PageHead>
       {summary !== undefined && <p className="lead">{summary}</p>}
+      {alert.maintenance !== null && (
+        <p className="notice">
+          A maintenance window keeps this alert quiet until <Time value={alert.maintenance.ends_at} />: it pages nobody until then, and pages if it still fires when the window ends.{" "}
+          {alert.maintenance.name !== null ? `The window ${alert.maintenance.name}: ` : ""}
+          {alert.maintenance.reason} <Link to="/maintenance">Maintenance windows</Link>
+        </p>
+      )}
+      {alert.inhibited_by !== null && (
+        <p className="notice">
+          <Link to={`/alerts/${alert.inhibited_by.alert_id}`}>{alert.inhibited_by.alertname !== null ? `The alert ${alert.inhibited_by.alertname}` : "A broader alert"}</Link> inhibits this one, by the inhibition rule {alert.inhibited_by.rule}: it pages nobody while that alert is open, and pages if it still fires when that alert resolves.
+        </p>
+      )}
       {stale && (
         <p className="notice notice-error" role="alert">
           This page could not be refreshed and may be out of date. Beacon keeps trying.
@@ -106,6 +123,7 @@ function Detail({ alert, stale }: { alert: Alert; stale: boolean }) {
               </dl>
             </div>
           </section>
+          <NotesSection alert={alert} />
           <Pairs id="alert-labels" title="Labels" pairs={alert.labels} empty="The alert has no labels." />
           <Pairs id="alert-annotations" title="Annotations" pairs={alert.annotations} empty="The alert has no annotations." />
           <Links links={alert.links} />
@@ -234,6 +252,12 @@ function Group({ alert }: { alert: Alert }) {
 
 function TimelineSection({ id }: { id: string }) {
   const timeline = useTimeline(id);
+  const admin = useIsAdmin();
+  const [purging, setPurging] = useState<{ id: string; text: string }>();
+  // A note's text is the note's; the timeline keeps only what an edit or a
+  // delete replaced.
+  const notes = useNotes(id);
+  const texts = notes.data && new Map(notes.data.notes.map((note) => [note.id, note.body]));
   return (
     <section className="card" aria-labelledby="alert-timeline">
       <div className="card-body stack-small">
@@ -243,7 +267,8 @@ function TimelineSection({ id }: { id: string }) {
         {timeline.data && (
           <ol className="timeline">
             {timeline.data.events.map((event) => {
-              const described = describeEvent(event);
+              const described = describeEvent(event, {}, texts);
+              const deleted = deletedNote(event);
               return (
                 <li key={event.id} className={`timeline-entry tone-${described.tone}`}>
                   <p className="timeline-title">{described.title}</p>
@@ -255,13 +280,30 @@ function TimelineSection({ id }: { id: string }) {
                   <p className="hint">
                     <Time value={event.occurred_at} />
                   </p>
+                  {admin && deleted && (
+                    <div className="row">
+                      <button type="button" className="button button-quiet" onClick={() => setPurging(deleted)} aria-label="Purge the deleted note and its earlier texts">
+                        Purge
+                      </button>
+                    </div>
+                  )}
                 </li>
               );
             })}
           </ol>
         )}
         {timeline.data?.complete === false && <p className="hint">The timeline is longer than this page shows. The API has all of it.</p>}
+        {purging && <PurgeNote id={purging.id} text={purging.text} onClose={() => setPurging(undefined)} />}
       </div>
     </section>
   );
+}
+
+/** The note that a note_deleted event is about, while its text is kept. */
+function deletedNote(event: { type: string; data: Record<string, unknown> }): { id: string; text: string } | undefined {
+  const { note_id: id, was } = event.data;
+  if (event.type !== "note_deleted" || typeof id !== "string" || typeof was !== "string") {
+    return undefined;
+  }
+  return { id, text: was };
 }

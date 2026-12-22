@@ -249,8 +249,8 @@ func TestGetAlert(t *testing.T) {
 	code, body := f.call(f.ada, http.MethodGet, "/api/v1/alerts/"+a.ID, "")
 	got, _ := json.Marshal(body)
 	want := `{"acknowledged_at":null,"actions":["acknowledge","snooze","resolve"],"annotations":{"summary":"DiskFull on db1"},"fingerprint":"DiskFull/db1",` +
-		`"group_id":"` + a.GroupID + `","id":"` + a.ID + `","labels":{"alertname":"DiskFull","host":"db1"},"last_received_at":"2026-03-01T12:01:00Z",` +
-		`"links":{"generator":"https://prometheus.example.com/graph"},"resolved_at":null,"routing_rule":"platform-critical","service":"postgres","severity":"critical",` +
+		`"group_id":"` + a.GroupID + `","id":"` + a.ID + `","inhibited_by":null,"labels":{"alertname":"DiskFull","host":"db1"},"last_received_at":"2026-03-01T12:01:00Z",` +
+		`"links":{"generator":"https://prometheus.example.com/graph"},"maintenance":null,"resolved_at":null,"routing_rule":"platform-critical","service":"postgres","severity":"critical",` +
 		`"snoozed_until":null,"source":"prod","started_at":"2026-03-01T12:01:00Z","status":"firing","team":"platform"}`
 	if code != http.StatusOK || string(got) != want {
 		t.Errorf("GET = %d\n%s\nwant\n%s", code, got, want)

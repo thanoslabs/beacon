@@ -81,7 +81,7 @@ Every state change is recorded as an event on the alert's timeline, in the same 
 | `snooze_ended` | The snooze runs out and the alert fires again |
 | `resolved` | A person or the source resolves it |
 
-Notifications and escalation add their own events to the same timeline; see [[notifications]] and [[escalation#On the timeline]]. People act on an alert from its message in Slack or Discord ([[slack]], [[discord]]) and through the API ([[api#Alerts]]).
+Notifications and escalation add their own events to the same timeline; see [[notifications]] and [[escalation#On the timeline]]. So do [[notes]]: `note_added`, `note_edited`, `note_deleted` and `note_purged`, with the note's identifier, and for an edit or a delete the text it replaced, until an admin purges the note. People act on an alert from its message in Slack or Discord ([[slack]], [[discord]]) and through the API ([[api#Alerts]]).
 
 Each event has the time it happened and an actor:
 

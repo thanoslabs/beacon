@@ -1,0 +1,56 @@
+maintenance_windows:
+  - name: Patching
+    starts_at: 2026-01-06T02:00:00Z
+    duration: 2h
+  - name: everything
+    reason: matches what has no label
+    match: {team: ""}
+    match_re: {team: "x", host: "("}
+    starts_at: 2026-01-06T02:00:00Z
+    ends_at: 2026-01-06T01:00:00Z
+  - name: daily
+    reason: too long for every day
+    match: {service: db}
+    starts_at: 2026-01-06T02:00:00Z
+    duration: 1d
+    repeat: daily
+    time_zone: Mars/Olympus
+  - name: monthly
+    reason: an unknown repeat
+    match: {service: db}
+    starts_at: 2026-01-06T02:00:00Z
+    duration: 1h
+    repeat: monthly
+  - name: until
+    reason: repeat_until without repeat
+    match_re: {service: "db|web"}
+    starts_at: 2026-01-06T02:00:00Z
+    ends_at: 2026-01-06T03:00:00Z
+    repeat_until: 2026-02-01T00:00:00Z
+  - name: open
+    reason: no end
+    match: {service: db}
+    starts_at: 2026-01-06T02:00:00Z
+  - name: undated
+    reason: no start
+    match: {service: db}
+    duration: 1h
+  - name: daily
+    reason: a name used twice
+    match: {service: db}
+    starts_at: 2026-01-06T02:00:00Z
+    duration: 1h
+    repeat: weekly
+    repeat_until: 2026-01-01T00:00:00Z
+  - name: unselective
+    reason: matches alerts without the label
+    match: {team: ""}
+    match_re: {host: ".*"}
+    starts_at: 2026-01-06T02:00:00Z
+    duration: 1h
+  - name: both
+    reason: ends twice
+    match: {service: db}
+    starts_at: 2026-01-06T02:00:00Z
+    ends_at: 2026-01-06T03:00:00Z
+    duration: 1h

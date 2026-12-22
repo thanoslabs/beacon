@@ -42,6 +42,10 @@ func (c *Channel) SendSummary(ctx context.Context, s notify.Summary) error {
 	return err
 }
 
+// EditsInPlace reports that an update edits the message posted before, so
+// the pipeline tells the channel about notes.
+func (c *Channel) EditsInPlace() bool { return true }
+
 // Send posts the message for m, or edits the one posted before. The
 // reference it returns is the channel ID and the message ID, which is what
 // Discord needs to edit the message later.

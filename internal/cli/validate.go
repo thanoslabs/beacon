@@ -76,14 +76,23 @@ func objectCounts(cfg config.Config) string {
 	if cfg.Routing != nil {
 		rules = len(cfg.Routing.Rules)
 	}
-	return strings.Join([]string{
+	counts := []string{
 		plural(len(cfg.Sources), "source"),
 		plural(len(cfg.Integrations), "integration"),
 		plural(len(cfg.Teams), "team"),
 		plural(len(cfg.Schedules), "schedule"),
 		plural(len(cfg.EscalationPolicies), "escalation policy"),
 		plural(rules, "routing rule"),
-	}, ", ")
+	}
+	// Windows are named only when there are some, so that the line stays
+	// as it was for a configuration without them.
+	if n := len(cfg.MaintenanceWindows); n > 0 {
+		counts = append(counts, plural(n, "maintenance window"))
+	}
+	if n := len(cfg.InhibitionRules); n > 0 {
+		counts = append(counts, plural(n, "inhibition rule"))
+	}
+	return strings.Join(counts, ", ")
 }
 
 // plural writes a count with its noun.

@@ -74,6 +74,11 @@ routing:
       match_re: {severity: "critical|page"}
       service: postgres
       escalation_policy: default
+inhibition_rules:
+  - name: host-down
+    source: {match: {alertname: HostDown}}
+    target: {match: {alertname: DiskFull}}
+    equal: [host]
 auth:
   public_url: http://127.0.0.1:18080
   bootstrap_admin: {password_hash: {env: BEACON_BOOTSTRAP_ADMIN_PASSWORD_HASH}}
@@ -248,6 +253,45 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 	code, body = call("GET", "/api/v1/alerts/"+two+"/timeline", member, "")
 	want("timeline", code, body, http.StatusOK)
 
+	// Notes: on an alert by the admin, on its group by the token, which
+	// only their authors change.
+	code, body = call("POST", "/api/v1/alerts/"+two+"/notes", "", `{"body": "rebooting db1"}`)
+	note := want("add a note", code, body, http.StatusCreated)
+	noteID := note["id"].(string)
+	code, body = call("POST", "/api/v1/alert-groups/"+acked["group_id"].(string)+"/notes", member, `{"body": "the whole rack"}`)
+	groupNoteID := want("add a note to a group", code, body, http.StatusCreated)["id"].(string)
+	call("POST", "/api/v1/alerts/"+two+"/notes", "", `{"body": ""}`)
+	call("POST", "/api/v1/alerts/"+two+"/notes", "", `{"text": "x"}`)
+	call("POST", "/api/v1/alerts/not-an-id/notes", "", `{"body": "x"}`)
+	code, body = call("GET", "/api/v1/alerts/"+two+"/notes", member, "")
+	if want("notes of an alert", code, body, http.StatusOK); len(body["notes"].([]any)) != 2 {
+		t.Errorf("notes of the alert = %v, want its own and its group's", body)
+	}
+	code, body = call("GET", "/api/v1/alert-groups/"+acked["group_id"].(string)+"/notes", "", "")
+	want("notes of a group", code, body, http.StatusOK)
+	call("GET", "/api/v1/alert-groups/nope/notes", "", "")
+	code, body = call("PATCH", "/api/v1/notes/"+noteID, member, `{"body": "not mine"}`)
+	want("edit somebody else's note", code, body, http.StatusForbidden)
+	code, body = call("PATCH", "/api/v1/notes/"+noteID, "", `{"body": "rebooted db1"}`)
+	want("edit a note", code, body, http.StatusOK)
+	code, body = call("DELETE", "/api/v1/notes/"+noteID, member, "")
+	want("delete somebody else's note", code, body, http.StatusForbidden)
+	code, _ = call("DELETE", "/api/v1/notes/"+noteID, "", "")
+	if code != http.StatusNoContent {
+		t.Errorf("delete a note = %d, want 204", code)
+	}
+	call("DELETE", "/api/v1/notes/"+noteID, "", "")
+	// An admin deletes anybody's note, and purges what the timeline kept.
+	if code, _ = call("DELETE", "/api/v1/notes/"+groupNoteID, "", ""); code != http.StatusNoContent {
+		t.Errorf("an admin deletes somebody else's note = %d, want 204", code)
+	}
+	code, body = call("POST", "/api/v1/notes/"+noteID+"/purge", member, "")
+	want("a member purges a note", code, body, http.StatusForbidden)
+	if code, _ = call("POST", "/api/v1/notes/"+noteID+"/purge", "", ""); code != http.StatusNoContent {
+		t.Errorf("purge a note = %d, want 204", code)
+	}
+	call("POST", "/api/v1/notes/"+noteID+"/purge", "", "")
+
 	// What the configuration defines, as a member and as an admin.
 	for _, target := range []string{
 		"/api/v1/sources", "/api/v1/sources/default", "/api/v1/sources/backup", "/api/v1/integrations", "/api/v1/integrations/slack", "/api/v1/integrations/tickets",
@@ -280,6 +324,36 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 	code, body = call("DELETE", "/api/v1/silences/"+silence, member, "")
 	want("expire a silence", code, body, http.StatusNoContent)
 	call("DELETE", "/api/v1/silences/nope", member, "")
+	// Maintenance windows, and an alert that one keeps quiet.
+	code, body = call("POST", "/api/v1/maintenance-windows", member, `{`+matchers+`, "duration": "1h", "reason": "replacing the disk"}`)
+	window := want("create a maintenance window", code, body, http.StatusCreated)["id"].(string)
+	call("POST", "/api/v1/maintenance-windows", member, `{"matchers": []}`)
+	code, body = call("POST", "/api/v1/maintenance-windows", "", `{`+matchers+`, "starts_at": "2026-01-06T02:00:00Z", "duration": "2h", "repeat": "weekly", "time_zone": "Europe/Berlin", "reason": "every week"}`)
+	want("create a maintenance window that repeats", code, body, http.StatusCreated)
+	quiet := fire("db9")
+	for _, target := range []string{"/api/v1/maintenance-windows", "/api/v1/maintenance-windows?ended=true&limit=1", "/api/v1/maintenance-windows/" + window, "/api/v1/alerts?status=open"} {
+		code, body := call("GET", target, member, "")
+		want("GET "+target, code, body, http.StatusOK)
+	}
+	code, body = call("GET", "/api/v1/alerts/"+quiet, member, "")
+	if want("an alert in maintenance", code, body, http.StatusOK)["maintenance"] == nil {
+		t.Errorf("the alert does not say that it is in maintenance: %v", body)
+	}
+	code, body = call("POST", "/api/v1/silences/preview", member, `{`+matchers+`}`)
+	if alerts, _ := want("preview in maintenance", code, body, http.StatusOK)["alerts"].([]any); len(alerts) == 0 || alerts[0].(map[string]any)["maintenance"] == nil {
+		t.Errorf("the preview does not say that the alert is in maintenance: %v", body)
+	}
+	// An alert that a broader one inhibits.
+	code, body = call("POST", "/api/v1/ingest/default", sourceToken, `{"labels": {"alertname": "HostDown", "host": "db8", "severity": "critical"}}`)
+	want("fire a host that is down", code, body, http.StatusCreated)
+	inhibited := fire("db8")
+	code, body = call("GET", "/api/v1/alerts/"+inhibited, member, "")
+	if want("an inhibited alert", code, body, http.StatusOK)["inhibited_by"] == nil {
+		t.Errorf("the alert does not say what inhibits it: %v", body)
+	}
+	code, body = call("DELETE", "/api/v1/maintenance-windows/"+window, member, "")
+	want("end a maintenance window", code, body, http.StatusNoContent)
+	call("DELETE", "/api/v1/maintenance-windows/nope", member, "")
 	code, body = call("POST", "/api/v1/schedules/primary/overrides", member, `{"user": "bootstrap-admin@beacon.invalid", "duration": "8h", "reason": "covering"}`)
 	override := want("create an override", code, body, http.StatusCreated)["id"].(string)
 	call("POST", "/api/v1/schedules/primary/overrides", member, `{"user": "nobody@example.com", "duration": "8h"}`)

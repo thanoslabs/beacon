@@ -29,6 +29,8 @@ type Handler struct {
 	// alerts lists alerts for the preview of a silence. It holds nil until
 	// SetAlerts is called, and then a preview finds nothing.
 	alerts Alerts
+	// marker completes the alerts of a preview. It may be nil.
+	marker Marker
 }
 
 // Alerts is what the preview needs from the alert store.
@@ -39,6 +41,16 @@ type Alerts interface {
 // SetAlerts gives the handler the alerts that a preview looks through. Call
 // it before the handler is used.
 func (h *Handler) SetAlerts(alerts Alerts) { h.alerts = alerts }
+
+// Marker completes alerts as the alerts API answers them, such as with the
+// maintenance window that keeps one quiet.
+type Marker interface {
+	Mark(ctx context.Context, bodies []api.AlertBody) error
+}
+
+// SetMarker gives the handler what completes the alerts of a preview. Call
+// it before the handler is used.
+func (h *Handler) SetMarker(m Marker) { h.marker = m }
 
 // PreviewPath is the route that says which open alerts a silence would
 // match, without creating it.
@@ -150,6 +162,12 @@ func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
 		}
 		last := views[len(views)-1]
 		filter.After = &alert.Position{StartedAt: last.StartedAt, ID: last.ID}
+	}
+	if h.marker != nil {
+		if err := h.marker.Mark(r.Context(), body.Alerts); err != nil {
+			h.internal(w, r, "preview silence", err)
+			return
+		}
 	}
 	h.write(w, r, http.StatusOK, body)
 }

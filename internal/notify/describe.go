@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/thanoslabs/beacon/internal/alert"
 )
@@ -193,6 +194,55 @@ func ActorName(e *alert.Event) string {
 	default:
 		return "someone"
 	}
+}
+
+// MaxShownNotes is how many notes a message shows: the newest. The rest are
+// on the alert's page.
+const MaxShownNotes = 3
+
+// ShownNote is a note as a message shows it.
+type ShownNote struct {
+	// Author is who wrote it, and Body what they wrote. Both come from
+	// outside Beacon and are not escaped.
+	Author string
+	Body   string
+	// On is the title of the alert the note is on, when the message shows
+	// several alerts. It is empty for a note on the whole group, and in a
+	// message about one alert.
+	On     string
+	At     time.Time
+	Edited bool
+}
+
+// ShownNotes returns the newest notes of the message, oldest of them first,
+// and how many older ones are left out. A note on an alert that the message
+// does not show, because a silence hides it, is left out too.
+func ShownNotes(m Message) (notes []ShownNote, more int) {
+	titles := make(map[string]string, len(m.Alerts))
+	for _, a := range m.Alerts {
+		titles[a.ID] = AlertTitle(a)
+	}
+	var all []ShownNote
+	for _, n := range m.Notes {
+		shown := ShownNote{Author: n.Author.Name, Body: n.Body, At: n.CreatedAt, Edited: n.EditedAt != nil}
+		if shown.Author == "" {
+			shown.Author = "someone"
+		}
+		if n.AlertID != "" {
+			title, ok := titles[n.AlertID]
+			if !ok {
+				continue
+			}
+			if len(m.Alerts) > 1 {
+				shown.On = title
+			}
+		}
+		all = append(all, shown)
+	}
+	if len(all) > MaxShownNotes {
+		return all[len(all)-MaxShownNotes:], len(all) - MaxShownNotes
+	}
+	return all, 0
 }
 
 // Actions returns what can be done to the group, in the order a message

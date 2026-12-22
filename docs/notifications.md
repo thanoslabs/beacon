@@ -38,12 +38,15 @@ Notifications are about a group of alerts, not about each alert; [[configuration
 | An alert joins a group that was told about, or a source resolves one | When `group_interval` (5 minutes by default) has passed since the last notification caused by a source: at once if it has, otherwise then. Everything that happened in between is in the one update. |
 | A source resolves the last alert | The same; the notification has the reason `resolved` |
 | Someone acknowledges, snoozes or resolves, or a snooze ends | At once. A person who presses a button sees the result. |
+| Someone adds, edits, deletes or purges a [[notes|note]] | At once, to the messages of a group that are edited in place in a channel (Slack, Discord). Email, outbound webhooks and direct messages to a person show it in their next update, and a group that was not told about yet in its first message. |
 | A source delivers an alert that is already open again | Never. Repeats are not news. |
 
 - **A group that resolves during its wait tells nobody.** A problem that came and went within `group_wait` produces no notification at all. The alerts and their timelines are stored.
 - **An alert that joins an acknowledged group fires, and pages nobody.** It is new, so it is `firing`, and the message is edited to show the group as firing again, with one alert firing and the others acknowledged. That edit is silent. A group is paged once, unless its policy pages again after a stated time: see [[escalation#How a group is escalated]].
 - **Acting on a message acts on the group.** *Acknowledge* acknowledges every alert of the group that can be acknowledged, and so on. Fifty alerts acknowledged at once are one update.
 - **Silenced alerts are left out.** When a group falls due, Beacon looks at the silences in force ([[silences]]). A first notification needs an open alert that is not silenced, and an update needs news about an alert that is not hidden by a silence. A group with open alerts under a silence falls due again when the silence that ends first ends, and at once when that silence is expired.
+- **Inhibited alerts are left out** too ([[inhibition]]): an alert that a broader open alert holds back, by a rule of the files. A group falls due again within a second of the source resolving.
+- **Alerts in maintenance are left out** in the same way ([[maintenance-windows]]). An alert that a silence and a window both cover is left out until neither does. A group falls due again when the occurrence that ends first ends, at once when that window is ended, and at once when a reload removes or changes a window of the files.
 - **The timers are rows in Postgres**, not timers in a process: `alert_groups.notify_at` holds when the next notification of a group is due. Every replica looks for due groups once a second, and a group is handed to exactly one of them. A restart loses nothing: whatever became due while no process ran is sent when one starts.
 
 ## Delivery
@@ -78,5 +81,7 @@ Every attempt is recorded with its time, its outcome (`success`, `retryable_erro
 | `escalated`, `escalation_exhausted`, `repaged` | A step of the escalation policy ran, the policy ran out, or it paged the group again; see [[escalation#On the timeline]] |
 | `not_notified` | The group has no escalation policy to run. The event holds the reason. |
 | `notification_silenced` | A silence kept a group's notification, or an escalation step, back. The event holds the silence and when it ends. It is written once per silence the group waits for. |
+| `notification_inhibited` | An inhibition kept a group's notification, or an escalation step, back. The event holds the rule, the source alert (`source_alert_id`, and `source_alertname` when it has one), and `escalation` when it was a step. It is written once per source the group waits for. |
+| `notification_in_maintenance` | A maintenance window kept a group's notification, or an escalation step, back. The event holds the window (`window` for one of the files, `window_id` for one of the API), its reason and when the occurrence ends (`until`), and `escalation` when it was a step. It is written once per window the group waits for. |
 
 The first two hold the destination, the reason and the attempt number. The actor of all of them is `system`.

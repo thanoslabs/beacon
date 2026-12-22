@@ -4,7 +4,7 @@ tags: [configuration, reference]
 date: 2026-11-17
 ---
 
-Beacon's provisioned objects are defined in YAML files that live in version control: sources, integrations, teams, schedules, escalation policies and routing. So is how people sign in. This page is the reference for those files. Why they look the way they do is in [[configuration-and-data-model]].
+Beacon's provisioned objects are defined in YAML files that live in version control: sources, integrations, teams, schedules, escalation policies, routing, maintenance windows and inhibition rules. So is how people sign in. This page is the reference for those files. Why they look the way they do is in [[configuration-and-data-model]].
 
 > [!warning] Loaded and checked, not all acted on yet
 > Beacon reads and validates every kind described here. What it does with them is still growing: every type of source, routing, grouping, Slack integrations, schedules and escalation work today. The other integration types arrive with later releases, so people are reached through Slack only. Each section says what is in use.
@@ -229,6 +229,60 @@ routing:
 A group keeps the labels and the interval it was opened with. A reload changes the grouping of alerts that arrive afterwards; alerts that are open stay where they are.
 
 Behind Alertmanager or Grafana, which have waited already before they send, a short `group_wait` such as `5s` is enough: long enough for every alert of one of their notifications to be stored.
+
+## Maintenance windows
+
+`maintenance_windows` lists planned periods during which the alerts that match are shown as in maintenance and page nobody; an alert that still fires when the window ends pages then. [[maintenance-windows]] describes what they do.
+
+```yaml
+maintenance_windows:
+  - name: database-patching
+    reason: Weekly patching of the database servers
+    match:
+      service: postgres
+    starts_at: 2026-01-06T02:00:00+01:00
+    duration: 2h
+    repeat: weekly
+    time_zone: Europe/Berlin
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `name` | yes | Identity |
+| `reason` | yes | Why, at most 1000 characters; shown beside every alert the window keeps quiet |
+| `match` | one or both | Map of label to exact value; all must match |
+| `match_re` | one or both | Map of label to regular expression, which must match the whole value; all must match. At least one matcher must not match an empty value. |
+| `starts_at` | yes | When the first occurrence begins |
+| `ends_at` | one of | When the first occurrence ends |
+| `duration` | one of | How long each occurrence lasts |
+| `repeat` | no | `daily` or `weekly`. Each occurrence begins at the time of day of the first in `time_zone`, and must be shorter than its period. Without it the window happens once, for at most a year. |
+| `repeat_until` | no | For a window that repeats: the last moment at which an occurrence may begin |
+| `time_zone` | no | Zone of a repeating window's time of day; `UTC` when left out |
+
+A window of the files has no row in the database: Beacon reads it from the active configuration, so a reload changes or ends it at once. People can create further windows in the web interface or through the API; those are runtime state.
+
+## Inhibition rules
+
+`inhibition_rules` hold back the narrower alerts that a broad one causes: while an alert that matches `source` is open, an alert that matches `target`, and has the same values for the labels of `equal`, pages nobody; it pages if it still fires when the source resolves. [[inhibition]] describes what they do.
+
+```yaml
+inhibition_rules:
+  - name: host-down
+    source:
+      match: {alertname: HostDown}
+    target:
+      match_re: {severity: "critical|warning"}
+    equal: [host]
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `name` | yes | Identity |
+| `source` | yes | `match` (label to exact value) and `match_re` (label to regular expression), one or both, as in a routing rule. At least one matcher must not match an empty value. |
+| `target` | yes | The same, for the alerts that a source holds back |
+| `equal` | no | Labels whose values source and target must share, at most 20. A label that both lack counts as shared. |
+
+The rules are not stored in the database: Beacon reads them from the active configuration, so a reload changes them at once.
 
 ## Sign-in
 

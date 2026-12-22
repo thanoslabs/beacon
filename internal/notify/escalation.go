@@ -13,10 +13,10 @@ import (
 
 	"github.com/thanoslabs/beacon/internal/alert"
 	"github.com/thanoslabs/beacon/internal/config"
+	"github.com/thanoslabs/beacon/internal/inhibit"
 	"github.com/thanoslabs/beacon/internal/metrics"
 	"github.com/thanoslabs/beacon/internal/postgres"
 	"github.com/thanoslabs/beacon/internal/progress"
-	"github.com/thanoslabs/beacon/internal/silence"
 )
 
 // This file is the escalation engine: it tells the targets of an escalation
@@ -229,6 +229,8 @@ type escalation struct {
 	stepIndex int
 	pass      int
 	silenceID string
+	// waiting are the keys of what else the escalation waits for.
+	waiting []string
 	// repages is how many times the group has been paged again.
 	repages int
 }
@@ -343,6 +345,12 @@ func (p *Pipeline) EscalateDue(ctx context.Context) (n int, err error) {
 
 // escalateDue tells worker what became of each escalation.
 func (p *Pipeline) escalateDue(ctx context.Context, worker *progress.Worker) (n int, err error) {
+	if in := *p.inhibitor.Load(); in != nil && in.HasRules() {
+		if err := p.wakeEscalationsOfResolved(ctx); err != nil {
+			worker.Report(false, err)
+			return 0, err
+		}
+	}
 	for ctx.Err() == nil {
 		found, err := p.escalateOne(ctx)
 		worker.Report(found, err)
@@ -365,10 +373,10 @@ func (p *Pipeline) escalateOne(ctx context.Context) (found bool, err error) {
 		// pair it with joined rows as they were before.
 		var esc escalation
 		err := tx.QueryRow(ctx, `
-			SELECT alert_group_id::text, escalation_policy_id::text, status, step_index, pass, COALESCE(silence_id::text, ''), repages
+			SELECT alert_group_id::text, escalation_policy_id::text, status, step_index, pass, COALESCE(silence_id::text, ''), waiting_for, repages
 			FROM escalations WHERE next_step_at <= $1
 			ORDER BY next_step_at LIMIT 1 FOR UPDATE SKIP LOCKED`, p.now()).
-			Scan(&esc.groupID, &esc.policyID, &esc.status, &esc.stepIndex, &esc.pass, &esc.silenceID, &esc.repages)
+			Scan(&esc.groupID, &esc.policyID, &esc.status, &esc.stepIndex, &esc.pass, &esc.silenceID, &esc.waiting, &esc.repages)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -386,8 +394,11 @@ func (p *Pipeline) escalateOne(ctx context.Context) (found bool, err error) {
 		// Best effort: if this fails too, the escalation is simply tried
 		// again. Only a timer that is still due is moved: an
 		// acknowledgement that waited for the row has set one of its own.
-		_, _ = p.db.Exec(context.WithoutCancel(ctx), `UPDATE escalations SET next_step_at = $2 WHERE alert_group_id = $1 AND next_step_at <= $3`,
-			failed, p.now().Add(retryEscalationAfter), p.now())
+		// A wait for a source that has resolved is forgotten, so that the
+		// wakes cannot make it due again before the retry; the other waits
+		// are kept.
+		_, _ = p.db.Exec(context.WithoutCancel(ctx), `UPDATE escalations SET next_step_at = $2, waiting_for = `+alert.WithoutResolvedSources+`
+			WHERE alert_group_id = $1 AND next_step_at <= $4`, failed, p.now().Add(retryEscalationAfter), alert.InhibitionKeyPrefix, p.now())
 	}
 	return found, err
 }
@@ -422,7 +433,7 @@ func (p *Pipeline) escalate(ctx context.Context, tx pgx.Tx, esc escalation) erro
 	// A silence keeps Beacon quiet about an alert, and that includes asking
 	// more people about it. While every firing alert is silenced the step
 	// waits for the silence that ends first.
-	if waiting, err := p.waitForSilence(ctx, tx, esc, firing); waiting || err != nil {
+	if waiting, err := p.waitForQuiet(ctx, tx, esc, firing); waiting || err != nil {
 		return err
 	}
 
@@ -441,7 +452,7 @@ func (p *Pipeline) escalate(ctx context.Context, tx pgx.Tx, esc escalation) erro
 	if err := p.runStep(ctx, tx, g, alerts, policy, esc); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE escalations SET step_index = $2, pass = $3, next_step_at = $4, silence_id = NULL, updated_at = $5 WHERE alert_group_id = $1`,
+	_, err = tx.Exec(ctx, `UPDATE escalations SET step_index = $2, pass = $3, next_step_at = $4, silence_id = NULL, waiting_for = '{}', updated_at = $5 WHERE alert_group_id = $1`,
 		g.ID, esc.stepIndex, esc.pass, now.Add(policy.Steps[esc.stepIndex].Timeout), now)
 	if err != nil {
 		return fmt.Errorf("move escalation: %w", err)
@@ -449,31 +460,26 @@ func (p *Pipeline) escalate(ctx context.Context, tx pgx.Tx, esc escalation) erro
 	return nil
 }
 
-// waitForSilence holds back the next page of an escalation while every one
-// of alerts is silenced, until the silence that ends first ends, and says so
-// on the timeline once per silence. waiting is false when an alert is not
-// silenced, and the page may go ahead.
-func (p *Pipeline) waitForSilence(ctx context.Context, tx pgx.Tx, esc escalation, alerts []alert.Alert) (waiting bool, err error) {
+// waitForQuiet holds back the next page of an escalation while every one of
+// alerts is kept quiet, by a silence or a maintenance window, until the
+// first of what keeps them quiet ends, and says so on the timeline once for
+// each. waiting is false when an alert is not quiet, and the page may go
+// ahead.
+func (p *Pipeline) waitForQuiet(ctx context.Context, tx pgx.Tx, esc escalation, alerts []alert.Alert) (waiting bool, err error) {
 	now := p.now()
 	quiet, err := p.quiet(ctx, tx, alerts, now)
-	if err != nil || len(quiet) < len(alerts) {
+	if err != nil || len(alerts) == 0 || len(quiet) < len(alerts) {
 		return false, err
 	}
-	var wait *silence.Silence
-	for _, s := range quiet {
-		if wait == nil || s.EndsAt.Before(wait.EndsAt) {
-			wait = &s
-		}
+	var wait waits
+	for _, h := range quiet {
+		wait.add(h)
 	}
-	if wait.ID != esc.silenceID {
-		err := alert.AppendEvent(ctx, tx, &alert.Event{GroupID: esc.groupID, Type: EventSilenced, Actor: alert.System(), OccurredAt: now,
-			Data: map[string]any{"silence_id": wait.ID, "until": wait.EndsAt.UTC().Format(time.RFC3339), "escalation": true}})
-		if err != nil {
-			return true, err
-		}
+	if err := p.recordWaits(ctx, tx, esc.groupID, wait, esc.silenceID, esc.waiting, true); err != nil {
+		return true, err
 	}
-	_, err = tx.Exec(ctx, `UPDATE escalations SET next_step_at = $2, silence_id = $3, updated_at = $4 WHERE alert_group_id = $1`,
-		esc.groupID, wait.EndsAt, wait.ID, now)
+	_, err = tx.Exec(ctx, `UPDATE escalations SET next_step_at = $2, silence_id = $3, waiting_for = $5, updated_at = $4 WHERE alert_group_id = $1`,
+		esc.groupID, wait.until(now), nullable(wait.silenceID()), now, wait.keys())
 	return true, err
 }
 
@@ -498,7 +504,7 @@ func (p *Pipeline) repage(ctx context.Context, tx pgx.Tx, esc escalation, g aler
 		return p.endEscalation(ctx, tx, esc, esc.status, p.repageAt(policy))
 	}
 	// A silence keeps Beacon from paging about an alert, again or not.
-	if waiting, err := p.waitForSilence(ctx, tx, esc, open); waiting || err != nil {
+	if waiting, err := p.waitForQuiet(ctx, tx, esc, open); waiting || err != nil {
 		return err
 	}
 	esc.repages++
@@ -520,7 +526,7 @@ func (p *Pipeline) repage(ctx context.Context, tx pgx.Tx, esc escalation, g aler
 	if !anyFiring(alerts) {
 		status, next = escalationAcknowledged, now.Add(policy.RepageAfter)
 	}
-	_, err = tx.Exec(ctx, `UPDATE escalations SET status = $2, step_index = 0, pass = 0, next_step_at = $3, silence_id = NULL, repages = $4, updated_at = $5
+	_, err = tx.Exec(ctx, `UPDATE escalations SET status = $2, step_index = 0, pass = 0, next_step_at = $3, silence_id = NULL, waiting_for = '{}', repages = $4, updated_at = $5
 		WHERE alert_group_id = $1`, g.ID, status, next, esc.repages, now)
 	if err != nil {
 		return fmt.Errorf("re-page: %w", err)
@@ -531,7 +537,7 @@ func (p *Pipeline) repage(ctx context.Context, tx pgx.Tx, esc escalation, g aler
 // endEscalation stops an escalation. Its timer is cleared, or set to repage
 // when the group is to be paged again.
 func (p *Pipeline) endEscalation(ctx context.Context, tx pgx.Tx, esc escalation, status string, repage *time.Time) error {
-	_, err := tx.Exec(ctx, `UPDATE escalations SET status = $2, next_step_at = $4, silence_id = NULL, updated_at = $3 WHERE alert_group_id = $1`,
+	_, err := tx.Exec(ctx, `UPDATE escalations SET status = $2, next_step_at = $4, silence_id = NULL, waiting_for = '{}', updated_at = $3 WHERE alert_group_id = $1`,
 		esc.groupID, status, p.now(), repage)
 	if err != nil {
 		return fmt.Errorf("end escalation: %w", err)
@@ -794,7 +800,7 @@ func (p *Pipeline) observeEscalation(ctx context.Context, tx pgx.Tx, ev alert.Ev
 		if esc.status != escalationAcknowledged {
 			return nil
 		}
-		_, err := tx.Exec(ctx, `UPDATE escalations SET status = 'active', step_index = -1, pass = 0, next_step_at = $2, silence_id = NULL, updated_at = $2
+		_, err := tx.Exec(ctx, `UPDATE escalations SET status = 'active', step_index = -1, pass = 0, next_step_at = $2, silence_id = NULL, waiting_for = '{}', updated_at = $2
 			WHERE alert_group_id = $1`, ev.GroupID, now)
 		if err != nil {
 			return fmt.Errorf("restart escalation: %w", err)
@@ -836,6 +842,35 @@ func (p *Pipeline) WakeEscalationsWaitingFor(ctx context.Context, tx pgx.Tx, sil
 	_, err := tx.Exec(ctx, `UPDATE escalations SET next_step_at = $2, updated_at = $2 WHERE silence_id = $1 AND next_step_at > $2`, silenceID, now)
 	if err != nil {
 		return fmt.Errorf("wake the escalations that wait for silence %s: %w", silenceID, err)
+	}
+	return nil
+}
+
+// wakeEscalationsOfResolved makes due every escalation that an inhibition
+// held back and whose source has resolved since, as
+// alert.Store.WakeGroupsWaitingOnResolved does for groups.
+func (p *Pipeline) wakeEscalationsOfResolved(ctx context.Context) error {
+	now := p.now()
+	_, err := p.db.Exec(ctx, `UPDATE escalations e SET next_step_at = $2, updated_at = $2
+		WHERE e.waiting_for <> '{}' AND e.next_step_at > $2
+			AND EXISTS (SELECT 1 FROM unnest(e.waiting_for) k JOIN alerts a ON a.id::text = substr(k, length($1) + 1)
+				WHERE starts_with(k, $1) AND a.status = 'resolved')`, inhibit.KeyPrefix, now)
+	if err != nil {
+		return fmt.Errorf("wake the escalations that wait for a resolved alert: %w", err)
+	}
+	return nil
+}
+
+// WakeEscalationsWaitingOn makes the next step of every escalation that
+// waits for something whose key begins with prefix due now, as
+// alert.Store.WakeGroupsWaitingOn does for groups. Call it through the
+// transaction of the change.
+func (p *Pipeline) WakeEscalationsWaitingOn(ctx context.Context, q postgres.Execer, prefix string) error {
+	now := p.now()
+	_, err := q.Exec(ctx, `UPDATE escalations SET next_step_at = $2, updated_at = $2
+		WHERE waiting_for <> '{}' AND next_step_at > $2 AND EXISTS (SELECT 1 FROM unnest(waiting_for) k WHERE starts_with(k, $1))`, prefix, now)
+	if err != nil {
+		return fmt.Errorf("wake the escalations that wait for %s: %w", prefix, err)
 	}
 	return nil
 }
