@@ -956,7 +956,7 @@ export interface paths {
                     source?: string;
                     /** @description The identifier of an alert group */
                     group?: string;
-                    /** @description true for the alerts that Beacon is paging someone about with nobody responding yet (paging), false for the others */
+                    /** @description true for the alerts that Beacon is paging someone about with nobody responding yet (paging), false for the others. One request reads a bounded number of alerts; when that is not enough the page is shorter than limit, possibly empty, with next_cursor where the list goes on */
                     paging?: boolean;
                     /** @description How many entries a page holds */
                     limit?: components["parameters"]["limit"];
