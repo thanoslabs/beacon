@@ -22,9 +22,16 @@ const cancelGrace = 250 * time.Millisecond
 // server goes on working until it next writes to it. f's context ends a
 // little after d, in case the server cannot be reached.
 //
+// The read does not end when ctx is cancelled: a cancelled context makes pgx
+// drop the connection in the middle of a statement, which costs the pool a
+// connection and Postgres a backend that works on for nobody. The statement
+// timeout bounds the work instead, and the caller that no longer wants the
+// answer need not wait for it. Values of ctx, such as the request
+// identifier, are kept.
+//
 // The error of a statement that ran out of time is reported by TimedOut.
 func ReadBounded(ctx context.Context, db *pgxpool.Pool, d time.Duration, f func(ctx context.Context, tx pgx.Tx) error) error {
-	ctx, cancel := context.WithTimeout(ctx, d+cancelGrace)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), d+cancelGrace)
 	defer cancel()
 	return pgx.BeginTxFunc(ctx, db, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		ms := max(d.Milliseconds(), 1)

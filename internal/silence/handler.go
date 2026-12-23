@@ -29,8 +29,9 @@ type Handler struct {
 	// alerts lists alerts for the preview of a silence. It holds nil until
 	// SetAlerts is called, and then a preview finds nothing.
 	alerts Alerts
-	// marker completes the alerts of a preview. It may be nil.
-	marker Marker
+	// answer turns the alerts of a preview into what the alerts API answers.
+	// It may be nil.
+	answer Answerer
 }
 
 // Alerts is what the preview needs from the alert store.
@@ -42,15 +43,16 @@ type Alerts interface {
 // it before the handler is used.
 func (h *Handler) SetAlerts(alerts Alerts) { h.alerts = alerts }
 
-// Marker completes alerts as the alerts API answers them, such as with the
-// maintenance window that keeps one quiet.
-type Marker interface {
-	Mark(ctx context.Context, bodies []api.AlertBody) error
+// Answerer answers alerts as the alerts API does (api.Alerts.Bodies): with
+// paging settled by the pipeline, and with the maintenance window that keeps
+// one quiet.
+type Answerer interface {
+	Bodies(ctx context.Context, views ...alert.View) ([]api.AlertBody, error)
 }
 
-// SetMarker gives the handler what completes the alerts of a preview. Call
+// SetAnswerer gives the handler what answers the alerts of a preview. Call
 // it before the handler is used.
-func (h *Handler) SetMarker(m Marker) { h.marker = m }
+func (h *Handler) SetAnswerer(a Answerer) { h.answer = a }
 
 // PreviewPath is the route that says which open alerts a silence would
 // match, without creating it.
@@ -137,6 +139,7 @@ func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
 		Total    int  `json:"total"`
 		Complete bool `json:"complete"`
 	}{Alerts: []api.AlertBody{}, Complete: true}
+	var listed []alert.View
 	filter := alert.Filter{Statuses: []alert.Status{alert.StatusFiring, alert.StatusAcknowledged, alert.StatusSnoozed}, Limit: 500}
 	for scanned := 0; h.alerts != nil; {
 		views, err := h.alerts.List(r.Context(), filter)
@@ -147,8 +150,8 @@ func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
 		for _, v := range views {
 			if candidate.Silences(v.Labels) {
 				body.Total++
-				if len(body.Alerts) < maxPreviewListed {
-					body.Alerts = append(body.Alerts, api.AlertOf(v))
+				if len(listed) < maxPreviewListed {
+					listed = append(listed, v)
 				}
 			}
 		}
@@ -163,10 +166,16 @@ func (h *Handler) preview(w http.ResponseWriter, r *http.Request) {
 		last := views[len(views)-1]
 		filter.After = &alert.Position{StartedAt: last.StartedAt, ID: last.ID}
 	}
-	if h.marker != nil {
-		if err := h.marker.Mark(r.Context(), body.Alerts); err != nil {
+	if h.answer != nil {
+		bodies, err := h.answer.Bodies(r.Context(), listed...)
+		if err != nil {
 			h.internal(w, r, "preview silence", err)
 			return
+		}
+		body.Alerts = append(body.Alerts, bodies...)
+	} else {
+		for _, v := range listed {
+			body.Alerts = append(body.Alerts, api.AlertOf(v))
 		}
 	}
 	h.write(w, r, http.StatusOK, body)

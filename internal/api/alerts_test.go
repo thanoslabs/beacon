@@ -609,6 +609,82 @@ func TestPagingWaits(t *testing.T) {
 	}
 }
 
+// countedQuiet counts the questions asked of the pipeline.
+type countedQuiet struct {
+	quietAlerts
+	calls int
+}
+
+func (q *countedQuiet) Quiet(ctx context.Context, alerts []alert.Alert) (map[string]bool, error) {
+	q.calls++
+	return q.quietAlerts.Quiet(ctx, alerts)
+}
+
+// TestPagingReadsBoundedBatches: however many alerts the escalations say
+// are paging and the pipeline says are quiet, one answer reads a bounded
+// number of batches. A page that runs out of batches is short, with a
+// cursor where the list goes on, and the mood is alarmed rather than calm.
+func TestPagingReadsBoundedBatches(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	api.SetBatches(t, 2, 2)
+	policy := provisiontest.Row(t, f.pool, provision.EscalationPolicies, "default")
+	var fired []alert.Alert
+	for i := range 7 {
+		f.now = f.now.Add(time.Minute)
+		a := f.fire(fmt.Sprintf("Alert%d", i), "db1", alert.SeverityCritical, nil)
+		if _, err := f.pool.Exec(ctx, `INSERT INTO escalations (alert_group_id, escalation_policy_id, status, step_index, next_step_at, created_at, updated_at)
+			VALUES ($1, $2, 'active', 0, now(), now(), now())`, a.GroupID, policy); err != nil {
+			t.Fatal(err)
+		}
+		fired = append(fired, a)
+	}
+	// Every alert but the oldest is kept quiet.
+	quiet := &countedQuiet{quietAlerts: quietAlerts{}}
+	for _, a := range fired[1:] {
+		quiet.quietAlerts[a.ID] = true
+	}
+	h := api.NewAlerts(slog.New(slog.DiscardHandler), f.alerts)
+	h.SetQuiet(quiet)
+	mux := http.NewServeMux()
+	for _, route := range h.Routes() {
+		mux.Handle(route.Pattern, route.Handler)
+	}
+	get := func(path string) map[string]any {
+		t.Helper()
+		quiet.calls = 0
+		req := httptest.NewRequest("GET", path, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req.WithContext(access.WithPrincipal(req.Context(), f.ada)))
+		var body map[string]any
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+			t.Fatalf("%s = %d %s", path, rec.Code, rec.Body)
+		}
+		if quiet.calls > 2 {
+			t.Errorf("%s asked the pipeline %d times, past its batches", path, quiet.calls)
+		}
+		return body
+	}
+
+	path := "/api/v1/alerts?paging=true&limit=1"
+	var pages []string
+	for range 5 {
+		body := get(path)
+		pages = append(pages, names(body))
+		cursor, _ := body["next_cursor"].(string)
+		if cursor == "" {
+			break
+		}
+		path = "/api/v1/alerts?paging=true&limit=1&cursor=" + cursor
+	}
+	if strings.Join(pages, " | ") != " | Alert0/db1 firing" {
+		t.Errorf("the pages of paging=true = %q, want an empty page with a cursor, then the paging alert", pages)
+	}
+	if mood := get("/api/v1/mood")["mood"]; mood != "alarmed" {
+		t.Errorf("with more alerts recorded as paging than the batches hold, the mood is %v", mood)
+	}
+}
+
 // TestMood: the face of the web interface, in one request.
 func TestMood(t *testing.T) {
 	f := newFixture(t)

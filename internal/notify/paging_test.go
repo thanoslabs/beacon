@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,7 +40,10 @@ func newPagingFixture(t *testing.T) *pagingFixture {
 	h := api.NewAlerts(slog.New(slog.DiscardHandler), f.alerts)
 	h.SetClock(f.clock.Now)
 	h.SetQuiet(f.p)
-	for _, route := range h.Routes() {
+	previews := silence.NewHandler(slog.New(slog.DiscardHandler), f.silences)
+	previews.SetAlerts(f.alerts)
+	previews.SetAnswerer(h)
+	for _, route := range append(h.Routes(), previews.Routes()...) {
 		f.mux.Handle(route.Pattern, route.Handler)
 	}
 	return f
@@ -74,6 +79,27 @@ func (f *pagingFixture) paging() (list []string, mood string) {
 		Mood string `json:"mood"`
 	}
 	get("/api/v1/mood", &m)
+
+	// The preview of a silence answers paging as the list does.
+	req := httptest.NewRequest("POST", silence.PreviewPath, strings.NewReader(`{"matchers": [{"label": "alertname", "operator": "=~", "value": ".+"}]}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	f.mux.ServeHTTP(rec, req.WithContext(access.WithPrincipal(req.Context(), f.author)))
+	var preview struct {
+		Alerts []api.AlertBody `json:"alerts"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &preview) != nil {
+		f.t.Fatalf("preview = %d %s", rec.Code, rec.Body)
+	}
+	var previewed []string
+	for _, a := range preview.Alerts {
+		if a.Paging {
+			previewed = append(previewed, a.Labels["alertname"]+"/"+a.Labels["host"])
+		}
+	}
+	if !slices.Equal(previewed, list) {
+		f.t.Errorf("the preview of a silence answers paging for %v, the list %v", previewed, list)
+	}
 	return list, m.Mood
 }
 

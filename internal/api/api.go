@@ -61,11 +61,13 @@ func Fail(logger *slog.Logger, w http.ResponseWriter, r *http.Request, status in
 const StatusClientClosed = 499
 
 // Internal logs err and answers 500 without saying what went wrong. When
-// the request itself has ended (its client went away or the server is
-// stopping), the failure is the end of the request and not a fault: it is
-// logged as information and answered StatusClientClosed.
+// err is the end of the request itself (its client went away or the server
+// is stopping, so the context was cancelled), it is not a fault: it is
+// logged as information and answered StatusClientClosed. Any other error is
+// logged as an error, even if the request has ended meanwhile, so that a
+// real failure is never hidden behind a client that left.
 func Internal(logger *slog.Logger, w http.ResponseWriter, r *http.Request, what string, err error) {
-	if r.Context().Err() != nil {
+	if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
 		logger.InfoContext(r.Context(), what+": the request ended before its answer", slog.Any("cause", context.Cause(r.Context())))
 		Fail(logger, w, r, StatusClientClosed, "", "the request ended")
 		return

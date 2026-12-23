@@ -14,6 +14,7 @@ package search
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -56,6 +57,10 @@ const (
 	// maxDetail bounds the text of a result's detail, in characters.
 	maxDetail = 160
 )
+
+// errNoConnection is the error of a kind that could not have a connection
+// before its deadline.
+var errNoConnection = errors.New("no connection for search in time")
 
 // Kind is what a result is.
 type Kind string
@@ -113,6 +118,11 @@ type Handler struct {
 	alerts  Alerts
 	windows Windows
 	timeout time.Duration
+	// slots bounds the connections of the pool that searches hold at once,
+	// in every request of this process together; held counts them and most
+	// is the most that were ever held, for tests.
+	slots      chan struct{}
+	held, most atomic.Int32
 	// cfg is replaced as a whole when the configuration is reloaded.
 	cfg atomic.Pointer[config.Config]
 }
@@ -120,8 +130,44 @@ type Handler struct {
 // NewHandler returns a handler that knows no configuration yet.
 func NewHandler(logger *slog.Logger, db *pgxpool.Pool, alerts Alerts, windows Windows) *Handler {
 	h := &Handler{logger: logger, db: db, alerts: alerts, windows: windows, timeout: Timeout}
+	conns := 4
+	if db != nil {
+		conns = int(db.Config().MaxConns)
+	}
+	h.SetConnections(max(1, conns/4))
 	h.SetConfig(config.Config{})
 	return h
+}
+
+// SetConnections replaces how many connections of the pool searches may
+// hold at once, which is a quarter of the pool by default: ingest,
+// escalation and notifications need the rest. It is not safe while
+// requests are being handled.
+func (h *Handler) SetConnections(n int) { h.slots = make(chan struct{}, max(1, n)) }
+
+// acquire waits for a connection that search may hold, until deadline. It
+// is false when none came in time, or when ctx ended first.
+func (h *Handler) acquire(ctx context.Context, deadline time.Time) bool {
+	wait, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	select {
+	case h.slots <- struct{}{}:
+		n := h.held.Add(1)
+		for {
+			most := h.most.Load()
+			if n <= most || h.most.CompareAndSwap(most, n) {
+				break
+			}
+		}
+		return true
+	case <-wait.Done():
+		return false
+	}
+}
+
+func (h *Handler) release() {
+	h.held.Add(-1)
+	<-h.slots
 }
 
 // SetConfig replaces the configuration that is searched. It is safe while
@@ -166,22 +212,41 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 		limit = n
 	}
 
-	// The kinds that are in Postgres, read at once, each bounded on its own.
+	// The kinds that are in Postgres, read at once, each bounded on its own
+	// and together by the connections that search may hold. A kind that
+	// cannot have a connection before the deadline is left out, as one
+	// that runs out of time is; one that has it gets what is left of the
+	// time.
 	reads := []func(context.Context, pgx.Tx, string, int) ([]Result, error){h.findAlerts, h.findNotes, h.findUsers, h.findWindows}
 	found := make([][]Result, len(reads))
 	errs := make([]error, len(reads))
 	if h.db != nil {
+		deadline := time.Now().Add(h.timeout)
+		done := make(chan struct{})
 		var wg sync.WaitGroup
 		for i, read := range reads {
 			wg.Go(func() {
-				errs[i] = postgres.ReadBounded(r.Context(), h.db, h.timeout, func(ctx context.Context, tx pgx.Tx) error {
+				if !h.acquire(r.Context(), deadline) {
+					errs[i] = errNoConnection
+					return
+				}
+				defer h.release()
+				errs[i] = postgres.ReadBounded(r.Context(), h.db, time.Until(deadline), func(ctx context.Context, tx pgx.Tx) error {
 					var err error
 					found[i], err = read(ctx, tx, text, limit)
 					return err
 				})
 			})
 		}
-		wg.Wait()
+		go func() { wg.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-r.Context().Done():
+			// The client left. The reads end by their statement timeout
+			// and give their connections back; nobody waits for them.
+			api.Internal(h.logger, w, r, "search", context.Cause(r.Context()))
+			return
+		}
 	}
 	body := struct {
 		Results []Result `json:"results"`
@@ -192,10 +257,9 @@ func (h *Handler) search(w http.ResponseWriter, r *http.Request) {
 	for _, err := range errs {
 		switch {
 		case err == nil:
-		case postgres.TimedOut(err) && r.Context().Err() == nil:
+		case postgres.TimedOut(err) || errors.Is(err, errNoConnection):
 			body.Complete = false
 		default:
-			// Among them a request that its client gave up.
 			api.Internal(h.logger, w, r, "search", err)
 			return
 		}

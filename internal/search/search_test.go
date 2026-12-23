@@ -399,8 +399,14 @@ func TestAClientThatLeavesIsNoFailure(t *testing.T) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
+	left := time.Now()
 	cancel()
 	<-done
+	// The answer does not wait for Postgres, whose statement timeout ends
+	// the read without dropping the connection.
+	if took := time.Since(left); took > time.Second {
+		t.Errorf("the search answered %v after its client left", took)
+	}
 	if rec.Code == http.StatusInternalServerError || rec.Code != 499 {
 		t.Errorf("a search whose client left = %d %s, want 499", rec.Code, rec.Body)
 	}
@@ -410,5 +416,45 @@ func TestAClientThatLeavesIsNoFailure(t *testing.T) {
 		if level >= slog.LevelWarn {
 			t.Errorf("a search whose client left logged at %v", level)
 		}
+	}
+}
+
+// TestSearchHoldsAtMostItsConnections: searches together never hold more
+// connections of the pool than they may, however many run at once, so that
+// ingest and escalation keep theirs. A kind that waits past the deadline
+// is left out.
+func TestSearchHoldsAtMostItsConnections(t *testing.T) {
+	f := newFixture(t)
+	f.fire("PlatformDown", "lb1", nil)
+	f.handler.SetConnections(2)
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if code, got := f.search(f.member, q("platform")); code != http.StatusOK || !got.Complete {
+				t.Errorf("search = %d complete %v, want 200 complete", code, got.Complete)
+			}
+		})
+	}
+	wg.Wait()
+	if most := f.handler.MostHeld(); most < 1 || most > 2 {
+		t.Errorf("searches held %d connections at once, want 1 or 2", most)
+	}
+
+	// With one connection, and the notes held past the timeout, the kinds
+	// that wait behind the notes are left out rather than answered late.
+	f.handler.SetConnections(1)
+	f.handler.SetTimeout(300 * time.Millisecond)
+	f.hold("alert_notes")
+	began := time.Now()
+	code, got := f.search(f.member, q("platform"))
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("the search took %v, past its timeout", took)
+	}
+	if code != http.StatusOK || got.Complete {
+		t.Errorf("search with one connection and the notes held = %d complete %v, want 200 incomplete", code, got.Complete)
+	}
+	if most := f.handler.MostHeld(); most > 2 {
+		t.Errorf("searches held %d connections at once", most)
 	}
 }

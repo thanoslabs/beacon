@@ -191,8 +191,9 @@ func (h *Alerts) settle(ctx context.Context, views []alert.View) error {
 	return nil
 }
 
-// bodies returns alerts as the API answers them.
-func (h *Alerts) bodies(ctx context.Context, views ...alert.View) ([]AlertBody, error) {
+// Bodies returns alerts as the API answers them, with paging settled: what
+// another route that answers alerts, such as the preview of a silence, uses.
+func (h *Alerts) Bodies(ctx context.Context, views ...alert.View) ([]AlertBody, error) {
 	if err := h.settle(ctx, views); err != nil {
 		return nil, err
 	}
@@ -210,7 +211,7 @@ func (h *Alerts) build(ctx context.Context, views []alert.View) ([]AlertBody, er
 
 // body returns one alert as the API answers it.
 func (h *Alerts) body(ctx context.Context, v alert.View) (AlertBody, error) {
-	out, err := h.bodies(ctx, v)
+	out, err := h.Bodies(ctx, v)
 	if err != nil {
 		return AlertBody{}, err
 	}
@@ -403,7 +404,7 @@ func (h *Alerts) list(w http.ResponseWriter, r *http.Request) {
 		f.After = &alert.Position{StartedAt: c.StartedAt, ID: c.ID}
 	}
 	// One more than asked for, to know whether there is more.
-	views, err := h.collect(r.Context(), f, limit+1)
+	views, resume, err := h.collect(r.Context(), f, limit+1)
 	if err != nil {
 		Internal(h.logger, w, r, "list alerts", err)
 		return
@@ -412,10 +413,13 @@ func (h *Alerts) list(w http.ResponseWriter, r *http.Request) {
 		Alerts     []AlertBody `json:"alerts"`
 		NextCursor string      `json:"next_cursor,omitempty"`
 	}{}
-	if len(views) > limit {
+	switch {
+	case len(views) > limit:
 		last := views[limit-1]
 		body.NextCursor = Cursor(alertCursor{StartedAt: last.StartedAt, ID: last.ID})
 		views = views[:limit]
+	case resume != nil:
+		body.NextCursor = Cursor(alertCursor{StartedAt: resume.StartedAt, ID: resume.ID})
 	}
 	if body.Alerts, err = h.build(r.Context(), views); err != nil {
 		Internal(h.logger, w, r, "list alerts", err)
@@ -424,51 +428,60 @@ func (h *Alerts) list(w http.ResponseWriter, r *http.Request) {
 	Write(h.logger, w, r, http.StatusOK, body)
 }
 
+// maxBatches bounds the batches of batchSize alerts (or more, for a larger
+// page) that collect reads for one answer, and so the questions it asks
+// the pipeline. Tests change them.
+var maxBatches, batchSize = 10, 50
+
 // collect returns at most want alerts that pass f, in the order of the
 // list, with Paging settled. A filter on paging is decided after settle:
 // the store's filter on what the escalation recorded comes first, for
 // paging=true, and the alerts that are quiet now are left out after, so a
 // list may be read in several batches. The order is total, so the cursor
 // of the last alert answered is still where the list goes on.
-func (h *Alerts) collect(ctx context.Context, f alert.Filter, want int) ([]alert.View, error) {
+//
+// At most maxBatches are read. When they are not enough, resume is the
+// position of the last alert read, where the list goes on: the page is
+// then shorter than asked, and may be empty, but it is never endless.
+func (h *Alerts) collect(ctx context.Context, f alert.Filter, want int) (out []alert.View, resume *alert.Position, err error) {
 	wantPaging := f.Paging
 	if wantPaging == nil {
 		f.Limit = want
 		views, err := h.store.List(ctx, f)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return views, h.settle(ctx, views)
+		return views, nil, h.settle(ctx, views)
 	}
 	if !*wantPaging {
 		// An alert that is quiet is not paging, whatever the escalation
 		// says, so the store cannot filter: every alert is a candidate.
 		f.Paging = nil
 	}
-	f.Limit = max(want, 50)
-	var out []alert.View
-	for {
+	f.Limit = max(want, batchSize)
+	for range maxBatches {
 		views, err := h.store.List(ctx, f)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if err := h.settle(ctx, views); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, v := range views {
 			if v.Paging == *wantPaging {
 				out = append(out, v)
 				if len(out) == want {
-					return out, nil
+					return out, nil, nil
 				}
 			}
 		}
 		if len(views) < f.Limit {
-			return out, nil
+			return out, nil, nil
 		}
 		last := views[len(views)-1]
 		f.After = &alert.Position{StartedAt: last.StartedAt, ID: last.ID}
 	}
+	return out, f.After, nil
 }
 
 // Mood is how Beacon feels about the alerts, which the web interface shows
@@ -492,13 +505,18 @@ func (h *Alerts) mood(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	yes := true
-	paging, err := h.collect(r.Context(), alert.Filter{Paging: &yes}, 1)
+	// collect stops at the first alert that is paging. When it reads all
+	// its batches without one, the escalations still say that more alerts
+	// would page than it looked at: the mood is then alarmed, because an
+	// alerting tool that looks calm while it may be paging is worse than
+	// one that looks alarmed while it may not.
+	paging, resume, err := h.collect(r.Context(), alert.Filter{Paging: &yes}, 1)
 	if err != nil {
 		Internal(h.logger, w, r, "read the mood", err)
 		return
 	}
 	mood := MoodAlarmed
-	if len(paging) == 0 {
+	if len(paging) == 0 && resume == nil {
 		open, err := h.store.List(r.Context(), alert.Filter{Statuses: []alert.Status{alert.StatusFiring, alert.StatusAcknowledged, alert.StatusSnoozed}, Limit: 1})
 		if err != nil {
 			Internal(h.logger, w, r, "read the mood", err)
@@ -649,7 +667,7 @@ func (h *Alerts) groupOf(ctx context.Context, id string) (groupBody, error) {
 		EscalationPolicy: optional(g.EscalationPolicy), CreatedAt: g.CreatedAt.UTC(), NotifiedAt: utc(g.NotifiedAt), ResolvedAt: utc(g.ResolvedAt),
 		Actions: []alert.Action{},
 	}
-	if body.Alerts, err = h.bodies(ctx, views...); err != nil {
+	if body.Alerts, err = h.Bodies(ctx, views...); err != nil {
 		return groupBody{}, err
 	}
 	allowed := map[alert.Action]bool{}
