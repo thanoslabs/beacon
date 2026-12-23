@@ -54,12 +54,14 @@ type Alerts struct {
 	quiet Quiet
 }
 
-// Quiet is what the alerts API asks of the notification pipeline: which of
-// these alerts a silence, a maintenance window or an inhibition keeps quiet
-// now (notify.Pipeline.Quiet). Such an alert is not paging, because the
-// next step of its escalation waits.
+// Quiet is what the alerts API asks of the notification pipeline: which
+// alerts a silence, a maintenance window or an inhibition keeps quiet now
+// (notify.Pipeline.QuietNow). Such an alert is not paging, because the next
+// step of its escalation waits. QuietNow reads the silences and windows
+// once, and the check it returns answers for batch after batch of one
+// request.
 type Quiet interface {
-	Quiet(ctx context.Context, alerts []alert.Alert) (map[string]bool, error)
+	QuietNow(ctx context.Context) (func(ctx context.Context, alerts []alert.Alert) (map[string]bool, error), error)
 }
 
 // SetQuiet makes paging leave out the alerts that q keeps quiet. Call it
@@ -163,11 +165,20 @@ func (h *Alerts) markInhibited(ctx context.Context, bodies []AlertBody) error {
 	return nil
 }
 
-// settle turns Paging off for the views that something keeps quiet now:
+// settler turns Paging off for the views that something keeps quiet now:
 // the store knows only what the escalation recorded when its step was last
-// due, and a silence, a window or an inhibition can have begun since.
-func (h *Alerts) settle(ctx context.Context, views []alert.View) error {
-	if h.quiet == nil {
+// due, and a silence, a window or an inhibition can have begun since. One
+// serves one request: it asks the pipeline for the silences and windows the
+// first time an alert is paging, and keeps them for every later batch.
+type settler struct {
+	quiet Quiet
+	check func(ctx context.Context, alerts []alert.Alert) (map[string]bool, error)
+}
+
+func (h *Alerts) settler() *settler { return &settler{quiet: h.quiet} }
+
+func (s *settler) settle(ctx context.Context, views []alert.View) error {
+	if s.quiet == nil {
 		return nil
 	}
 	var paging []alert.Alert
@@ -179,7 +190,14 @@ func (h *Alerts) settle(ctx context.Context, views []alert.View) error {
 	if len(paging) == 0 {
 		return nil
 	}
-	quiet, err := h.quiet.Quiet(ctx, paging)
+	if s.check == nil {
+		check, err := s.quiet.QuietNow(ctx)
+		if err != nil {
+			return err
+		}
+		s.check = check
+	}
+	quiet, err := s.check(ctx, paging)
 	if err != nil {
 		return err
 	}
@@ -194,7 +212,7 @@ func (h *Alerts) settle(ctx context.Context, views []alert.View) error {
 // Bodies returns alerts as the API answers them, with paging settled: what
 // another route that answers alerts, such as the preview of a silence, uses.
 func (h *Alerts) Bodies(ctx context.Context, views ...alert.View) ([]AlertBody, error) {
-	if err := h.settle(ctx, views); err != nil {
+	if err := h.settler().settle(ctx, views); err != nil {
 		return nil, err
 	}
 	return h.build(ctx, views)
@@ -444,6 +462,7 @@ var maxBatches, batchSize = 10, 50
 // position of the last alert read, where the list goes on: the page is
 // then shorter than asked, and may be empty, but it is never endless.
 func (h *Alerts) collect(ctx context.Context, f alert.Filter, want int) (out []alert.View, resume *alert.Position, err error) {
+	settled := h.settler()
 	wantPaging := f.Paging
 	if wantPaging == nil {
 		f.Limit = want
@@ -451,7 +470,7 @@ func (h *Alerts) collect(ctx context.Context, f alert.Filter, want int) (out []a
 		if err != nil {
 			return nil, nil, err
 		}
-		return views, nil, h.settle(ctx, views)
+		return views, nil, settled.settle(ctx, views)
 	}
 	if !*wantPaging {
 		// An alert that is quiet is not paging, whatever the escalation
@@ -464,7 +483,7 @@ func (h *Alerts) collect(ctx context.Context, f alert.Filter, want int) (out []a
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := h.settle(ctx, views); err != nil {
+		if err := settled.settle(ctx, views); err != nil {
 			return nil, nil, err
 		}
 		for _, v := range views {
@@ -497,8 +516,10 @@ const (
 )
 
 // mood answers the mood in one request, which the web interface asks every
-// few seconds in every tab: two reads of at most one alert each, through
-// the indexes of open alerts.
+// few seconds in every tab: the alerts the escalations say are paging, in
+// at most maxBatches batches, until one is not kept quiet, and else
+// whether any alert is open, both through the indexes of open alerts. The
+// silences and windows are read once for the request.
 func (h *Alerts) mood(w http.ResponseWriter, r *http.Request) {
 	for name := range r.URL.Query() {
 		Fail(h.logger, w, r, http.StatusBadRequest, name, "is not a parameter of the mood; it has none")
@@ -506,17 +527,18 @@ func (h *Alerts) mood(w http.ResponseWriter, r *http.Request) {
 	}
 	yes := true
 	// collect stops at the first alert that is paging. When it reads all
-	// its batches without one, the escalations still say that more alerts
-	// would page than it looked at: the mood is then alarmed, because an
-	// alerting tool that looks calm while it may be paging is worse than
-	// one that looks alarmed while it may not.
-	paging, resume, err := h.collect(r.Context(), alert.Filter{Paging: &yes}, 1)
+	// its batches without one, every alert it read is kept quiet, and the
+	// mood is calm: a face that shows an incident for hours because many
+	// silenced alerts hide a real one is worse than a calm face, and a
+	// page beyond the batches still goes out on its channels and shows in
+	// the list.
+	paging, _, err := h.collect(r.Context(), alert.Filter{Paging: &yes}, 1)
 	if err != nil {
 		Internal(h.logger, w, r, "read the mood", err)
 		return
 	}
 	mood := MoodAlarmed
-	if len(paging) == 0 && resume == nil {
+	if len(paging) == 0 {
 		open, err := h.store.List(r.Context(), alert.Filter{Statuses: []alert.Status{alert.StatusFiring, alert.StatusAcknowledged, alert.StatusSnoozed}, Limit: 1})
 		if err != nil {
 			Internal(h.logger, w, r, "read the mood", err)

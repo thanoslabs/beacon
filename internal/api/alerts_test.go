@@ -47,6 +47,10 @@ type fixture struct {
 // in internal/notify (TestQuietAlertsAreNotPaging).
 type quietAlerts map[string]bool
 
+func (q quietAlerts) QuietNow(context.Context) (func(context.Context, []alert.Alert) (map[string]bool, error), error) {
+	return q.Quiet, nil
+}
+
 func (q quietAlerts) Quiet(_ context.Context, alerts []alert.Alert) (map[string]bool, error) {
 	out := map[string]bool{}
 	for _, a := range alerts {
@@ -609,21 +613,26 @@ func TestPagingWaits(t *testing.T) {
 	}
 }
 
-// countedQuiet counts the questions asked of the pipeline.
+// countedQuiet counts the questions asked of the pipeline: how often the
+// silences and windows were loaded, and how many batches were checked.
 type countedQuiet struct {
 	quietAlerts
-	calls int
+	loads, calls int
 }
 
-func (q *countedQuiet) Quiet(ctx context.Context, alerts []alert.Alert) (map[string]bool, error) {
-	q.calls++
-	return q.quietAlerts.Quiet(ctx, alerts)
+func (q *countedQuiet) QuietNow(context.Context) (func(context.Context, []alert.Alert) (map[string]bool, error), error) {
+	q.loads++
+	return func(ctx context.Context, alerts []alert.Alert) (map[string]bool, error) {
+		q.calls++
+		return q.Quiet(ctx, alerts)
+	}, nil
 }
 
 // TestPagingReadsBoundedBatches: however many alerts the escalations say
 // are paging and the pipeline says are quiet, one answer reads a bounded
-// number of batches. A page that runs out of batches is short, with a
-// cursor where the list goes on, and the mood is alarmed rather than calm.
+// number of batches, and loads the silences and windows once. A page that
+// runs out of batches is short, with a cursor where the list goes on, and
+// the mood is calm: never a false incident because many alerts are quiet.
 func TestPagingReadsBoundedBatches(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -652,7 +661,7 @@ func TestPagingReadsBoundedBatches(t *testing.T) {
 	}
 	get := func(path string) map[string]any {
 		t.Helper()
-		quiet.calls = 0
+		quiet.calls, quiet.loads = 0, 0
 		req := httptest.NewRequest("GET", path, nil)
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, req.WithContext(access.WithPrincipal(req.Context(), f.ada)))
@@ -662,6 +671,9 @@ func TestPagingReadsBoundedBatches(t *testing.T) {
 		}
 		if quiet.calls > 2 {
 			t.Errorf("%s asked the pipeline %d times, past its batches", path, quiet.calls)
+		}
+		if quiet.loads > 1 {
+			t.Errorf("%s loaded the silences and windows %d times", path, quiet.loads)
 		}
 		return body
 	}
@@ -680,8 +692,15 @@ func TestPagingReadsBoundedBatches(t *testing.T) {
 	if strings.Join(pages, " | ") != " | Alert0/db1 firing" {
 		t.Errorf("the pages of paging=true = %q, want an empty page with a cursor, then the paging alert", pages)
 	}
-	if mood := get("/api/v1/mood")["mood"]; mood != "alarmed" {
-		t.Errorf("with more alerts recorded as paging than the batches hold, the mood is %v", mood)
+	// The paging alert lies past the batches of one request: the mood is
+	// calm rather than alarmed, and the list shows it on a later page.
+	if mood := get("/api/v1/mood")["mood"]; mood != "calm" {
+		t.Errorf("with the paging alert past the batches, the mood is %v, want calm", mood)
+	}
+	// Every candidate is quiet, and the cap is hit.
+	quiet.quietAlerts[fired[0].ID] = true
+	if mood := get("/api/v1/mood")["mood"]; mood != "calm" {
+		t.Errorf("with every alert quiet and the batches used up, the mood is %v, want calm", mood)
 	}
 }
 
