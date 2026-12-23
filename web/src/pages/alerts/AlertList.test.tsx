@@ -58,6 +58,39 @@ describe("the list of alerts", () => {
     await waitFor(() => expect(beacon.callsTo("GET /api/v1/alerts").at(-1)?.search.has("status")).toBe(false));
   });
 
+  it("lists the active incidents, and marks the alerts that are paging", async () => {
+    const paging = alertOf({ paging: true, labels: { alertname: "HostDown", host: "db1" } });
+    const beacon = fakeApi({ "GET /api/v1/teams": teams, "GET /api/v1/alerts": { alerts: [paging, alertOf({ labels: { alertname: "DiskFull", host: "db2" } })] } });
+    renderApp(<AlertList />, { as: grace, at: "/alerts?status=paging" });
+
+    expect(await screen.findByRole("link", { name: "HostDown" })).toBeInTheDocument();
+    expect(screen.getByLabelText("State")).toHaveValue("paging");
+    const last = beacon.callsTo("GET /api/v1/alerts").at(-1)?.search;
+    expect(last?.get("paging")).toBe("true");
+    expect(last?.has("status")).toBe(false);
+    expect(within(row("HostDown")).getByText("Paging")).toBeInTheDocument();
+    expect(within(row("DiskFull")).queryByText("Paging")).not.toBeInTheDocument();
+  });
+
+  it("does not say that nothing matches while the paging list goes on past an empty page", async () => {
+    fakeApi({
+      "GET /api/v1/teams": teams,
+      "GET /api/v1/alerts": (request: Request) =>
+        new URL(request.url).searchParams.get("cursor") === "next-1"
+          ? { alerts: [alertOf({ paging: true, labels: { alertname: "HostDown" } })] }
+          : { alerts: [], next_cursor: "next-1" },
+    });
+    const user = userEvent.setup();
+    renderApp(<AlertList />, { as: grace, at: "/alerts?status=paging" });
+
+    expect(await screen.findByText("Still looking through older alerts.")).toBeInTheDocument();
+    expect(screen.queryByText("No alerts match these filters")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show older alerts" }));
+    expect(await screen.findByRole("link", { name: "HostDown" })).toBeInTheDocument();
+    expect(screen.queryByText("Still looking through older alerts.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No alerts match these filters")).not.toBeInTheDocument();
+  });
+
   it("says that all is quiet when nothing is open", async () => {
     fakeApi({ "GET /api/v1/teams": teams, "GET /api/v1/alerts": { alerts: [] } });
     renderApp(<AlertList />, { as: grace, at: "/alerts" });

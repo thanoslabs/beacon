@@ -15,6 +15,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -54,8 +55,23 @@ func Fail(logger *slog.Logger, w http.ResponseWriter, r *http.Request, status in
 	Write(logger, w, r, status, Error{Error: msg, Field: field})
 }
 
-// Internal logs err and answers 500 without saying what went wrong.
+// StatusClientClosed is the status of a request whose client went away, or
+// that the server stopped, before the answer was ready. Nobody reads it; it
+// is for the access log, where it is not mistaken for a failure of Beacon.
+const StatusClientClosed = 499
+
+// Internal logs err and answers 500 without saying what went wrong. When
+// err is the end of the request itself (its client went away or the server
+// is stopping, so the context was cancelled), it is not a fault: it is
+// logged as information and answered StatusClientClosed. Any other error is
+// logged as an error, even if the request has ended meanwhile, so that a
+// real failure is never hidden behind a client that left.
 func Internal(logger *slog.Logger, w http.ResponseWriter, r *http.Request, what string, err error) {
+	if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+		logger.InfoContext(r.Context(), what+": the request ended before its answer", slog.Any("cause", context.Cause(r.Context())))
+		Fail(logger, w, r, StatusClientClosed, "", "the request ended")
+		return
+	}
 	logger.ErrorContext(r.Context(), what, slog.Any("error", err))
 	Fail(logger, w, r, http.StatusInternalServerError, "", "internal error")
 }

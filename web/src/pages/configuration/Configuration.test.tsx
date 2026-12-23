@@ -1,5 +1,5 @@
 import { screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeApi, status } from "../../test/api";
 import { ada, grace, renderApp } from "../../test/render";
 import { Connections } from "./Connections";
@@ -113,7 +113,7 @@ describe("escalation policies", () => {
 
 describe("routing", () => {
   it("shows the rules in the order they are tried, and the default route", async () => {
-    fakeApi({ "GET /api/v1/routing": routing });
+    fakeApi({ "GET /api/v1/routing": routing, "GET /api/v1/inhibition-rules": { inhibition_rules: [] } });
     renderApp(<RoutingPage />, { as: grace });
 
     const rules = within(await screen.findByRole("list", { name: "Rules" }));
@@ -129,11 +129,30 @@ describe("routing", () => {
     const fallback = screen.getByRole("region", { name: "Default route" });
     expect(within(fallback).getAllByRole("link", { name: "platform" })).toHaveLength(2);
     expect(fallback).toHaveTextContent("first notification after 30s, updates every 5m");
+    expect(await screen.findByText(/no alert holds back another/)).toBeInTheDocument();
+    expectReadOnly();
+  });
+
+  it("shows the inhibition rules, with or without a routing block", async () => {
+    const rules = {
+      inhibition_rules: [
+        { name: "host-down", source: { match: { alertname: "HostDown" }, match_re: {} }, target: { match: {}, match_re: { alertname: "Disk.*" } }, equal: ["host"], provisioned: true },
+      ],
+    };
+    fakeApi({ "GET /api/v1/routing": () => status(404, { error: "the configuration has no routing block" }), "GET /api/v1/inhibition-rules": rules });
+    renderApp(<RoutingPage />, { as: grace });
+
+    const rule = await screen.findByRole("region", { name: "host-down" });
+    expect(rule).toHaveTextContent('alertname="HostDown"');
+    expect(rule).toHaveTextContent('alertname=~"Disk.*"');
+    expect(rule).toHaveTextContent("host");
+    expect(screen.getByRole("heading", { level: 3, name: "host-down" })).toHaveAttribute("id", "inhibition-host-down");
+    expect(screen.getByText("No routing")).toBeInTheDocument();
     expectReadOnly();
   });
 
   it("says what it means when the configuration has no routing", async () => {
-    fakeApi({ "GET /api/v1/routing": () => status(404, { error: "the configuration has no routing block" }) });
+    fakeApi({ "GET /api/v1/routing": () => status(404, { error: "the configuration has no routing block" }), "GET /api/v1/inhibition-rules": { inhibition_rules: [] } });
     renderApp(<RoutingPage />, { as: grace });
     expect(await screen.findByText("No routing")).toBeInTheDocument();
     expect(screen.getByText(/nobody is notified/)).toBeInTheDocument();
@@ -209,5 +228,62 @@ describe("sources and integrations", () => {
     expect(integrations).toHaveTextContent("<b>beacon</b>@example.com");
     expect(container.querySelector("b")).toBeNull();
     expectReadOnly();
+  });
+});
+
+describe("a link to a place on a page", () => {
+  /** The ids of what was brought into view, in order. */
+  function scrolled() {
+    const ids: string[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      ids.push(this.id);
+    });
+    return ids;
+  }
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("brings an inhibition rule into view once the rules have come, not when the routing has", async () => {
+    const ids = scrolled();
+    let release: (() => void) | undefined;
+    const rules = {
+      inhibition_rules: [{ name: "host-down", source: { match: { alertname: "HostDown" }, match_re: {} }, target: { match: {}, match_re: {} }, equal: [], provisioned: true }],
+    };
+    fakeApi({
+      "GET /api/v1/routing": routing,
+      "GET /api/v1/inhibition-rules": () =>
+        new Promise((resolve) => {
+          release = () => resolve(rules);
+        }),
+    });
+    renderApp(<RoutingPage />, { as: grace, at: "/routing#inhibition-host-down" });
+    expect(await screen.findByRole("list", { name: "Rules" })).toBeInTheDocument();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(ids).toEqual([]);
+
+    release?.();
+    await screen.findByRole("heading", { level: 3, name: "host-down" });
+    await vi.waitFor(() => expect(ids).toEqual(["inhibition-host-down"]));
+  });
+
+  it("brings a source or an integration into view", async () => {
+    const ids = scrolled();
+    fakeApi({
+      "GET /api/v1/sources": { sources: [{ name: "prod", type: "alertmanager", ingest_path: "/api/v1/ingest/prod", labels: {}, severity: { label: "severity", mapping: {}, default: "warning" }, heartbeat: null, provisioned: true }] },
+      "GET /api/v1/integrations": { integrations: [{ name: "slack", type: "slack", interactions_path: null, settings: {}, provisioned: true }] },
+    });
+    renderApp(<Connections />, { as: grace, at: "/integrations#integration-slack" });
+    await vi.waitFor(() => expect(ids).toEqual(["integration-slack"]));
+    expect(document.getElementById("source-prod")).not.toBeNull();
+  });
+
+  it("ignores a # that is not encoded right", async () => {
+    const ids = scrolled();
+    fakeApi({ "GET /api/v1/sources": { sources: [] }, "GET /api/v1/integrations": { integrations: [] } });
+    renderApp(<Connections />, { as: grace, at: "/integrations#%E0%A4%A" });
+    expect(await screen.findByText(/define no source/)).toBeInTheDocument();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(ids).toEqual([]);
   });
 });

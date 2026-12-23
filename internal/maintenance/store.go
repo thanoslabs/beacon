@@ -245,8 +245,13 @@ func (s *Store) Get(ctx context.Context, id string) (Window, error) {
 // as well, after the others and the most recently created first. At most
 // 1000 stored windows are returned.
 func (s *Store) List(ctx context.Context, ended bool) ([]Window, error) {
+	return s.ListIn(ctx, s.db, ended)
+}
+
+// ListIn is List, reading through q, which may be a transaction.
+func (s *Store) ListIn(ctx context.Context, q silence.Querier, ended bool) ([]Window, error) {
 	now := s.now()
-	rows, err := s.db.Query(ctx, `SELECT `+columns+from+`
+	rows, err := q.Query(ctx, `SELECT `+columns+from+`
 		WHERE $2 OR `+mayApply+`
 		ORDER BY m.created_at DESC, m.id LIMIT $3`, now, ended, maxListed)
 	if err != nil {

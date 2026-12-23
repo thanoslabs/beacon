@@ -86,6 +86,7 @@ Tooling:
 │   ├── routing/              # Routing rules: which team, service, policy and grouping an alert gets
 │   │   └── provisiontest/    # Test helper: a provisioned row to reference
 │   ├── schedule/             # On-call rotations: handoff arithmetic, positions and recorded shifts
+│   ├── search/               # GET /api/v1/search: alerts, notes, people and the configuration, as members may read them
 │   ├── server/               # HTTP server, middleware, health, readiness and metrics endpoints
 │   ├── silence/              # Silences: matchers, the store and the API
 │   ├── slack/                # Slack channel: Web API client, message rendering and button presses
@@ -98,11 +99,12 @@ Tooling:
 │   └── webhook/              # Outbound webhook channel: signed JSON to an address of the operator's
 ├── web/                      # The web interface: a single-page app (React, TypeScript, Vite)
 │   ├── e2e/                  # Browser tests (Playwright) against the real binary, their configuration and the script that runs Beacon for them
-│   ├── public/               # Files served beside the page as they are
+│   ├── public/               # Files served beside the page as they are: the favicons are written by scripts/icons.mjs
+│   ├── scripts/              # icons.mjs: the icon files of public/, from the drawing
 │   └── src/
 │       ├── api/              # The typed API client; schema.d.ts is generated from internal/api/openapi.yaml
-│       ├── app/              # The frame, the session, the theme and the shared pieces
-│       ├── pages/            # One file per page
+│       ├── app/              # The frame, the session, the theme and the shared pieces; beacon/ the drawing, the icon and the mood; search/ the search box
+│       ├── pages/            # One file per page; home/ is the home page and the particles of its fire
 │       └── test/             # Helpers of the component tests: a fake API and a render function
 ├── .dockerignore             # Build context allow-list; add new source directories here
 ├── .golangci.yml             # golangci-lint configuration
@@ -150,6 +152,7 @@ Run `mise install` first so that the pinned versions are used.
 | Regenerate the API types of the web interface | in `web/`: `npm run generate` (CI runs `npm run generate:check`) |
 | Browser tests | `docker compose up -d --wait postgres dex mailpit`, build the web interface and `bin/beacon`, then in `web/`: `npx playwright install chromium` once and `npx playwright test` |
 | Work on the web interface | in `web/`: `npm run dev:beacon` (a Beacon on `127.0.0.1:18080` with the Dex users) and `npm run dev` (the app on `http://127.0.0.1:5173`) |
+| Rewrite the icon files after changing the drawing | in `web/`: `node scripts/icons.mjs` (needs `npx playwright install chromium`) |
 | Retake the screenshots of the docs | in `web/`: `BEACON_SCREENSHOTS=1 npx playwright test screenshots`, then look at `docs/images/web` |
 | Build the image | `docker build -t beacon:dev .` |
 | Run Beacon and Postgres | `docker compose up --build -d --wait`, then `curl localhost:8080/readyz` (set `BEACON_PORT` if 8080 is taken) |
@@ -202,9 +205,22 @@ CI (`.github/workflows/ci.yml`) runs the build, lint, test and module checks on 
 - A control with a visible word and an `aria-label` that says more ("Revoke" and "Revoke the token deploy") must begin its label with the visible word; axe fails it otherwise.
 - What the configuration defines is read-only in the app: such a view says that the object is managed in the configuration files and offers no control that changes it. Build one with `ConfigurationPage` (`web/src/pages/configuration/Shell.tsx`), and keep its test's `expectReadOnly`.
 - Everything is served from the binary: no fonts, scripts, images or requests to another host, and no telemetry.
+- **The drawing of Beacon is written once**, in `web/src/app/beacon/art.ts`: the icon of the frame (`BeaconIcon`), the favicons and the particles of the home page all take it from there. The files in `public/` are written by `scripts/icons.mjs`, and a test fails until the SVGs match it. It is line art: thick lines for the flame and the logs, and no fill but the eyes and the mouth.
+- **The mood is a fact of the API** (`GET /api/v1/mood`), never worked out by the app from alert states: asleep when no alert is open, alarmed while one is `paging`, calm otherwise. Only the face changes with it, never the flame. It is asked in one request like the views of alerts, under `alertKeys.all`, so an action anywhere refreshes it, and the favicon follows it in every tab and goes back to the plain one when the frame goes. **When the app cannot see, it says so**: a failed question or an answer older than `staleAfter` is `unknown` (`moodOf`), judged by the pace the answer was asked at, so a hidden tab that comes back to view does not flash unknown before its next answer,, with a grey fire, a neutral face, a grey favicon and a sentence that says Beacon cannot reach the alerts; never the last mood, and never asleep.
+- A `paging` alert is one whose next escalation step would page: the store answers what the escalation recorded (`pagingColumn`), and `api.Alerts` asks the pipeline (`SetQuiet`, `notify.Pipeline.Quiet`) whether a silence, a window or an inhibition keeps it quiet now. A filter on paging is decided after that (`Alerts.collect`), in at most `maxBatches` batches with the silences and windows loaded once per request (`Pipeline.QuietNow`); at the cap the mood is calm, never alarmed. Keep the literal `a.status = 'firing'` of the store's filter, which `TestPagingUsesTheIndexOfOpenAlerts` checks.
+- The shortcut to the search is Cmd+K on Apple devices and Ctrl+K elsewhere, by `event.code`, and is left to a field that text is being typed in (a text input, a textarea, an editable element; not a checkbox, a button or a list), except Beacon's own search box, where the browser's default is prevented too (`isSearchShortcut`). A result is opened only by Enter on results of the text in the box, never on the ones still shown from before: an Enter on those is remembered until the first answer for the text comes, which it opens the first result of if it has one, and is forgotten when the search fails, the text changes or the box loses the focus.
+- The fire of the home page is decoration (`aria-hidden`), and the page says the mood in words. It draws on a canvas with arrays made once per layout (`particles.ts`), stops while its tab is hidden or it is out of view, caps the device pixel ratio and follows its changes, places the particles again only once a run of resizes pauses (`RESIZE_SETTLE`), reads no layout on a move of the pointer but measures its place again whenever the column around it changes (`ResizeObserver` and `MutationObserver` on the column), and is drawn still for `prefers-reduced-motion`. The mask it samples has whole pixels: a fractional width shears every row.
+- A link to a place on a page (`#rule-x`, `#source-x`) is brought into view by `useScrollToHash` once everything the page asks for has come: give `ConfigurationPage` its `ready` when the page asks more than one query.
 - Accessibility is part of done: semantic elements, a label for every control, a visible focus ring, text contrast of at least 4.5:1 in both themes, and a layout that works at 390 pixels. A new view gets `expectAccessible` in a browser test, which runs axe in both themes and at phone width.
 - Runtime dependencies are few on purpose (React, React DOM, React Router, TanStack Query, `openapi-fetch`). Adding one needs a reason in the PR. Versions are exact in `package.json`, and the lockfile is committed.
 - Component tests (`*.test.tsx`) use `fakeApi` from `web/src/test/api.ts` in place of the API and query by role and label. Browser tests (`web/e2e`) use the real binary from outside, wait for what they expect to see and never for a time, never retry, and fail on any violation of the Content-Security-Policy.
+
+### Search
+
+- `internal/search` serves `GET /api/v1/search`, and `docs/search.md` is the contract. **It answers only what other routes answer a member, and the same to every role**: it reads what the provisioned API, the alerts and notes API, the users and the maintenance windows answer, and never what other routes answer to admins only (skipped team members, API tokens), a credential or a reference to one, a calendar feed, or a deleted note. A new kind of result is added only when a member can already read it through a route; add it to `TestSearchAnswersEveryoneAlike` with a marker that must not leak.
+- Alerts and notes are found through the store that owns them (`alert.Store.Search`, `SearchNotes`), maintenance windows through `maintenance.Store.ListIn`, and the configuration from the one the provisioner applied (`SetConfig`). A pattern from the request goes through `alert.LikePattern`, so `%`, `_` and `\` are characters. A `q` with NUL is refused.
+- Every kind is bounded (`limit`, at most `MaxLimit`), and each read of Postgres by `Timeout` on its own: the kinds run at once, each in `postgres.ReadBounded`, a read-only transaction whose `statement_timeout` makes Postgres stop the statement, because a context deadline alone only drops the connection. `ReadBounded` ignores the cancellation of its context (the statement timeout bounds the work), so a client that leaves costs the pool no connection; the handler answers it at once and does not wait. Searches of a process hold at most a quarter of the pool together (`Handler.SetConnections`): a kind waits for a connection until the deadline. A kind that runs out of time or gets no connection is left out with `complete: false`, never answered late. `TestASlowKindIsLeftOutAndStopped`, `TestSearchHoldsAtMostItsConnections` and `TestAClientThatLeavesIsNoFailure` are the guards.
+- A request whose client went away is not a failure: `api.Internal` answers it `499` and logs it as information, but only when the error is that cancellation (`context.Canceled`); any other error is logged as one, whatever the request's context says.
 
 ### Metrics
 

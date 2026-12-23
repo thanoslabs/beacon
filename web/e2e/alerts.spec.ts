@@ -1,7 +1,7 @@
 import { deliver, expect, expectAccessible, signIn, signOut, test, unique } from "./helpers";
 
 test("an alert arrives without a reload, and is acknowledged from the list and resolved from its page", async ({ page, request }) => {
-  await signIn(page, "grace");
+  await signIn(page, "grace", "/alerts");
   await expect(page).toHaveURL("/alerts");
   await expect(page.getByRole("heading", { level: 1, name: "Alerts" })).toBeVisible();
 
@@ -55,7 +55,7 @@ test("an alert arrives without a reload, and is acknowledged from the list and r
 });
 
 test("an alert is snoozed for a chosen time, and leaves the list when its source resolves it", async ({ page, request }) => {
-  await signIn(page, "grace");
+  await signIn(page, "grace", "/alerts");
   const name = unique("HighLatency");
   const labels = { alertname: name, severity: "warning" };
   await deliver(request, { labels });

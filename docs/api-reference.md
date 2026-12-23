@@ -28,6 +28,7 @@ Do not edit this page. Change `internal/api/openapi.yaml`, then run `go test ./i
 | `POST /api/v1/alerts/<id>/resolve` | Member | Resolve an alert by hand |
 | `POST /api/v1/alerts/<id>/snooze` | Member | Snooze an alert |
 | `GET /api/v1/alerts/<id>/timeline` | Member | What happened to an alert and its group, oldest first |
+| `GET /api/v1/mood` | Member | How Beacon feels about the alerts: the face of the web interface |
 | `DELETE /api/v1/notes/<id>` | Member | Delete a note; its author or an admin may |
 | `PATCH /api/v1/notes/<id>` | Member | Replace the text of a note; only its author may |
 | `POST /api/v1/notes/<id>/purge` | Admin | Erase a note and every earlier text of it that the timeline kept |
@@ -65,6 +66,8 @@ Do not edit this page. Change `internal/api/openapi.yaml`, then run `go test ./i
 | `POST /api/v1/config/reload` | Admin | Reload the configuration files |
 | `GET /api/v1/escalation-policies` | Member | List the escalation policies |
 | `GET /api/v1/escalation-policies/<name>` | Member | Read one escalation policy |
+| `GET /api/v1/inhibition-rules` | Member | List the inhibition rules: which open alerts hold back which |
+| `GET /api/v1/inhibition-rules/<name>` | Member | Read one inhibition rule |
 | `GET /api/v1/integrations` | Member | List the integrations, without credentials |
 | `GET /api/v1/integrations/<name>` | Member | Read one integration, without credentials |
 | `GET /api/v1/routing` | Member | Read the routing block: grouping, the default route and the rules in order |

@@ -9,7 +9,11 @@ import type { Alert, AlertEvent } from "./text";
  */
 export const pollInterval = 5_000;
 
-export type StatusFilter = Alert["status"] | "open" | "all";
+/**
+ * What the list holds by state. paging is the alerts that Beacon is paging
+ * someone about with nobody responding yet: the active incidents.
+ */
+export type StatusFilter = Alert["status"] | "open" | "paging" | "all";
 export type SeverityFilter = Alert["severity"] | "any";
 
 export interface AlertFilters {
@@ -38,7 +42,8 @@ export function useAlerts(filters: AlertFilters) {
         api.GET("/api/v1/alerts", {
           params: {
             query: {
-              status: filters.status === "all" ? undefined : [filters.status],
+              status: filters.status === "all" || filters.status === "paging" ? undefined : [filters.status],
+              paging: filters.status === "paging" ? true : undefined,
               severity: filters.severity === "any" ? undefined : [filters.severity],
               team: filters.team === "" ? undefined : filters.team,
               limit: pageSize,

@@ -34,6 +34,7 @@ import (
 	"github.com/thanoslabs/beacon/internal/provision"
 	"github.com/thanoslabs/beacon/internal/routing"
 	"github.com/thanoslabs/beacon/internal/schedule"
+	"github.com/thanoslabs/beacon/internal/search"
 	"github.com/thanoslabs/beacon/internal/silence"
 	"github.com/thanoslabs/beacon/internal/slack"
 	"github.com/thanoslabs/beacon/internal/summary"
@@ -87,12 +88,15 @@ type provisioner struct {
 	notesAPI *api.Notes
 	// provisionedAPI shows what the configuration defines, and the users.
 	provisionedAPI *api.Provisioned
-	schedules      *schedule.Store
-	scheduleAPI    *schedule.Handler
-	identities     *identity.Store
-	identityAPI    *identity.Handler
-	linker         *identity.Linker
-	calendars      *calendar.Handler
+	// searchAPI finds alerts, notes, people and what the configuration
+	// defines, for the search of the web interface.
+	searchAPI   *search.Handler
+	schedules   *schedule.Store
+	scheduleAPI *schedule.Handler
+	identities  *identity.Store
+	identityAPI *identity.Handler
+	linker      *identity.Linker
+	calendars   *calendar.Handler
 	// web serves the web interface, to every address that is not the API's.
 	web http.Handler
 	// alertMetrics and state are told the names of the configuration, which
@@ -145,6 +149,8 @@ func (p *provisioner) routes() []access.Route {
 	routes = append(routes, p.notesAPI.Routes()...)
 	// Members read what the configuration defines; nobody changes it here.
 	routes = append(routes, p.provisionedAPI.Routes()...)
+	// Search answers what the routes above answer members, and no more.
+	routes = append(routes, p.searchAPI.Routes()...)
 	// Silences are runtime state that members create and end.
 	routes = append(routes, p.silences.Routes()...)
 	// So are maintenance windows; those of the files are only listed.
@@ -292,6 +298,7 @@ func (p *provisioner) apply(ctx context.Context, cfg config.Config) error {
 	p.applyWindows(ctx, windows)
 	p.applyInhibitions(ctx, inhibitions)
 	p.provisionedAPI.SetConfig(cfg)
+	p.searchAPI.SetConfig(cfg)
 	p.countSkipped(cfg.Teams, rows.Skipped)
 
 	if p.alertMetrics != nil {

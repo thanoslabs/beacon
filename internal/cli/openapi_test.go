@@ -227,6 +227,9 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 		code, body := call("GET", target, member, "")
 		want("GET "+target, code, body, http.StatusOK)
 	}
+	code, body = call("GET", "/api/v1/mood", member, "")
+	want("GET /api/v1/mood", code, body, http.StatusOK)
+	call("GET", "/api/v1/mood?x=1", member, "")
 	call("GET", "/api/v1/alerts?status=nope", member, "")
 	call("GET", "/api/v1/alerts/not-an-id", member, "")
 	code, body = call("POST", "/api/v1/alerts/"+one+"/acknowledge", member, "")
@@ -295,7 +298,7 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 	// What the configuration defines, as a member and as an admin.
 	for _, target := range []string{
 		"/api/v1/sources", "/api/v1/sources/default", "/api/v1/sources/backup", "/api/v1/integrations", "/api/v1/integrations/slack", "/api/v1/integrations/tickets",
-		"/api/v1/escalation-policies", "/api/v1/escalation-policies/default", "/api/v1/routing", "/api/v1/teams", "/api/v1/teams/platform",
+		"/api/v1/escalation-policies", "/api/v1/escalation-policies/default", "/api/v1/routing", "/api/v1/inhibition-rules", "/api/v1/inhibition-rules/host-down", "/api/v1/teams", "/api/v1/teams/platform",
 		"/api/v1/teams/platform/on-call", "/api/v1/users", "/api/v1/users?role=admin&limit=1",
 		"/api/v1/schedules", "/api/v1/schedules/primary", "/api/v1/schedules/primary/shifts", "/api/v1/schedules/primary/overrides?past=true",
 	} {
@@ -304,7 +307,32 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 			want("GET "+target, code, body, http.StatusOK)
 		}
 	}
-	for _, target := range []string{"/api/v1/sources/nope", "/api/v1/teams/nope", "/api/v1/teams/nope/on-call", "/api/v1/schedules/nope", "/api/v1/users?limit=0", "/api/v1/schedules/primary/shifts?from=yesterday"} {
+	// Search, as a member and as an admin, finds alerts, notes and what the
+	// files define, and answers no credential to either.
+	for _, query := range []string{"db", "rebooted", "platform", "default", "slack", "tickets", "host-down", "primary", "ada", "token", "marker", "x"} {
+		var answers []string
+		for _, token := range []string{member, ""} {
+			code, body := call("GET", "/api/v1/search?q="+url.QueryEscape(query), token, "")
+			want("search "+query, code, body, http.StatusOK)
+			raw, _ := json.Marshal(body)
+			for _, secret := range []string{sourceToken, signingSecret, "xoxb-bot-token-marker-55d1", "hook-signing-secret-marker-4d1a", "token=x", member} {
+				if strings.Contains(string(raw), secret) {
+					t.Errorf("search %q answers a credential: %s", query, raw)
+				}
+			}
+			answers = append(answers, string(raw))
+		}
+		if answers[0] != answers[1] {
+			t.Errorf("search %q answers a member and an admin differently:\n%s\n%s", query, answers[0], answers[1])
+		}
+	}
+	code, body = call("GET", "/api/v1/search?q=platform", member, "")
+	if results, _ := body["results"].([]any); code != http.StatusOK || len(results) == 0 {
+		t.Errorf("search found nothing: %v", body)
+	}
+	call("GET", "/api/v1/search", member, "")
+	call("GET", "/api/v1/search?q=x&limit=99", member, "")
+	for _, target := range []string{"/api/v1/sources/nope", "/api/v1/inhibition-rules/nope", "/api/v1/teams/nope", "/api/v1/teams/nope/on-call", "/api/v1/schedules/nope", "/api/v1/users?limit=0", "/api/v1/schedules/primary/shifts?from=yesterday"} {
 		call("GET", target, member, "")
 	}
 
@@ -378,16 +406,26 @@ func TestAnswersMatchTheOpenAPIDescription(t *testing.T) {
 	}
 	ahead := url.Values{"from": {time.Now().UTC().Format(time.RFC3339)}, "to": {time.Now().UTC().AddDate(0, 0, 60).Format(time.RFC3339)}}
 	code, body = call("GET", "/api/v1/schedules/primary/shifts?"+ahead.Encode(), "", "")
+	// The first shift of each person that has not begun: only such a shift
+	// can be swapped. The list also holds the shift in progress, and may
+	// hold more than one piece of the present.
 	next := map[string]map[string]any{}
-	for i, s := range want("the shifts ahead", code, body, http.StatusOK)["shifts"].([]any) {
+	shifts := want("the shifts ahead", code, body, http.StatusOK)["shifts"].([]any)
+	soon := time.Now().Add(time.Minute)
+	for _, s := range shifts {
 		shift := s.(map[string]any)
-		if user := shift["user"].(string); i > 0 && next[user] == nil {
+		user, _ := shift["user"].(string)
+		starts, err := time.Parse(time.RFC3339, shift["starts_at"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if user != "" && starts.After(soon) && next[user] == nil {
 			next[user] = shift
 		}
 	}
 	own, adas := next["bootstrap-admin@beacon.invalid"], next["ada@example.com"]
 	if own == nil || adas == nil {
-		t.Fatalf("the rotation has no shift ahead for both: %v", next)
+		t.Fatalf("the rotation has no shift ahead for both: %v", shifts)
 	}
 	const between = `{"starts_at": %q, "ends_at": %q`
 	period := fmt.Sprintf(between, own["starts_at"], own["ends_at"])

@@ -145,29 +145,79 @@ type held struct {
 	inhibition  *inhibit.Inhibition
 }
 
+// Quiet returns the identifiers of the alerts of alerts that a silence, a
+// maintenance window or an inhibition keeps quiet now. It is the question
+// an escalation step asks before it pages (waitForQuiet), so the API asks
+// it too: an alert that the next step would wait for is not paging.
+func (p *Pipeline) Quiet(ctx context.Context, alerts []alert.Alert) (map[string]bool, error) {
+	check, err := p.QuietNow(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return check(ctx, alerts)
+}
+
+// QuietNow reads the silences and maintenance windows in force now, once,
+// and returns what answers Quiet for any number of batches of alerts with
+// them: what one request of the API asks, however many batches it reads.
+// Only the inhibitions, which depend on the alerts, are read per batch.
+func (p *Pipeline) QuietNow(ctx context.Context) (func(context.Context, []alert.Alert) (map[string]bool, error), error) {
+	at := p.now()
+	silences, windows, err := p.quietSources(ctx, p.db, at)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, alerts []alert.Alert) (map[string]bool, error) {
+		found, err := p.matchQuiet(ctx, p.db, alerts, silences, windows)
+		if err != nil {
+			return nil, err
+		}
+		out := make(map[string]bool, len(found))
+		for id := range found {
+			out[id] = true
+		}
+		return out, nil
+	}, nil
+}
+
 // quiet returns, for each alert that something keeps quiet, what does. It
 // reads through q, which may be a transaction.
 func (p *Pipeline) quiet(ctx context.Context, q silence.Querier, alerts []alert.Alert, at time.Time) (map[string]held, error) {
 	if len(alerts) == 0 {
 		return nil, nil
 	}
-	var (
-		silences  []silence.Silence
-		windows   []maintenance.Occurrence
-		inhibited map[string]inhibit.Inhibition
-		err       error
-	)
+	silences, windows, err := p.quietSources(ctx, q, at)
+	if err != nil {
+		return nil, err
+	}
+	return p.matchQuiet(ctx, q, alerts, silences, windows)
+}
+
+// quietSources reads the silences and the occurrences of maintenance
+// windows in force at at.
+func (p *Pipeline) quietSources(ctx context.Context, q silence.Querier, at time.Time) (silences []silence.Silence, windows []maintenance.Occurrence, err error) {
 	if s := *p.silences.Load(); s != nil {
 		if silences, err = s.Active(ctx, q, at); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if w := *p.windows.Load(); w != nil {
 		if windows, err = w.Active(ctx, q, at); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
+	return silences, windows, nil
+}
+
+// matchQuiet returns, for each alert that the silences, the windows or an
+// inhibition keep quiet, what does.
+func (p *Pipeline) matchQuiet(ctx context.Context, q silence.Querier, alerts []alert.Alert, silences []silence.Silence, windows []maintenance.Occurrence) (map[string]held, error) {
+	if len(alerts) == 0 {
+		return nil, nil
+	}
+	var inhibited map[string]inhibit.Inhibition
 	if i := *p.inhibitor.Load(); i != nil {
+		var err error
 		if inhibited, err = i.Inhibited(ctx, q, alerts); err != nil {
 			return nil, err
 		}

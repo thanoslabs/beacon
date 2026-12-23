@@ -3,7 +3,7 @@ import { expect, expectAccessible, openMenu, signIn, signOut, someoneOnCall, tes
 test("who is on call is shown per team and schedule, and a schedule shows its shifts and its rotation", async ({ page }) => {
   await signIn(page, "ada");
   await openMenu(page);
-  await page.getByRole("link", { name: "On call" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "On call", exact: true }).click();
   await expect(page).toHaveURL("/on-call");
   await expect(page.getByRole("heading", { level: 1, name: "On call" })).toBeVisible();
 

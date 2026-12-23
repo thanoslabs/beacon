@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -37,6 +38,27 @@ type fixture struct {
 	prod, staging, platform, rule string
 	// ada is a signed-in user, and ci an API token.
 	ada, ci access.Principal
+	// quiet holds the alerts that the pipeline would say are quiet.
+	quiet quietAlerts
+}
+
+// quietAlerts stands in for the pipeline's answer to which alerts are kept
+// quiet; the real one is tested with real silences, windows and inhibitions
+// in internal/notify (TestQuietAlertsAreNotPaging).
+type quietAlerts map[string]bool
+
+func (q quietAlerts) QuietNow(context.Context) (func(context.Context, []alert.Alert) (map[string]bool, error), error) {
+	return q.Quiet, nil
+}
+
+func (q quietAlerts) Quiet(_ context.Context, alerts []alert.Alert) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, a := range alerts {
+		if q[a.ID] {
+			out[a.ID] = true
+		}
+	}
+	return out, nil
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -50,6 +72,8 @@ func newFixture(t *testing.T) *fixture {
 	f.rule = provisiontest.Row(t, f.pool, provision.RoutingRules, "platform-critical")
 	h := api.NewAlerts(slog.New(slog.DiscardHandler), f.alerts)
 	h.SetClock(func() time.Time { return f.now })
+	f.quiet = quietAlerts{}
+	h.SetQuiet(f.quiet)
 	for _, route := range h.Routes() {
 		if route.Level != access.Member {
 			t.Errorf("%s is open to %s, want members", route.Pattern, route.Level)
@@ -250,7 +274,7 @@ func TestGetAlert(t *testing.T) {
 	got, _ := json.Marshal(body)
 	want := `{"acknowledged_at":null,"actions":["acknowledge","snooze","resolve"],"annotations":{"summary":"DiskFull on db1"},"fingerprint":"DiskFull/db1",` +
 		`"group_id":"` + a.GroupID + `","id":"` + a.ID + `","inhibited_by":null,"labels":{"alertname":"DiskFull","host":"db1"},"last_received_at":"2026-03-01T12:01:00Z",` +
-		`"links":{"generator":"https://prometheus.example.com/graph"},"maintenance":null,"resolved_at":null,"routing_rule":"platform-critical","service":"postgres","severity":"critical",` +
+		`"links":{"generator":"https://prometheus.example.com/graph"},"maintenance":null,"paging":false,"resolved_at":null,"routing_rule":"platform-critical","service":"postgres","severity":"critical",` +
 		`"snoozed_until":null,"source":"prod","started_at":"2026-03-01T12:01:00Z","status":"firing","team":"platform"}`
 	if code != http.StatusOK || string(got) != want {
 		t.Errorf("GET = %d\n%s\nwant\n%s", code, got, want)
@@ -449,5 +473,300 @@ func TestActOnAGroup(t *testing.T) {
 		if code, _ := f.call(f.ada, http.MethodPost, "/api/v1/alert-groups/"+id+"/resolve", ""); code != http.StatusNotFound {
 			t.Errorf("resolve of the group %s = %d, want 404", id, code)
 		}
+	}
+}
+
+// TestPaging: an alert is paging while it fires in a group whose escalation
+// has run a step and waits for the next, or has run them all; not before
+// its first step, and not once someone responded.
+func TestPaging(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	policy := provisiontest.Row(t, f.pool, provision.EscalationPolicies, "default")
+	paged := f.fire("DiskFull", "db1", alert.SeverityCritical, nil)
+	waiting := f.fire("HighLoad", "web1", alert.SeverityWarning, nil)
+	exhausted := f.fire("CertExpires", "lb1", alert.SeverityInfo, nil)
+	escalate := func(a alert.Alert, status string) {
+		t.Helper()
+		next := "now()"
+		if status != "active" {
+			next = "NULL"
+		}
+		if _, err := f.pool.Exec(ctx, `INSERT INTO escalations (alert_group_id, escalation_policy_id, status, step_index, next_step_at, created_at, updated_at)
+			VALUES ($1, $2, $3, 0, `+next+`, now(), now())`, a.GroupID, policy, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	escalate(paged, "active")
+	escalate(exhausted, "exhausted")
+
+	paging := func(id string) any {
+		t.Helper()
+		_, body := f.call(f.ada, "GET", "/api/v1/alerts/"+id, "")
+		return body["paging"]
+	}
+	if paging(paged.ID) != true || paging(exhausted.ID) != true || paging(waiting.ID) != false {
+		t.Errorf("paging = %v, %v, %v; want true for the escalated alerts and false for the one before its first step", paging(paged.ID), paging(exhausted.ID), paging(waiting.ID))
+	}
+	if _, body := f.call(f.ada, "GET", "/api/v1/alerts?paging=true", ""); names(body) != "CertExpires/lb1 firing, DiskFull/db1 firing" {
+		t.Errorf("paging=true = %s", names(body))
+	}
+	if _, body := f.call(f.ada, "GET", "/api/v1/alerts?paging=false", ""); names(body) != "HighLoad/web1 firing" {
+		t.Errorf("paging=false = %s", names(body))
+	}
+	if code, body := f.call(f.ada, "GET", "/api/v1/alerts?paging=yes", ""); code != http.StatusBadRequest || body["field"] != "paging" {
+		t.Errorf("paging=yes = %d %v", code, body)
+	}
+
+	// Someone responds: nobody is being paged about it any more.
+	if _, err := f.alerts.Apply(ctx, paged.ID, alert.ActionAcknowledge, alert.User(f.ada.UserID, "Ada"), alert.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if paging(paged.ID) != false {
+		t.Error("an acknowledged alert is still paging")
+	}
+	// The group's escalation stopped because nothing in it fires: an alert
+	// that joins it is not paged for.
+	if _, err := f.pool.Exec(ctx, `UPDATE escalations SET status = 'acknowledged', next_step_at = NULL WHERE alert_group_id = $1`, paged.GroupID); err != nil {
+		t.Fatal(err)
+	}
+	joined := f.fire("DiskFull", "db2", alert.SeverityCritical, nil)
+	if joined.GroupID != paged.GroupID {
+		t.Fatalf("the alert did not join the group")
+	}
+	if paging(joined.ID) != false {
+		t.Error("an alert that joined a group whose escalation was stopped is paging")
+	}
+}
+
+// TestPagingWaits: an alert is not paging while the next step of its
+// escalation would wait, whether the escalation recorded the wait or the
+// pipeline says that something keeps the alert quiet since, nor between a
+// snooze running out and the first step of the new start.
+func TestPagingWaits(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	policy := provisiontest.Row(t, f.pool, provision.EscalationPolicies, "default")
+	var fired []alert.Alert
+	for _, name := range []string{"Restarted", "Waiting", "Silenced", "Quiet", "Paged"} {
+		a := f.fire(name, "db1", alert.SeverityCritical, nil)
+		if _, err := f.pool.Exec(ctx, `INSERT INTO escalations (alert_group_id, escalation_policy_id, status, step_index, next_step_at, created_at, updated_at)
+			VALUES ($1, $2, 'active', 0, now(), now(), now())`, a.GroupID, policy); err != nil {
+			t.Fatal(err)
+		}
+		fired = append(fired, a)
+	}
+	restarted, waiting, silenced, quiet, paged := fired[0], fired[1], fired[2], fired[3], fired[4]
+
+	// A snooze ran out: the escalation starts again, and nobody is paged
+	// until its first step runs.
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := f.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE escalations SET step_index = -1 WHERE alert_group_id = $1`, restarted.GroupID)
+	// The step was due, and waits for a maintenance window.
+	exec(`UPDATE escalations SET waiting_for = '{maintenance:db}' WHERE alert_group_id = $1`, waiting.GroupID)
+	// The step was due, and waits for a silence.
+	var silence string
+	if err := f.pool.QueryRow(ctx, `INSERT INTO silences (matchers, starts_at, ends_at, comment, created_by, created_at)
+		VALUES ('[]', now(), now() + interval '1 hour', 'db work', $1, now()) RETURNING id::text`, f.ada.UserID).Scan(&silence); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE escalations SET silence_id = $2 WHERE alert_group_id = $1`, silenced.GroupID, silence)
+	// A silence, a window or an inhibition began after the step: the
+	// pipeline says so before the escalation does.
+	f.quiet[quiet.ID] = true
+
+	_, body := f.call(f.ada, "GET", "/api/v1/alerts?paging=true", "")
+	if names(body) != "Paged/db1 firing" {
+		t.Errorf("paging=true = %s, want only the alert that nothing holds back", names(body))
+	}
+	_, body = f.call(f.ada, "GET", "/api/v1/alerts?paging=false", "")
+	if names(body) != "Quiet/db1 firing, Silenced/db1 firing, Waiting/db1 firing, Restarted/db1 firing" {
+		t.Errorf("paging=false = %s", names(body))
+	}
+	for _, a := range fired[:4] {
+		if _, body := f.call(f.ada, "GET", "/api/v1/alerts/"+a.ID, ""); body["paging"] != false {
+			t.Errorf("%s is paging", a.Labels["alertname"])
+		}
+	}
+	if _, body := f.call(f.ada, "GET", "/api/v1/alerts/"+paged.ID, ""); body["paging"] != true {
+		t.Error("the alert that nothing holds back is not paging")
+	}
+
+	// A page of one: the quiet alerts are left out across the batches the
+	// list reads, and the cursor continues after the alert answered.
+	f.quiet[paged.ID] = true
+	_, body = f.call(f.ada, "GET", "/api/v1/alerts?paging=false&limit=2", "")
+	if names(body) != "Paged/db1 firing, Quiet/db1 firing" || body["next_cursor"] == nil {
+		t.Fatalf("paging=false&limit=2 = %s, cursor %v", names(body), body["next_cursor"])
+	}
+	_, body = f.call(f.ada, "GET", "/api/v1/alerts?paging=false&limit=2&cursor="+body["next_cursor"].(string), "")
+	if names(body) != "Silenced/db1 firing, Waiting/db1 firing" {
+		t.Errorf("the next page = %s", names(body))
+	}
+	if _, body := f.call(f.ada, "GET", "/api/v1/alerts?paging=true", ""); names(body) != "" {
+		t.Errorf("paging=true with every alert quiet = %s", names(body))
+	}
+}
+
+// countedQuiet counts the questions asked of the pipeline: how often the
+// silences and windows were loaded, and how many batches were checked.
+type countedQuiet struct {
+	quietAlerts
+	loads, calls int
+}
+
+func (q *countedQuiet) QuietNow(context.Context) (func(context.Context, []alert.Alert) (map[string]bool, error), error) {
+	q.loads++
+	return func(ctx context.Context, alerts []alert.Alert) (map[string]bool, error) {
+		q.calls++
+		return q.Quiet(ctx, alerts)
+	}, nil
+}
+
+// TestPagingReadsBoundedBatches: however many alerts the escalations say
+// are paging and the pipeline says are quiet, one answer reads a bounded
+// number of batches, and loads the silences and windows once. A page that
+// runs out of batches is short, with a cursor where the list goes on, and
+// the mood is calm: never a false incident because many alerts are quiet.
+func TestPagingReadsBoundedBatches(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	api.SetBatches(t, 2, 2)
+	policy := provisiontest.Row(t, f.pool, provision.EscalationPolicies, "default")
+	var fired []alert.Alert
+	for i := range 7 {
+		f.now = f.now.Add(time.Minute)
+		a := f.fire(fmt.Sprintf("Alert%d", i), "db1", alert.SeverityCritical, nil)
+		if _, err := f.pool.Exec(ctx, `INSERT INTO escalations (alert_group_id, escalation_policy_id, status, step_index, next_step_at, created_at, updated_at)
+			VALUES ($1, $2, 'active', 0, now(), now(), now())`, a.GroupID, policy); err != nil {
+			t.Fatal(err)
+		}
+		fired = append(fired, a)
+	}
+	// Every alert but the oldest is kept quiet.
+	quiet := &countedQuiet{quietAlerts: quietAlerts{}}
+	for _, a := range fired[1:] {
+		quiet.quietAlerts[a.ID] = true
+	}
+	h := api.NewAlerts(slog.New(slog.DiscardHandler), f.alerts)
+	h.SetQuiet(quiet)
+	mux := http.NewServeMux()
+	for _, route := range h.Routes() {
+		mux.Handle(route.Pattern, route.Handler)
+	}
+	get := func(path string) map[string]any {
+		t.Helper()
+		quiet.calls, quiet.loads = 0, 0
+		req := httptest.NewRequest("GET", path, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req.WithContext(access.WithPrincipal(req.Context(), f.ada)))
+		var body map[string]any
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &body) != nil {
+			t.Fatalf("%s = %d %s", path, rec.Code, rec.Body)
+		}
+		if quiet.calls > 2 {
+			t.Errorf("%s asked the pipeline %d times, past its batches", path, quiet.calls)
+		}
+		if quiet.loads > 1 {
+			t.Errorf("%s loaded the silences and windows %d times", path, quiet.loads)
+		}
+		return body
+	}
+
+	path := "/api/v1/alerts?paging=true&limit=1"
+	var pages []string
+	for range 5 {
+		body := get(path)
+		pages = append(pages, names(body))
+		cursor, _ := body["next_cursor"].(string)
+		if cursor == "" {
+			break
+		}
+		path = "/api/v1/alerts?paging=true&limit=1&cursor=" + cursor
+	}
+	if strings.Join(pages, " | ") != " | Alert0/db1 firing" {
+		t.Errorf("the pages of paging=true = %q, want an empty page with a cursor, then the paging alert", pages)
+	}
+	// The paging alert lies past the batches of one request: the mood is
+	// calm rather than alarmed, and the list shows it on a later page.
+	if mood := get("/api/v1/mood")["mood"]; mood != "calm" {
+		t.Errorf("with the paging alert past the batches, the mood is %v, want calm", mood)
+	}
+	// Every candidate is quiet, and the cap is hit.
+	quiet.quietAlerts[fired[0].ID] = true
+	if mood := get("/api/v1/mood")["mood"]; mood != "calm" {
+		t.Errorf("with every alert quiet and the batches used up, the mood is %v, want calm", mood)
+	}
+}
+
+// TestMood: the face of the web interface, in one request.
+func TestMood(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	mood := func() any {
+		t.Helper()
+		code, body := f.call(f.ada, "GET", "/api/v1/mood", "")
+		if code != http.StatusOK {
+			t.Fatalf("mood = %d %v", code, body)
+		}
+		return body["mood"]
+	}
+	if got := mood(); got != "asleep" {
+		t.Errorf("with no alert, the mood is %v", got)
+	}
+	a := f.fire("DiskFull", "db1", alert.SeverityCritical, nil)
+	if got := mood(); got != "calm" {
+		t.Errorf("with an alert open before its first step, the mood is %v", got)
+	}
+	policy := provisiontest.Row(t, f.pool, provision.EscalationPolicies, "default")
+	if _, err := f.pool.Exec(ctx, `INSERT INTO escalations (alert_group_id, escalation_policy_id, status, step_index, next_step_at, created_at, updated_at)
+		VALUES ($1, $2, 'active', 0, now(), now(), now())`, a.GroupID, policy); err != nil {
+		t.Fatal(err)
+	}
+	if got := mood(); got != "alarmed" {
+		t.Errorf("while the alert is paging, the mood is %v", got)
+	}
+	f.quiet[a.ID] = true
+	if got := mood(); got != "calm" {
+		t.Errorf("while the alert is kept quiet, the mood is %v", got)
+	}
+	if _, err := f.alerts.Apply(ctx, a.ID, alert.ActionResolve, alert.User(f.ada.UserID, "Ada"), alert.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := mood(); got != "asleep" {
+		t.Errorf("once the alert is resolved, the mood is %v", got)
+	}
+	if code, body := f.call(f.ada, "GET", "/api/v1/mood?team=platform", ""); code != http.StatusBadRequest || body["field"] != "team" {
+		t.Errorf("mood with a parameter = %d %v", code, body)
+	}
+}
+
+// TestACancelledRequestIsNoFailure: a request whose client went away before
+// the answer was ready is not answered 500, and is not logged as an error.
+func TestACancelledRequestIsNoFailure(t *testing.T) {
+	f := newFixture(t)
+	f.fire("DiskFull", "db1", alert.SeverityCritical, nil)
+	var logged bytes.Buffer
+	h := api.NewAlerts(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})), f.alerts)
+	mux := http.NewServeMux()
+	for _, route := range h.Routes() {
+		mux.Handle(route.Pattern, route.Handler)
+	}
+	ctx, cancel := context.WithCancel(access.WithPrincipal(context.Background(), f.ada))
+	cancel()
+	for _, path := range []string{"/api/v1/alerts", "/api/v1/mood"} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, "GET", path, nil))
+		if rec.Code != api.StatusClientClosed {
+			t.Errorf("%s with the client gone = %d %s, want %d", path, rec.Code, rec.Body, api.StatusClientClosed)
+		}
+	}
+	if strings.Contains(logged.String(), "level=ERROR") || strings.Contains(logged.String(), "level=WARN") {
+		t.Errorf("a request whose client went away was logged as a fault:\n%s", logged.String())
 	}
 }

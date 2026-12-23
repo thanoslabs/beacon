@@ -10,7 +10,7 @@ test("a silence is created with a preview of what it matches, keeps Beacon quiet
 
   await signIn(page, "grace");
   await openMenu(page);
-  await page.getByRole("link", { name: "Silences" }).click();
+  await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Silences", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Silences" })).toBeVisible();
   await expectAccessible(page);
   await page.getByRole("link", { name: "New silence" }).click();

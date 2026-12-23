@@ -24,6 +24,7 @@
   --ok-bg: #def3e6;
   --quiet: #5236a8;
   --quiet-bg: #ebe6fa;
+  --flame: #b54c14;
   --shadow: 0 1px 2px rgb(16 24 40 / 8%);
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
@@ -55,6 +56,7 @@
     --ok-bg: #0f2e1c;
     --quiet: #c4b5ff;
     --quiet-bg: #261e47;
+    --flame: #ff9a3c;
     --shadow: 0 1px 2px rgb(0 0 0 / 40%);
   }
 }
@@ -81,6 +83,7 @@
   --ok-bg: #0f2e1c;
   --quiet: #c4b5ff;
   --quiet-bg: #261e47;
+  --flame: #ff9a3c;
   --shadow: 0 1px 2px rgb(0 0 0 / 40%);
 }
 
@@ -416,9 +419,16 @@ code,
   text-decoration: none;
 }
 
-.brand img {
-  width: 24px;
-  height: 24px;
+.brand-icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  color: var(--flame);
+}
+
+/* Grey, like the favicon, while the app cannot see the alerts. */
+.brand-icon[data-mood="unknown"] {
+  color: var(--text-muted);
 }
 
 .menu-button {
@@ -604,9 +614,16 @@ code,
 /* States and severities. Each is a colour and a word, never a colour alone. */
 
 .status-firing,
-.severity-critical {
+.severity-critical,
+.badge-paging {
   color: var(--critical);
   background: var(--critical-bg);
+}
+
+/* An active incident: drawn like a critical alert, with an edge of its own. */
+.badge-paging {
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
 .status-acknowledged,
@@ -1088,4 +1105,208 @@ textarea.input {
 .note-body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* The home page: the fire above the search, dark in either theme. */
+
+.home {
+  --home-bg: #0b0c10;
+  --home-text: #e8e6e3;
+  --home-muted: #a9aeb7;
+  --home-field: #14161c;
+  --home-line: #2c313b;
+  --home-focus: #ffb36b;
+  color-scheme: dark;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  min-height: 100vh;
+  margin: -24px;
+  padding: 24px 16px 48px;
+  background: radial-gradient(ellipse at 50% 32%, #1a130c 0%, var(--home-bg) 62%);
+  color: var(--home-text);
+}
+
+.home :focus-visible {
+  outline-color: var(--home-focus);
+}
+
+.fire {
+  display: block;
+  width: min(100%, 1100px);
+  height: clamp(200px, 40vh, 380px);
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+
+.home-mood {
+  margin: 0;
+  color: var(--home-muted);
+  text-align: center;
+}
+
+.home-mood a {
+  color: var(--home-focus);
+}
+
+.search {
+  width: min(100%, 580px);
+}
+
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  background: var(--home-field);
+  border: 1px solid var(--home-line);
+  border-radius: 14px;
+  box-shadow: 0 10px 40px rgb(255 120 30 / 8%);
+  color: var(--home-muted);
+}
+
+.search-field:focus-within {
+  border-color: var(--home-focus);
+}
+
+.search-icon {
+  flex: none;
+}
+
+.search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--home-text);
+  font: inherit;
+  font-size: 1.05rem;
+}
+
+.search-input::placeholder {
+  color: var(--home-muted);
+  opacity: 1;
+}
+
+.search-input:focus-visible {
+  outline: none;
+}
+
+.search-shortcut {
+  flex: none;
+  padding: 2px 6px;
+  border: 1px solid var(--home-line);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--home-muted);
+}
+
+.search-panel {
+  margin-top: 6px;
+  max-height: min(55vh, 520px);
+  overflow-y: auto;
+  background: var(--home-field);
+  border: 1px solid var(--home-line);
+  border-radius: 12px;
+  text-align: left;
+}
+
+.search-panel[hidden],
+.search-results[hidden] {
+  display: none;
+}
+
+.search-results,
+.search-group {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.search-group {
+  padding: 4px 0;
+}
+
+.search-group + .search-group {
+  border-top: 1px solid var(--home-line);
+}
+
+.search-group-name {
+  padding: 6px 14px 2px;
+  color: var(--home-muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.search-option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+
+.search-option[aria-selected="true"] {
+  background: #232733;
+  box-shadow: inset 3px 0 0 #ff9a3c;
+}
+
+.search-option-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.search-option-detail {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--home-muted);
+  font-size: 0.875rem;
+}
+
+.search-note {
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--home-muted);
+}
+
+.chips ul {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chip {
+  display: inline-block;
+  padding: 5px 12px;
+  border: 1px solid var(--home-line);
+  border-radius: 999px;
+  background: #171a21;
+  color: var(--home-text);
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+
+.chip:hover {
+  border-color: #ff9a3c;
+  color: var(--home-text);
+}
+
+@media (max-width: 860px) {
+  .home {
+    margin: -16px -12px;
+    min-height: calc(100vh - 60px);
+  }
 }

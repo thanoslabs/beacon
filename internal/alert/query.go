@@ -24,6 +24,17 @@ type View struct {
 	Source      string
 	Team        string
 	RoutingRule string
+	// Paging says that Beacon is paging someone about the alert and nobody
+	// has responded yet: the alert is firing, and its group's escalation has
+	// run a step and is either waiting for the next one or has run them all.
+	// It is false once someone acknowledges or snoozes the alert, and for an
+	// alert that joined a group whose escalation someone had already
+	// stopped, because nobody is paged for it. It is false too while the
+	// escalation waits for a silence, a maintenance window or an inhibition,
+	// and between a snooze running out and the first step of the new start.
+	// The store knows only what the escalation recorded; the API also asks
+	// the pipeline whether the alert is quiet now (api.Quiet).
+	Paging bool
 }
 
 // Position is where a list of alerts continues: after the alert that began
@@ -44,6 +55,8 @@ type Filter struct {
 	Source  string
 	// GroupID is the group the alerts belong to.
 	GroupID string
+	// Paging, when set, keeps the alerts whose Paging is the same.
+	Paging *bool
 	// After continues a list from where the last one ended.
 	After *Position
 	// Limit bounds the list. It must be positive.
@@ -53,7 +66,25 @@ type Filter struct {
 const viewColumns = `a.id::text, a.source_id::text, a.group_id::text, a.fingerprint, a.status, a.severity,
 	a.labels, a.annotations, a.links, a.started_at, a.last_received_at, a.acknowledged_at, a.snoozed_until, a.resolved_at,
 	COALESCE(a.routing_rule_id::text, ''), COALESCE(a.team_id::text, ''), COALESCE(a.service, ''),
-	s.name, COALESCE(t.name, ''), COALESCE(r.name, '')`
+	s.name, COALESCE(t.name, ''), COALESCE(r.name, ''), ` + pagingColumn
+
+// pagingColumn is View.Paging, as far as Postgres can tell. An
+// escalation's row exists once its first step has run
+// (Pipeline.startEscalation), and its status is active while it waits for
+// the next step and exhausted once every step ran with nobody responding;
+// it is acknowledged when no alert of the group was firing. An active
+// escalation is not paging before the first step of a new start
+// (step_index -1, after a snooze ran out), nor while it waits for a
+// silence, a maintenance window or an inhibition (silence_id, waiting_for).
+//
+// Whether a silence, a window or an inhibition keeps the alert quiet before
+// the escalation's next step finds out is asked by the API of the pipeline
+// (api.Quiet): what matches is decided in Go, not here.
+const pagingColumn = `(a.status = 'firing' AND ` + pagingEscalation + `)`
+
+const pagingEscalation = `EXISTS (SELECT 1 FROM escalations e
+	WHERE e.alert_group_id = a.group_id AND e.silence_id IS NULL AND e.waiting_for = '{}'
+		AND (e.status = 'exhausted' OR (e.status = 'active' AND e.step_index >= 0)))`
 
 const viewFrom = ` FROM alerts a JOIN sources s ON s.id = a.source_id
 	LEFT JOIN teams t ON t.id = a.team_id LEFT JOIN routing_rules r ON r.id = a.routing_rule_id`
@@ -63,7 +94,7 @@ func scanView(row pgx.CollectableRow) (View, error) {
 	a := &v.Alert
 	err := row.Scan(&a.ID, &a.SourceID, &a.GroupID, &a.Fingerprint, &a.Status, &a.Severity,
 		&a.Labels, &a.Annotations, &a.Links, &a.StartedAt, &a.LastReceivedAt, &a.AcknowledgedAt, &a.SnoozedUntil, &a.ResolvedAt,
-		&a.RoutingRuleID, &a.TeamID, &a.Service, &v.Source, &v.Team, &v.RoutingRule)
+		&a.RoutingRuleID, &a.TeamID, &a.Service, &v.Source, &v.Team, &v.RoutingRule, &v.Paging)
 	return v, err
 }
 
@@ -72,6 +103,24 @@ func scanView(row pgx.CollectableRow) (View, error) {
 // order is total, so After continues a list without a gap or a repeat even
 // while alerts arrive.
 func (s *Store) List(ctx context.Context, f Filter) ([]View, error) {
+	query, args := listQuery(f)
+	rows, err := s.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list alerts: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, scanView)
+	if notUUID(err) {
+		// An identifier that is not one matches nothing.
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list alerts: %w", err)
+	}
+	return out, nil
+}
+
+// listQuery is the statement of List and its arguments.
+func listQuery(f Filter) (string, []any) {
 	var (
 		where []string
 		args  []any
@@ -98,6 +147,15 @@ func (s *Store) List(ctx context.Context, f Filter) ([]View, error) {
 	if f.GroupID != "" {
 		where = append(where, "a.group_id = "+arg(f.GroupID)+"::uuid")
 	}
+	switch {
+	case f.Paging == nil:
+	case *f.Paging:
+		// The status as a literal of its own, so that the index of open
+		// alerts serves the list (TestPagingUsesTheIndexOfOpenAlerts).
+		where = append(where, "a.status = 'firing'", pagingEscalation)
+	default:
+		where = append(where, "NOT "+pagingColumn)
+	}
 	if f.After != nil {
 		where = append(where, "(a.started_at, a.id) < ("+arg(f.After.StartedAt)+", "+arg(f.After.ID)+"::uuid)")
 	}
@@ -106,19 +164,7 @@ func (s *Store) List(ctx context.Context, f Filter) ([]View, error) {
 		query += " WHERE " + strings.Join(where, " AND ")
 	}
 	query += " ORDER BY a.started_at DESC, a.id DESC LIMIT " + arg(f.Limit)
-	rows, err := s.db.Query(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list alerts: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, scanView)
-	if notUUID(err) {
-		// An identifier that is not one matches nothing.
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("list alerts: %w", err)
-	}
-	return out, nil
+	return query, args
 }
 
 // View returns one alert with the names of what it refers to. An identifier

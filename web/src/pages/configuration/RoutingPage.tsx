@@ -1,6 +1,6 @@
 import { Link } from "react-router";
-import { Empty } from "../../app/ui";
-import { useRouting, type Routing } from "./queries";
+import { Empty, ErrorNotice, Loading } from "../../app/ui";
+import { useInhibitionRules, useRouting, type InhibitionRule, type Routing } from "./queries";
 import { ConfigurationPage, Pairs } from "./Shell";
 
 type Rule = Routing["rules"][number];
@@ -8,11 +8,16 @@ type Rule = Routing["rules"][number];
 /** How an alert finds its team and its escalation policy. */
 export function RoutingPage() {
   const routing = useRouting();
+  // A link to an inhibition rule waits for them too: they come apart.
+  const inhibitions = useInhibitionRules();
   return (
-    <ConfigurationPage title="Routing" query={routing}>
+    <ConfigurationPage title="Routing" query={routing} ready={!inhibitions.isPending}>
       {(data) =>
         data === null ? (
-          <Empty title="No routing">The configuration files have no routing block: alerts are stored, and nobody is notified.</Empty>
+          <>
+            <Empty title="No routing">The configuration files have no routing block: alerts are stored, and nobody is notified.</Empty>
+            <InhibitionRules />
+          </>
         ) : (
           <>
             <p className="muted">
@@ -41,6 +46,7 @@ export function RoutingPage() {
                 </dl>
               </div>
             </section>
+            <InhibitionRules />
           </>
         )
       }
@@ -90,5 +96,51 @@ function RuleCard({ rule, position }: { rule: Rule; position: number }) {
         </dl>
       </section>
     </li>
+  );
+}
+
+/** The inhibition rules: which open alerts hold back which. */
+function InhibitionRules() {
+  const rules = useInhibitionRules();
+  return (
+    <section className="stack-small" aria-labelledby="inhibition-rules">
+      <h2 id="inhibition-rules">Inhibition rules</h2>
+      {rules.data === undefined && rules.isPending && <Loading />}
+      {rules.data === undefined && rules.isError && <ErrorNotice error={rules.error} onRetry={() => void rules.refetch()} />}
+      {rules.data !== undefined &&
+        (rules.data.inhibition_rules.length === 0 ? (
+          <p className="muted">The configuration files define none: no alert holds back another.</p>
+        ) : (
+          <>
+            <p className="muted">While an open alert meets a rule&apos;s source, the alerts that meet its target and share its labels are held back: nobody is paged for them.</p>
+            {rules.data.inhibition_rules.map((rule) => (
+              <InhibitionCard key={rule.name} rule={rule} />
+            ))}
+          </>
+        ))}
+    </section>
+  );
+}
+
+function InhibitionCard({ rule }: { rule: InhibitionRule }) {
+  const id = `inhibition-${rule.name}`;
+  return (
+    <section className="card" aria-labelledby={id}>
+      <div className="card-body stack-small">
+        <h3 id={id}>{rule.name}</h3>
+        <dl className="facts">
+          <dt>Source</dt>
+          <dd>
+            <Pairs pairs={rule.source.match} /> <Pairs pairs={rule.source.match_re} operator="=~" />
+          </dd>
+          <dt>Holds back</dt>
+          <dd>
+            <Pairs pairs={rule.target.match} /> <Pairs pairs={rule.target.match_re} operator="=~" />
+          </dd>
+          <dt>Sharing</dt>
+          <dd>{rule.equal.length === 0 ? <span className="muted">Nothing: any alert that meets the target</span> : rule.equal.map((label) => <code key={label} className="matcher">{label}</code>)}</dd>
+        </dl>
+      </div>
+    </section>
   );
 }

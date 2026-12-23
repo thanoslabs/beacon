@@ -1,12 +1,13 @@
 import { Link, useSearchParams } from "react-router";
 import { Empty, ErrorNotice, Loading, PageHead, RelativeTime, useTitle } from "../../app/ui";
 import { AlertActions } from "./AlertActions";
-import { InhibitedBadge, MaintenanceBadge, SeverityBadge, StatusBadge } from "./Badges";
+import { InhibitedBadge, MaintenanceBadge, PagingBadge, SeverityBadge, StatusBadge } from "./Badges";
 import { useAlerts, useTeams, type AlertFilters, type SeverityFilter, type StatusFilter } from "./queries";
 import { alertSummary, alertTitle, type Alert } from "./text";
 
 const statuses: { value: StatusFilter; label: string }[] = [
   { value: "open", label: "Open (not resolved)" },
+  { value: "paging", label: "Paging (active incident)" },
   { value: "firing", label: "Firing" },
   { value: "acknowledged", label: "Acknowledged" },
   { value: "snoozed", label: "Snoozed" },
@@ -109,7 +110,7 @@ export function AlertList() {
           This list could not be refreshed and may be out of date. Beacon keeps trying.
         </p>
       )}
-      {alerts.data !== undefined && shown.length === 0 && (
+      {alerts.data !== undefined && shown.length === 0 && !alerts.hasNextPage && (
         <Empty title={filtered ? "No alerts match these filters" : "No open alerts"}>
           {filtered ? "Change the filters to see others." : "Nothing is firing, acknowledged or snoozed. New alerts appear here by themselves."}
         </Empty>
@@ -123,6 +124,12 @@ export function AlertList() {
       )}
       {alerts.hasNextPage && (
         <div className="row">
+          {shown.length === 0 && (
+            // A page can be empty while the list goes on: the filter on
+            // paging leaves quiet alerts out after the API reads them, and
+            // one request reads a bounded number.
+            <p className="hint">Still looking through older alerts.</p>
+          )}
           <button type="button" className="button" disabled={alerts.isFetchingNextPage} onClick={() => void alerts.fetchNextPage()}>
             {alerts.isFetchingNextPage ? "Loading…" : "Show older alerts"}
           </button>
@@ -144,6 +151,7 @@ function AlertRow({ alert }: { alert: Alert }) {
         {summary !== undefined && <p className="alert-row-summary">{summary}</p>}
         <p className="row muted alert-row-meta">
           <StatusBadge status={alert.status} />
+          <PagingBadge alert={alert} />
           <SeverityBadge severity={alert.severity} />
           <MaintenanceBadge alert={alert} />
           <InhibitedBadge alert={alert} />

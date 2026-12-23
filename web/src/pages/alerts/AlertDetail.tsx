@@ -4,7 +4,7 @@ import { ApiError } from "../../api/client";
 import { useIsAdmin } from "../../app/session";
 import { ErrorNotice, Loading, PageHead, RelativeTime, Time, useTitle } from "../../app/ui";
 import { AlertActions } from "./AlertActions";
-import { InhibitedBadge, MaintenanceBadge, SeverityBadge, StatusBadge } from "./Badges";
+import { InhibitedBadge, MaintenanceBadge, PagingBadge, SeverityBadge, StatusBadge } from "./Badges";
 import { NotesSection, PurgeNote } from "./Notes";
 import { useAlert, useAlertGroup, useNotes, useTimeline } from "./queries";
 import { alertSummary, alertTitle, linkName, safeHref, type Alert } from "./text";
@@ -49,6 +49,7 @@ function Detail({ alert, stale }: { alert: Alert; stale: boolean }) {
       <PageHead title={alertTitle(alert)}>
         <StatusBadge status={alert.status} />
         <SeverityBadge severity={alert.severity} />
+        <PagingBadge alert={alert} />
         <MaintenanceBadge alert={alert} />
         <InhibitedBadge alert={alert} />
       </PageHead>

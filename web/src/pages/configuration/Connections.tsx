@@ -1,6 +1,6 @@
 import { ErrorNotice, Loading, PageHead, Provisioned, useTitle } from "../../app/ui";
 import { useIntegrations, useSources, type Integration, type Source } from "./queries";
-import { Pairs } from "./Shell";
+import { Pairs, useScrollToHash } from "./Shell";
 
 const sourceTypes: Record<Source["type"], string> = { alertmanager: "Alertmanager", grafana: "Grafana alerting", webhook: "Generic webhook", heartbeat: "Heartbeat" };
 const integrationTypes: Record<Integration["type"], string> = { slack: "Slack", discord: "Discord", email: "Email", webhook: "Outbound webhook" };
@@ -13,6 +13,8 @@ export function Connections() {
   useTitle("Sources and integrations");
   const sources = useSources();
   const integrations = useIntegrations();
+  // A link from the search names #sources or #integrations, or one of them.
+  useScrollToHash(!sources.isPending && !integrations.isPending);
   return (
     <div className="page">
       <PageHead title="Sources and integrations" />
@@ -24,7 +26,7 @@ export function Connections() {
         {sources.isError && <ErrorNotice error={sources.error} onRetry={() => void sources.refetch()} />}
         {sources.data?.sources.length === 0 && <p className="muted">The configuration files define no source, so Beacon receives no alerts.</p>}
         {sources.data?.sources.map((source) => (
-          <div key={source.name} className="card">
+          <div key={source.name} id={`source-${source.name}`} className="card">
             <dl className="card-body facts">
               <dt>Name</dt>
               <dd>
@@ -65,7 +67,7 @@ export function Connections() {
         {integrations.isError && <ErrorNotice error={integrations.error} onRetry={() => void integrations.refetch()} />}
         {integrations.data?.integrations.length === 0 && <p className="muted">The configuration files define no integration, so Beacon notifies nobody.</p>}
         {integrations.data?.integrations.map((integration) => (
-          <div key={integration.name} className="card">
+          <div key={integration.name} id={`integration-${integration.name}`} className="card">
             <dl className="card-body facts">
               <dt>Name</dt>
               <dd>

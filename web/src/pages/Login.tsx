@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type SyntheticEvent } from "react";
 import { api, unwrap } from "../api/client";
+import { BeaconIcon } from "../app/beacon/BeaconIcon";
 import { meKey, rememberReturnTo } from "../app/session";
 import { ErrorNotice, Loading, useTitle } from "../app/ui";
 
@@ -20,7 +21,7 @@ export function Login({ sessionEnded }: { sessionEnded: boolean }) {
       <div className="card">
         <div className="card-body stack">
           <p className="brand">
-            <img src="/favicon.svg" alt="" />
+            <BeaconIcon className="brand-icon" />
             Beacon
           </p>
           <h1>Sign in</h1>

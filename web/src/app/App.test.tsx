@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { api, unwrap } from "../api/client";
@@ -67,13 +67,56 @@ describe("a stranger", () => {
 });
 
 describe("someone who is signed in", () => {
-  it("lands on the alerts", async () => {
-    fakeApi({ "GET /api/v1/me": grace, "GET /api/v1/alerts": { alerts: [] }, "GET /api/v1/teams": { teams: [] } });
+  it("lands on the home page, and the alerts are a link away", async () => {
+    fakeApi({ "GET /api/v1/me": grace, "GET /api/v1/mood": { mood: "asleep" }, "GET /api/v1/alerts": { alerts: [] }, "GET /api/v1/teams": { teams: [] } });
+    const user = userEvent.setup();
     renderApp(<App />);
 
+    expect(await screen.findByRole("combobox", { name: "Search Beacon" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Beacon" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Home" })).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByText("All quiet: no alert is open.")).toBeInTheDocument();
+
+    await user.click(within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Alerts" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Alerts" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Alerts" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Home" })).not.toHaveAttribute("aria-current");
     expect(await screen.findByText("No open alerts")).toBeInTheDocument();
+  });
+
+  it("goes to the search from any page with the shortcut", async () => {
+    fakeApi({ "GET /api/v1/me": grace, "GET /api/v1/alerts": { alerts: [] }, "GET /api/v1/teams": { teams: [] } });
+    const user = userEvent.setup();
+    renderApp(<App />, { at: "/alerts" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Alerts" })).toBeInTheDocument();
+
+    await user.keyboard("{Control>}k{/Control}");
+    const box = await screen.findByRole("combobox", { name: "Search Beacon" });
+    await waitFor(() => expect(box).toHaveFocus());
+    await user.keyboard("{Meta>}k{/Meta}");
+    expect(box).toHaveFocus();
+    // In the box itself the shortcut is still Beacon's: the browser does
+    // not take it to its own search.
+    expect(fireEvent.keyDown(box, { code: "KeyK", key: "k", ctrlKey: true })).toBe(false);
+    expect(box).toHaveFocus();
+  });
+
+  it("leaves the shortcut to a field that someone types in", async () => {
+    fakeApi({ "GET /api/v1/me": grace, "GET /api/v1/alerts": { alerts: [] }, "GET /api/v1/teams": { teams: [] } });
+    const user = userEvent.setup();
+    renderApp(<App />, { at: "/alerts" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Alerts" })).toBeInTheDocument();
+    const note = document.createElement("textarea");
+    note.setAttribute("aria-label", "A note");
+    document.body.append(note);
+    try {
+      await user.click(note);
+      await user.keyboard("{Control>}k{/Control}");
+      expect(note).toHaveFocus();
+      expect(screen.getByRole("heading", { level: 1, name: "Alerts" })).toBeInTheDocument();
+      expect(screen.queryByRole("combobox", { name: "Search Beacon" })).not.toBeInTheDocument();
+    } finally {
+      note.remove();
+    }
   });
 
   it("sees who they are on the account page, inside the frame", async () => {

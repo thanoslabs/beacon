@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { Navigate, Route, Routes } from "react-router";
+import { Route, Routes } from "react-router";
 import { setSessionEndedHandler } from "../api/client";
 import { Account } from "../pages/account/Account";
 import { Tokens } from "../pages/account/Tokens";
@@ -17,13 +17,14 @@ import { MaintenanceList } from "../pages/maintenance/MaintenanceList";
 import { NewMaintenance } from "../pages/maintenance/NewMaintenance";
 import { NewSilence } from "../pages/silences/NewSilence";
 import { SilenceList } from "../pages/silences/SilenceList";
+import { Home } from "../pages/home/Home";
 import { NotFound } from "../pages/NotFound";
 import { Layout } from "./Layout";
 import { SessionProvider, forgetSession, useMeQuery } from "./session";
 import { ErrorNotice, Loading } from "./ui";
 
 /** The first page a signed-in person sees. */
-export const homePath = "/alerts";
+export const homePath = "/";
 
 /**
  * The app: the sign-in page for a stranger, the pages for whoever is signed
@@ -64,7 +65,7 @@ export function App() {
     <SessionProvider value={me.data}>
       <Routes>
         <Route element={<Layout />}>
-          <Route index element={<Navigate to={homePath} replace />} />
+          <Route index element={<Home />} />
           <Route path="alerts" element={<AlertList />} />
           <Route path="alerts/:id" element={<AlertDetail />} />
           <Route path="on-call" element={<OnCall />} />

@@ -36,6 +36,7 @@ tags:
   - {name: schedules, description: "On-call schedules, who is on call, and overrides"}
   - {name: configuration, description: "What the configuration files define, for reading"}
   - {name: access, description: "Sign-in, the signed-in user, chat accounts and API tokens"}
+  - {name: search, description: "One search over alerts, notes, people and what the configuration defines"}
   - {name: machines, description: "Routes that other systems call: sources, chat services, probes"}
 
 paths:
@@ -306,6 +307,7 @@ paths:
         - {name: service, in: query, schema: {type: string}}
         - {name: source, in: query, description: The name of a source, schema: {type: string}}
         - {name: group, in: query, description: The identifier of an alert group, schema: {type: string, format: uuid}}
+        - {name: paging, in: query, description: "true for the alerts that Beacon is paging someone about with nobody responding yet (paging), false for the others. One request reads a bounded number of alerts; when that is not enough the page is shorter than limit, possibly empty, with next_cursor where the list goes on", schema: {type: boolean}}
         - {$ref: "#/components/parameters/limit"}
         - {$ref: "#/components/parameters/cursor"}
       responses:
@@ -372,6 +374,20 @@ paths:
       parameters: [{$ref: "#/components/parameters/id"}]
       responses:
         "200": {description: The group, content: {application/json: {schema: {$ref: "#/components/schemas/AlertGroup"}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/mood:
+    get:
+      tags: [alerts]
+      summary: "How Beacon feels about the alerts: the face of the web interface"
+      description: >-
+        asleep when no alert is open; alarmed while an alert is paging (Beacon is paging someone about it and nobody
+        has responded yet); calm otherwise. It is what GET /api/v1/alerts answers with status=open and paging=true,
+        in one request.
+      x-beacon-access: member
+      responses:
+        "200":
+          description: The mood
+          content: {application/json: {schema: {type: object, additionalProperties: false, required: [mood], properties: {mood: {$ref: "#/components/schemas/Mood"}}}}}
         default: {$ref: "#/components/responses/Error"}
   /api/v1/alert-groups/{id}/acknowledge:
     post:
@@ -530,6 +546,25 @@ paths:
       responses:
         "200": {description: The routing block, content: {application/json: {schema: {$ref: "#/components/schemas/Routing"}}}}
         default: {$ref: "#/components/responses/Error"}
+  /api/v1/inhibition-rules:
+    get:
+      tags: [configuration]
+      summary: "List the inhibition rules: which open alerts hold back which"
+      x-beacon-access: member
+      responses:
+        "200":
+          description: The inhibition rules of the configuration
+          content: {application/json: {schema: {type: object, additionalProperties: false, required: [inhibition_rules], properties: {inhibition_rules: {type: array, items: {$ref: "#/components/schemas/InhibitionRule"}}}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/inhibition-rules/{name}:
+    get:
+      tags: [configuration]
+      summary: Read one inhibition rule
+      x-beacon-access: member
+      parameters: [{$ref: "#/components/parameters/name"}]
+      responses:
+        "200": {description: The inhibition rule, content: {application/json: {schema: {$ref: "#/components/schemas/InhibitionRule"}}}}
+        default: {$ref: "#/components/responses/Error"}
   /api/v1/teams:
     get:
       tags: [configuration]
@@ -572,6 +607,36 @@ paths:
         "200":
           description: A page of users
           content: {application/json: {schema: {type: object, additionalProperties: false, required: [users], properties: {users: {type: array, items: {$ref: "#/components/schemas/User"}}, next_cursor: {type: string}}}}}
+        default: {$ref: "#/components/responses/Error"}
+  /api/v1/search:
+    get:
+      tags: [search]
+      summary: "Find alerts, notes, people and what the configuration defines"
+      description: >-
+        Finds, in any case, the text of q anywhere in: the labels, annotations and source of alerts; the text of
+        notes that are not deleted; the names and addresses of users who are not disabled; and the names of teams,
+        schedules, escalation policies, routing rules, maintenance windows (and their reasons and matchers),
+        inhibition rules, sources and integrations. It answers only what other routes answer a member, the same to
+        an admin, and never a credential. At most limit results of each kind are answered, in the order of the
+        kinds; alerts and notes newest first, the others best match first. The reads are bounded in time: a kind
+        that could not be read in time is left out, and complete is false. A request without q, with more than 200
+        characters, or with the character NUL is refused with 400.
+      x-beacon-access: member
+      parameters:
+        - {name: q, in: query, required: true, description: "What to find: 1 to 200 characters, without the character NUL. Spaces around it are ignored.", schema: {type: string, minLength: 1, maxLength: 200}}
+        - {name: limit, in: query, description: "The most results of each kind: 1 to 20, 5 when absent", schema: {type: integer, minimum: 1, maximum: 20}}
+      responses:
+        "200":
+          description: What was found
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [results, complete]
+                properties:
+                  results: {type: array, items: {$ref: "#/components/schemas/SearchResult"}}
+                  complete: {type: boolean, description: "False when a kind could not be searched in time and is left out"}
         default: {$ref: "#/components/responses/Error"}
 
   /api/v1/silences:
@@ -951,6 +1016,40 @@ components:
     AlertStatus: {type: string, enum: [firing, acknowledged, snoozed, resolved]}
     Action: {type: string, enum: [acknowledge, snooze, resolve]}
     Labels: {type: object, additionalProperties: {type: string}}
+    InhibitionRule:
+      type: object
+      additionalProperties: false
+      required: [name, source, target, equal, provisioned]
+      properties:
+        name: {type: string}
+        source: {$ref: "#/components/schemas/LabelMatchers"}
+        target: {$ref: "#/components/schemas/LabelMatchers"}
+        equal: {type: array, description: "The labels whose values the source and the target must share", items: {type: string}}
+        provisioned: {type: boolean}
+    LabelMatchers:
+      type: object
+      additionalProperties: false
+      required: [match, match_re]
+      description: "Conditions that an alert's labels must all meet: an exact value, or a regular expression anchored at both ends"
+      properties:
+        match: {$ref: "#/components/schemas/Labels"}
+        match_re: {$ref: "#/components/schemas/Labels"}
+    Mood:
+      type: string
+      enum: [asleep, calm, alarmed]
+      description: "asleep when no alert is open; alarmed while an alert is paging; calm otherwise"
+    SearchResult:
+      type: object
+      additionalProperties: false
+      required: [kind, id, title, detail, alert_id, status, team]
+      properties:
+        kind: {type: string, enum: [alert, note, user, team, schedule, escalation_policy, routing_rule, maintenance_window, inhibition_rule, source, integration]}
+        id: {type: string, description: "The identifier of an alert, a note, a user or a maintenance window created through the API; the name of anything the configuration defines"}
+        title: {type: string}
+        detail: {type: string, nullable: true}
+        alert_id: {type: string, nullable: true, description: "The alert whose page shows the result: the alert itself, or the alert a note is on"}
+        status: {type: string, enum: [firing, acknowledged, snoozed, resolved], nullable: true, description: "The state of an alert"}
+        team: {type: string, nullable: true, description: "The team that routing gave an alert, the team of a schedule or a routing rule, or the first team of a user by name; null for every other kind and when there is none"}
     Me:
       type: object
       additionalProperties: false
@@ -1020,7 +1119,7 @@ components:
     Alert:
       type: object
       additionalProperties: false
-      required: [id, group_id, source, fingerprint, status, severity, labels, annotations, links, team, service, routing_rule, started_at, last_received_at, acknowledged_at, snoozed_until, resolved_at, actions, maintenance, inhibited_by]
+      required: [id, group_id, source, fingerprint, status, severity, labels, annotations, links, team, service, routing_rule, started_at, last_received_at, acknowledged_at, snoozed_until, resolved_at, actions, maintenance, inhibited_by, paging]
       properties:
         id: {type: string}
         group_id: {type: string}
@@ -1061,6 +1160,9 @@ components:
             alert_id: {type: string, description: The identifier of the alert that inhibits it}
             alertname: {type: string, nullable: true, description: "Its alertname label, or null"}
             rule: {type: string, description: The name of the inhibition rule}
+        paging:
+          type: boolean
+          description: "Whether Beacon is paging someone about the alert and nobody has responded yet: the alert is firing, and its group's escalation has run a step and is waiting for the next or has run them all. False once someone acknowledges or snoozes it, for an alert that joined a group whose escalation someone had already stopped, while a silence, a maintenance window or an inhibition keeps it quiet (its next step would wait), and between a snooze running out and the first step of the new start."
     AlertGroup:
       type: object
       additionalProperties: false
