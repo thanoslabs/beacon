@@ -11,6 +11,11 @@ Beacon is an open-source alerting and on-call platform. It takes alerts from Pro
 
 It receives alerts from [Alertmanager](docs/alertmanager.md), [Grafana alerting](docs/grafana.md) or a [JSON webhook](docs/webhook.md), [routes and groups](docs/configuration.md#how-an-alert-is-routed) them by label, and [escalates](docs/escalation.md) each group through a policy: the person [on call](docs/schedules.md), then the team, then a channel, in [Slack](docs/slack.md), [Discord](docs/discord.md), [email](docs/email.md) or an [outbound webhook](docs/outbound-webhook.md), until someone acknowledges. People respond from chat or from the [web interface](docs/web.md), which is in the binary.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/web/home-calm-dark.png">
+  <img alt="The home page of Beacon's web interface: a campfire drawn in particles, with a smiling face because alerts are open and nobody is waiting to be paged, above a search box and shortcuts to the alerts, who is on call, silences and the configuration" src="docs/images/web/home-calm-light.png">
+</picture>
+
 ## Quickstart
 
 With Docker, from a clone of this repository:
