@@ -19,8 +19,13 @@ export function SearchBox({ inputRef }: { inputRef?: Ref<HTMLInputElement> }) {
   const [active, setActive] = useState(0);
   const [closed, setClosed] = useState(false);
   // The text in the box when an Enter was pressed before its results
-  // came: the first of them opens once they do, unless the text changed.
+  // came: the first of them opens once they do. The Enter is forgotten as
+  // soon as any answer for the text comes, even one with nothing in it, and
+  // when the search fails, the text changes or the box loses the focus, so
+  // that nothing is opened later by surprise.
   const [enterFor, setEnterFor] = useState<string | null>(null);
+  // The result that a remembered Enter opens.
+  const [chosen, setChosen] = useState<SearchResult | null>(null);
   const settled = useSettled(text);
   const search = useSearch(settled);
 
@@ -43,14 +48,19 @@ export function SearchBox({ inputRef }: { inputRef?: Ref<HTMLInputElement> }) {
     }
   }
 
-  // A failed search forgets the Enter: nothing is opened later by surprise.
-  const waiting = enterFor !== null && enterFor === text.trim() && !search.isError;
-  const first = waiting && fresh ? shown[0] : undefined;
-  useEffect(() => {
+  if (enterFor !== null && (fresh || search.isError || enterFor !== text.trim())) {
+    // Settled while rendering, so that the Enter is used at most once.
+    setEnterFor(null);
+    const first = fresh && !search.isError && enterFor === text.trim() ? shown[0] : undefined;
     if (first !== undefined) {
-      void navigate(pathOf(first));
+      setChosen(first);
     }
-  }, [first, navigate]);
+  }
+  useEffect(() => {
+    if (chosen !== null) {
+      void navigate(pathOf(chosen));
+    }
+  }, [chosen, navigate]);
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     switch (event.key) {
@@ -141,6 +151,7 @@ export function SearchBox({ inputRef }: { inputRef?: Ref<HTMLInputElement> }) {
             setClosed(false);
           }}
           onKeyDown={onKeyDown}
+          onBlur={() => setEnterFor(null)}
           maxLength={200}
           {...{ [searchBoxAttribute]: "" }}
         />

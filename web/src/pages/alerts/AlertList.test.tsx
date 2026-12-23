@@ -72,6 +72,25 @@ describe("the list of alerts", () => {
     expect(within(row("DiskFull")).queryByText("Paging")).not.toBeInTheDocument();
   });
 
+  it("does not say that nothing matches while the paging list goes on past an empty page", async () => {
+    fakeApi({
+      "GET /api/v1/teams": teams,
+      "GET /api/v1/alerts": (request: Request) =>
+        new URL(request.url).searchParams.get("cursor") === "next-1"
+          ? { alerts: [alertOf({ paging: true, labels: { alertname: "HostDown" } })] }
+          : { alerts: [], next_cursor: "next-1" },
+    });
+    const user = userEvent.setup();
+    renderApp(<AlertList />, { as: grace, at: "/alerts?status=paging" });
+
+    expect(await screen.findByText("Still looking through older alerts.")).toBeInTheDocument();
+    expect(screen.queryByText("No alerts match these filters")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show older alerts" }));
+    expect(await screen.findByRole("link", { name: "HostDown" })).toBeInTheDocument();
+    expect(screen.queryByText("Still looking through older alerts.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No alerts match these filters")).not.toBeInTheDocument();
+  });
+
   it("says that all is quiet when nothing is open", async () => {
     fakeApi({ "GET /api/v1/teams": teams, "GET /api/v1/alerts": { alerts: [] } });
     renderApp(<AlertList />, { as: grace, at: "/alerts" });

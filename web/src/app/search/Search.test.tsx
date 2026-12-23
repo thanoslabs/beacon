@@ -152,6 +152,60 @@ describe("search", () => {
     expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/);
   });
 
+  it.each([
+    ["fails", "failure"],
+    ["finds nothing", "empty"],
+    ["is left", "blur"],
+  ] as const)("forgets an Enter on old results when the search %s, and opens nothing later", async (_, how) => {
+    const storage = { complete: true, results: [result({ kind: "team", id: "storage", title: "Storage" })] };
+    let release: (() => void) | undefined;
+    let later = false;
+    fakeApi({
+      "GET /api/v1/search": (request: Request) => {
+        if (new URL(request.url).searchParams.get("q") === "db1") {
+          return answer;
+        }
+        if (later) {
+          // A later answer for the same text, which has a result.
+          return storage;
+        }
+        return new Promise((resolve) => {
+          release = () =>
+            resolve(how === "failure" ? status(503, { error: "unavailable" }) : how === "empty" ? { complete: true, results: [] } : storage);
+        });
+      },
+    });
+    const user = userEvent.setup();
+    const { queryClient } = renderSearch();
+    const box = screen.getByRole("combobox", { name: "Search Beacon" });
+    await user.type(box, "db1");
+    await screen.findByRole("option", { name: /^DiskFull/ });
+    await user.type(box, "x");
+    await vi.waitFor(() => expect(release).toBeDefined());
+    await user.keyboard("{Enter}");
+    if (how === "blur") {
+      await user.tab();
+    }
+    release?.();
+    if (how === "failure") {
+      expect(await screen.findByText("unavailable")).toBeInTheDocument();
+    } else if (how === "empty") {
+      expect(await screen.findByText("Nothing found for “db1x”.")).toBeInTheDocument();
+    } else {
+      await screen.findByRole("option", { name: /^Storage/, hidden: true });
+    }
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/);
+
+    // The search is asked again and now finds something: the Enter is long
+    // forgotten, so nothing opens.
+    later = true;
+    await queryClient.refetchQueries();
+    if (how !== "blur") {
+      await screen.findByRole("option", { name: /^Storage/ });
+    }
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/);
+  });
+
   it("says nothing was found for the text it searched, while newer text is on its way", async () => {
     let release: (() => void) | undefined;
     fakeApi({

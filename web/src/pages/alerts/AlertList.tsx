@@ -110,7 +110,7 @@ export function AlertList() {
           This list could not be refreshed and may be out of date. Beacon keeps trying.
         </p>
       )}
-      {alerts.data !== undefined && shown.length === 0 && (
+      {alerts.data !== undefined && shown.length === 0 && !alerts.hasNextPage && (
         <Empty title={filtered ? "No alerts match these filters" : "No open alerts"}>
           {filtered ? "Change the filters to see others." : "Nothing is firing, acknowledged or snoozed. New alerts appear here by themselves."}
         </Empty>
@@ -124,6 +124,12 @@ export function AlertList() {
       )}
       {alerts.hasNextPage && (
         <div className="row">
+          {shown.length === 0 && (
+            // A page can be empty while the list goes on: the filter on
+            // paging leaves quiet alerts out after the API reads them, and
+            // one request reads a bounded number.
+            <p className="hint">Still looking through older alerts.</p>
+          )}
           <button type="button" className="button" disabled={alerts.isFetchingNextPage} onClick={() => void alerts.fetchNextPage()}>
             {alerts.isFetchingNextPage ? "Loading…" : "Show older alerts"}
           </button>
