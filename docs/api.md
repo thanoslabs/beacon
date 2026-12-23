@@ -208,7 +208,7 @@ Alerts are told about in groups ([[configuration#Grouping]]), and an action from
 
 ### Mood
 
-`GET /api/v1/mood` answers how Beacon feels about the alerts, which the face of the web interface shows: `{"mood": "asleep"}` when no alert is open, `"alarmed"` while an alert is `paging`, and `"calm"` otherwise. It is what the list answers with `status=open` and with `paging=true`, in one request, for a page that asks every few seconds in every tab. When more alerts are recorded as paging than one request reads, and every one it read is kept quiet, the mood is `"alarmed"`: an alerting tool should rather look alarmed than calm when it cannot tell.
+`GET /api/v1/mood` answers how Beacon feels about the alerts, which the face of the web interface shows: `{"mood": "asleep"}` when no alert is open, `"alarmed"` while an alert is `paging`, and `"calm"` otherwise. It is what the list answers with `status=open` and with `paging=true`, in one request, for a page that asks every few seconds in every tab. One request reads a bounded number of the alerts recorded as paging; when every one it read is kept quiet by a silence, a window or an inhibition, the mood is `"calm"`, so that many quiet alerts never show a false incident. A page beyond those still goes out on its channels and shows in the list.
 
 ### Notes
 
