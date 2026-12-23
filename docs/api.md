@@ -49,7 +49,7 @@ These hold for every route.
 | `413` | The body is larger than the route accepts |
 | `422` | Only from the reload route: the configuration files have problems |
 | `500` | Beacon failed. The answer says `internal error`; the cause is in Beacon's log, under the request's identifier. |
-| `499` | The request ended before its answer was ready, because its client went away or Beacon is stopping. Nobody reads it: it is for the access log, where it is not counted as a failure of Beacon, and it is logged as information, not as an error. |
+| `499` | The request ended before its answer was ready, because its client went away or Beacon is stopping. Nobody reads it: it is for the access log, where it is not counted as a failure of Beacon, and it is logged as information, not as an error. A failure that is not the end of the request is a `500` and an error in the log, even when the client has left meanwhile. |
 
 Every answer carries `X-Request-Id`, which is also on each log record of the request.
 
@@ -136,7 +136,7 @@ All routes of alerts are open to members: seeing alerts and responding to them i
 |---|---|
 | `status` | `firing`, `acknowledged`, `snoozed`, `resolved`, or `open` for everything that is not resolved. Several may be given. |
 | `severity` | `critical`, `warning`, `info`. Several may be given. |
-| `paging` | `true` for the alerts that are `paging`, `false` for the others. `paging=true` is cheap enough to ask every few seconds: it walks the index of open alerts. |
+| `paging` | `true` for the alerts that are `paging`, `false` for the others. `paging=true` is cheap enough to ask every few seconds: it walks the index of open alerts. An alert that a silence, a window or an inhibition keeps quiet is left out after it is read, and one request reads a bounded number of alerts: when that is not enough, the page is shorter than `limit`, possibly empty, and `next_cursor` says where the list goes on. |
 | `team` | The name of a team |
 | `service` | The name of a service |
 | `source` | The name of a source |
@@ -208,7 +208,7 @@ Alerts are told about in groups ([[configuration#Grouping]]), and an action from
 
 ### Mood
 
-`GET /api/v1/mood` answers how Beacon feels about the alerts, which the face of the web interface shows: `{"mood": "asleep"}` when no alert is open, `"alarmed"` while an alert is `paging`, and `"calm"` otherwise. It is what the list answers with `status=open` and with `paging=true`, in one request, for a page that asks every few seconds in every tab.
+`GET /api/v1/mood` answers how Beacon feels about the alerts, which the face of the web interface shows: `{"mood": "asleep"}` when no alert is open, `"alarmed"` while an alert is `paging`, and `"calm"` otherwise. It is what the list answers with `status=open` and with `paging=true`, in one request, for a page that asks every few seconds in every tab. When more alerts are recorded as paging than one request reads, and every one it read is kept quiet, the mood is `"alarmed"`: an alerting tool should rather look alarmed than calm when it cannot tell.
 
 ### Notes
 

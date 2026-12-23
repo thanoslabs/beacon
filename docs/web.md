@@ -60,7 +60,7 @@ Beacon decides the mood (`GET /api/v1/mood` in [[api#Mood]]); the app only shows
 
 The sentence under the fire says the same in words, for whoever cannot see it: the fire is decoration, and the page works without it. Move the pointer through it and the particles make way; click it to stoke it. When the device asks for less motion, it is drawn still. It stops while its tab is hidden or it is scrolled away.
 
-**Cmd+K** on a Mac, iPhone or iPad, and **Ctrl+K** elsewhere, brings you to the search from any page, unless you are typing in a field. It finds alerts, notes, people and what the configuration defines; the arrow keys move through what it found, **Enter** opens one and **Escape** closes the list. A result opens its page scrolled to it. [[search]] says what it looks at and what it never answers.
+**Cmd+K** on a Mac, iPhone or iPad, and **Ctrl+K** elsewhere, brings you to the search from any page, unless you are typing in a field. It finds alerts, notes, people and what the configuration defines; the arrow keys move through what it found, **Enter** opens one (pressed before the results of what you typed have come, it opens the first of them when they do) and **Escape** closes the list. A result opens its page scrolled to it. [[search]] says what it looks at and what it never answers.
 
 ## Alerts
 
