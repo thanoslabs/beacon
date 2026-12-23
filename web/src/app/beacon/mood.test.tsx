@@ -28,6 +28,16 @@ describe("the mood", () => {
     // A first question that never comes back does not keep looking for ever.
     expect(moodOf({ ...fresh, data: undefined, answeredAt: 0, askedSince: 0, now: staleAfter() + 1 })).toEqual({ mood: "unknown", loading: false });
   });
+
+  it("judges an answer by the pace it was asked at, so a tab that comes back to view does not flash unknown", () => {
+    // Asked while the tab was hidden, at a sixth of the pace, and as old as
+    // a hidden tab's answer can be; the tab is in view again.
+    const hidden = pollInterval * 6;
+    const old = { ...fresh, data: "calm" as const, now: fresh.answeredAt + staleAfter() + 1 };
+    expect(moodOf({ ...old, pace: hidden })).toEqual({ mood: "calm", loading: false });
+    expect(moodOf({ ...old, pace: pollInterval })).toEqual({ mood: "unknown", loading: false });
+    expect(moodOf({ ...old, pace: hidden, now: fresh.answeredAt + staleAfter(hidden) + 1 })).toEqual({ mood: "unknown", loading: false });
+  });
 });
 
 function face() {
@@ -117,6 +127,32 @@ describe("the home page", () => {
     await act(() => vi.advanceTimersByTimeAsync(staleAfter() + 2 * pollInterval));
     expect(await screen.findByText(unreachable)).toBeInTheDocument();
     expect(face()).toBe("unknown");
+  });
+
+  it("does not flash unknown when a hidden tab comes back to view before its next answer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    try {
+      const beacon = fakeApi({ "GET /api/v1/mood": { mood: "calm" } });
+      renderApp(<Home />, { as: grace });
+      expect(await screen.findByText("Alerts are open, and nobody is waiting to be paged.")).toBeInTheDocument();
+
+      // The hidden tab asks seldom; its last answer grows older than a tab
+      // in view would allow, and the question it asks on return is slow.
+      beacon.on({ "GET /api/v1/mood": () => new Promise(() => undefined) });
+      // Older than three questions in view (staleAfter in view), younger
+      // than three hidden ones.
+      await act(() => vi.advanceTimersByTimeAsync(4 * pollInterval));
+      visibility.mockReturnValue("visible");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await vi.advanceTimersByTimeAsync(pollInterval);
+      });
+      expect(face()).toBe("calm");
+      expect(screen.queryByText(unreachable)).not.toBeInTheDocument();
+    } finally {
+      visibility.mockRestore();
+    }
   });
 
   it("works without the fire: the canvas is decoration, and the page says the mood in words", async () => {

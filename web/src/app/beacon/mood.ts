@@ -32,18 +32,29 @@ const interval = () => (document.visibilityState === "hidden" ? pollInterval * 6
 /**
  * How old the last answer may be before the mood is unknown: a few missed
  * questions, at the pace of the tab. A question that hangs ends no other
- * way.
+ * way. pace is the interval that was in force when the last answer was
+ * asked for: an answer that a hidden tab had is judged by the slower pace it
+ * was asked at, so a tab that comes back to view does not show unknown in
+ * the moment before its next answer.
  */
-export const staleAfter = () => interval() * 3;
+export const staleAfter = (pace = interval()) => Math.max(pace, interval()) * 3;
 
 /**
  * What the mood is, from the state of its question: the API's answer while
  * it is fresh, unknown when the question failed or the answer is too old,
  * and loading before the first answer, for at most staleAfter.
  */
-export function moodOf(query: { data: ApiMood | undefined; failed: boolean; answeredAt: number; askedSince: number; now: number }): MoodState {
+export function moodOf(query: {
+  data: ApiMood | undefined;
+  failed: boolean;
+  answeredAt: number;
+  askedSince: number;
+  now: number;
+  /** The interval in force when the last answer was asked for. */
+  pace?: number;
+}): MoodState {
   const last = Math.max(query.answeredAt, query.askedSince);
-  if (query.failed || query.now - last > staleAfter()) {
+  if (query.failed || query.now - last > staleAfter(query.pace)) {
     return { mood: "unknown", loading: false };
   }
   if (query.data === undefined) {
@@ -75,13 +86,22 @@ export function useMood(): MoodState {
   const [askedSince] = useState(Date.now);
   const query = useQuery({
     queryKey: [...alertKeys.all, "mood"],
-    queryFn: ({ signal }) => unwrap(api.GET("/api/v1/mood", { signal })),
-    select: (answer) => answer.mood,
+    queryFn: async ({ signal }) => {
+      const pace = interval();
+      return { ...(await unwrap(api.GET("/api/v1/mood", { signal }))), pace };
+    },
     refetchInterval: interval,
     refetchIntervalInBackground: true,
   });
   const now = useNow(pollInterval);
-  return moodOf({ data: query.data, failed: query.isError, answeredAt: query.dataUpdatedAt, askedSince, now: Math.max(now, query.dataUpdatedAt) });
+  return moodOf({
+    data: query.data?.mood,
+    pace: query.data?.pace,
+    failed: query.isError,
+    answeredAt: query.dataUpdatedAt,
+    askedSince,
+    now: Math.max(now, query.dataUpdatedAt),
+  });
 }
 
 /** The favicon of each mood, served from the binary. */

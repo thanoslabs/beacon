@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fakeApi, status } from "../../test/api";
 import { grace, renderApp } from "../../test/render";
 import { SearchBox } from "./SearchBox";
-import { groupResults, isApple, isSearchShortcut, pathOf, shortcutLabel, type SearchResult } from "./results";
+import { groupResults, isApple, isSearchShortcut, pathOf, searchBoxAttribute, shortcutLabel, type SearchResult } from "./results";
 
 function result(over: Partial<SearchResult> & Pick<SearchResult, "kind" | "id" | "title">): SearchResult {
   return { detail: null, alert_id: null, status: null, team: null, ...over };
@@ -88,7 +88,7 @@ describe("search", () => {
     expect(screen.getByTestId("where")).toHaveTextContent("/schedules/platform%20primary");
   });
 
-  it("opens nothing with Enter while the results are still those of what was typed before", async () => {
+  it("opens no old result with Enter, and opens the first new one when it comes", async () => {
     let release: (() => void) | undefined;
     fakeApi({
       "GET /api/v1/search": (request: Request) => {
@@ -113,13 +113,43 @@ describe("search", () => {
     // The old results are still shown, and marked as busy.
     expect(screen.getByRole("listbox", { name: "Search results" })).toHaveAttribute("aria-busy", "true");
     await user.keyboard("{Enter}");
+    // None of the old results is opened.
     expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/);
 
+    // The Enter is remembered: the first result of the text opens once it comes.
     release?.();
-    await screen.findByRole("option", { name: /^Storage/ });
-    expect(screen.getByRole("listbox", { name: "Search results" })).toHaveAttribute("aria-busy", "false");
+    await vi.waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/teams#team-storage"));
+  });
+
+  it("forgets an Enter on old results once the text changes again", async () => {
+    const releases: (() => void)[] = [];
+    fakeApi({
+      "GET /api/v1/search": (request: Request) => {
+        const q = new URL(request.url).searchParams.get("q");
+        if (q === "db1") {
+          return answer;
+        }
+        return new Promise((resolve) => {
+          releases.push(() => resolve({ complete: true, results: [result({ kind: "team", id: "storage", title: "Storage" })] }));
+        });
+      },
+    });
+    const user = userEvent.setup();
+    renderSearch();
+    const box = screen.getByRole("combobox", { name: "Search Beacon" });
+    await user.type(box, "db1");
+    await screen.findByRole("option", { name: /^DiskFull/ });
+    await user.type(box, "x");
+    await vi.waitFor(() => expect(releases).toHaveLength(1));
     await user.keyboard("{Enter}");
-    expect(screen.getByTestId("where")).toHaveTextContent("/teams#team-storage");
+    await user.type(box, "y");
+    for (const release of releases) {
+      release();
+    }
+    await vi.waitFor(() => expect(releases).toHaveLength(2));
+    releases[1]?.();
+    await screen.findByRole("option", { name: /^Storage/ });
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/$/);
   });
 
   it("says nothing was found for the text it searched, while newer text is on its way", async () => {
@@ -262,9 +292,23 @@ describe("the shortcut", () => {
       return el;
     };
     const inside = (parent: HTMLElement) => parent.appendChild(document.createElement("p"));
+    const input = (type: string) => {
+      const el = document.createElement("input");
+      el.setAttribute("type", type);
+      return el;
+    };
     expect(key({ ctrlKey: true, target: element("input") })).toBe(false);
+    expect(key({ ctrlKey: true, target: input("email") })).toBe(false);
     expect(key({ ctrlKey: true, target: element("textarea") })).toBe(false);
-    expect(key({ ctrlKey: true, target: element("select") })).toBe(false);
+    // Fields that take no text.
+    expect(key({ ctrlKey: true, target: input("checkbox") })).toBe(true);
+    expect(key({ ctrlKey: true, target: input("radio") })).toBe(true);
+    expect(key({ ctrlKey: true, target: input("submit") })).toBe(true);
+    expect(key({ ctrlKey: true, target: element("select") })).toBe(true);
+    // Beacon's own search box: the shortcut stays Beacon's, not the browser's.
+    const box = input("search");
+    box.setAttribute(searchBoxAttribute, "");
+    expect(key({ ctrlKey: true, target: box })).toBe(true);
     expect(key({ ctrlKey: true, target: inside(element("div", "true")) })).toBe(false);
     expect(key({ ctrlKey: true, target: inside(element("div", "false")) })).toBe(true);
     expect(key({ ctrlKey: true, target: element("button") })).toBe(true);

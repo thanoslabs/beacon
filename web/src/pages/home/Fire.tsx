@@ -107,6 +107,36 @@ export function Fire({ mood }: { mood: Mood }) {
     // the one the observer reports first.
     const resizes = typeof ResizeObserver === "function" ? new ResizeObserver(resizeSoon) : null;
     resizes?.observe(element);
+    // The canvas moves without changing its size when what is around it
+    // does, as when the results of a search open or a sentence grows a
+    // link and the column centres again: the column and everything in it
+    // are watched, and so is what comes into it, so that the place is
+    // measured again then, and never on a move of the pointer.
+    const column = element.parentElement;
+    const moves = typeof ResizeObserver === "function" ? new ResizeObserver(() => measure()) : null;
+    const watchColumn = () => {
+      if (column === null || moves === null) {
+        return;
+      }
+      moves.disconnect();
+      moves.observe(column);
+      for (const child of column.children) {
+        if (child !== element) {
+          moves.observe(child);
+        }
+      }
+    };
+    watchColumn();
+    const arrivals =
+      column !== null && typeof MutationObserver === "function"
+        ? new MutationObserver(() => {
+            watchColumn();
+            measure();
+          })
+        : null;
+    if (column !== null) {
+      arrivals?.observe(column, { childList: true });
+    }
     const sight =
       typeof IntersectionObserver === "function"
         ? new IntersectionObserver((entries) => {
@@ -128,6 +158,8 @@ export function Fire({ mood }: { mood: Mood }) {
       ratio?.removeEventListener("change", onRatio);
       window.removeEventListener("resize", measure);
       resizes?.disconnect();
+      moves?.disconnect();
+      arrivals?.disconnect();
       sight?.disconnect();
       motion?.removeEventListener("change", onMotion);
       document.removeEventListener("visibilitychange", run);

@@ -67,9 +67,27 @@ export function isApple(userAgent: string): boolean {
   return /mac|iphone|ipad/i.test(userAgent);
 }
 
-/** Whether a key press is meant for a field that is being typed in. */
+/** The types of input that take text: a shortcut in one is the field's. */
+const textInputs = new Set(["", "text", "search", "email", "url", "tel", "password", "number"]);
+
+/** The attribute that marks Beacon's own search box. */
+export const searchBoxAttribute = "data-search-box";
+
+/**
+ * Whether a key press is meant for a field that text is being typed in:
+ * a text input, a textarea or an editable element. A checkbox, a radio
+ * button, a button or a list is not such a field, and neither is Beacon's
+ * own search box, where the shortcut is Beacon's too, so that the browser
+ * does not take it to its own search.
+ */
 function typing(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
+  if (!(target instanceof Element) || target.closest(`[${searchBoxAttribute}]`) !== null) {
+    return false;
+  }
+  if (target instanceof HTMLInputElement) {
+    return textInputs.has(target.getAttribute("type")?.toLowerCase() ?? "");
+  }
+  return target instanceof HTMLTextAreaElement || target.closest('[contenteditable]:not([contenteditable="false"])') !== null;
 }
 
 /**

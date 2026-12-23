@@ -1,9 +1,9 @@
-import { useId, useState, type KeyboardEvent, type Ref } from "react";
+import { useEffect, useId, useState, type KeyboardEvent, type Ref } from "react";
 import { useNavigate } from "react-router";
 import { errorMessage } from "../../api/client";
 import { StatusBadge } from "../../pages/alerts/Badges";
 import { useSearch, useSettled } from "./queries";
-import { groupResults, pathOf, shortcutLabel, type SearchResult } from "./results";
+import { groupResults, pathOf, searchBoxAttribute, shortcutLabel, type SearchResult } from "./results";
 
 /**
  * One box that finds alerts, notes, people and what the configuration
@@ -18,6 +18,9 @@ export function SearchBox({ inputRef }: { inputRef?: Ref<HTMLInputElement> }) {
   const [text, setText] = useState("");
   const [active, setActive] = useState(0);
   const [closed, setClosed] = useState(false);
+  // The text in the box when an Enter was pressed before its results
+  // came: the first of them opens once they do, unless the text changed.
+  const [enterFor, setEnterFor] = useState<string | null>(null);
   const settled = useSettled(text);
   const search = useSearch(settled);
 
@@ -40,6 +43,15 @@ export function SearchBox({ inputRef }: { inputRef?: Ref<HTMLInputElement> }) {
     }
   }
 
+  // A failed search forgets the Enter: nothing is opened later by surprise.
+  const waiting = enterFor !== null && enterFor === text.trim() && !search.isError;
+  const first = waiting && fresh ? shown[0] : undefined;
+  useEffect(() => {
+    if (first !== undefined) {
+      void navigate(pathOf(first));
+    }
+  }, [first, navigate]);
+
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     switch (event.key) {
       case "ArrowDown":
@@ -61,14 +73,22 @@ export function SearchBox({ inputRef }: { inputRef?: Ref<HTMLInputElement> }) {
         }
         break;
       case "Enter":
-        if (open) {
-          event.preventDefault();
-          if (fresh) {
+        if (!typed) {
+          break;
+        }
+        event.preventDefault();
+        if (fresh) {
+          if (open) {
             openResult(shown[current]);
           }
+        } else {
+          // The results on show are for other text: open the first result
+          // of this text once it comes.
+          setEnterFor(text.trim());
         }
         break;
       case "Escape":
+        setEnterFor(null);
         if (open) {
           event.preventDefault();
           setClosed(true);
@@ -116,11 +136,13 @@ export function SearchBox({ inputRef }: { inputRef?: Ref<HTMLInputElement> }) {
           value={text}
           onChange={(event) => {
             setText(event.target.value);
+            setEnterFor(null);
             setActive(0);
             setClosed(false);
           }}
           onKeyDown={onKeyDown}
           maxLength={200}
+          {...{ [searchBoxAttribute]: "" }}
         />
         <kbd id={`${id}-shortcut`} className="search-shortcut">
           <span className="visually-hidden">Shortcut: </span>

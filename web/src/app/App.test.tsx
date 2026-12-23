@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { api, unwrap } from "../api/client";
@@ -93,6 +93,10 @@ describe("someone who is signed in", () => {
     const box = await screen.findByRole("combobox", { name: "Search Beacon" });
     await waitFor(() => expect(box).toHaveFocus());
     await user.keyboard("{Meta>}k{/Meta}");
+    expect(box).toHaveFocus();
+    // In the box itself the shortcut is still Beacon's: the browser does
+    // not take it to its own search.
+    expect(fireEvent.keyDown(box, { code: "KeyK", key: "k", ctrlKey: true })).toBe(false);
     expect(box).toHaveFocus();
   });
 
